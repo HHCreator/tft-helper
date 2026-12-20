@@ -97,7 +97,59 @@ class UnitBuild:
     items: tuple[str, ...]
     count: int
     avg: float              # 出这套时的平均名次
-    place_change: float     # 比这个英雄在阵容里的平均名次好多少（负数 = 更好）
+    place_change: float     # 比整个阵容的平均名次好多少（负数 = 更好；MetaTFT 的 place_change，所有英雄的基准都是阵容平均）
+    share: float = 0.0      # 出场率：这个英雄带满 3 件时，用的是这一套的比例（阵容详情里才有）
+
+
+@dataclass(frozen=True)
+class ItemHolder:
+    """阵容里谁带这件装备（MetaTFT comp_details 的 itemNames[].units）。"""
+
+    unit: str
+    share: float        # 这件装备有多少比例在这个英雄身上（item_pick）
+    unit_rate: float    # 这个英雄上场时带着它的比例（unit_pick）
+    avg: float
+    count: int
+
+
+@dataclass(frozen=True)
+class CompItem:
+    """阵容里的一件装备。"""
+
+    item: str
+    count: int
+    avg: float              # 带着它时的平均名次
+    rate: float             # 出场率：平均每局有几件（MetaTFT 的 pcnt，1.0 = 每局一件，两件算 2）
+    holders: tuple[ItemHolder, ...] = ()   # 最常带它的英雄，多的在前（阵容详情里才有）
+
+
+@dataclass(frozen=True)
+class ItemCarrier:
+    """一个英雄在阵容里带几件装备（comp_details 的 unit_stats[].num_items）。"""
+
+    unit: str
+    count: int                          # 上场盘数
+    avg: float
+    rate: float                         # 出场率：这个阵容有多少比例的对局有它
+    item_shares: tuple[float, ...] = ()   # 上场时带 0 / 1 / 2 / 3 件装备的比例
+
+    @property
+    def full_rate(self) -> float:
+        """上场时带满 3 件的比例。"""
+        return self.item_shares[3] if len(self.item_shares) > 3 else 0.0
+
+    @property
+    def avg_items(self) -> float:
+        return sum(k * share for k, share in enumerate(self.item_shares))
+
+    @property
+    def priority(self) -> float:
+        """整个阵容里它带满 3 件的比例：越大越该优先给它装备。"""
+        return self.rate * self.full_rate
+
+    @property
+    def full_count(self) -> int:
+        return round(self.count * self.full_rate)
 
 
 @dataclass(frozen=True)
@@ -128,8 +180,8 @@ class Comp:
     three_stars: tuple[str, ...] = ()   # 常追三星的英雄
     traits: tuple[CompTrait, ...] = ()
     levelling: str = ""             # MetaTFT 原文：Fast 8 / lvl 6 / Standard
-    builds: tuple[UnitBuild, ...] = ()
-    top_items: tuple[tuple[str, int, float], ...] = ()   # (装备, 次数, 平均名次)
+    builds: tuple[UnitBuild, ...] = ()   # MetaTFT 推荐的主 C / 主坦出装（网页阵容卡片上的那几套）
+    top_items: tuple[CompItem, ...] = ()   # 阵容里最常出的装备（不带“谁带”）
     augments: tuple[CompAugment, ...] = ()
     name_ids: tuple[str, ...] = ()
 
@@ -146,9 +198,9 @@ class Comp:
             for item in build.items:
                 if item not in out:
                     out.append(item)
-        for item, _count, _avg in self.top_items[:8]:
-            if item not in out:
-                out.append(item)
+        for top in self.top_items[:8]:
+            if top.item not in out:
+                out.append(top.item)
         return out
 
 
@@ -195,6 +247,28 @@ class CompDetail:
     final_levels: tuple[tuple[int, float], ...] = ()   # (最终等级, 比例)，比例大的在前
     rolls: tuple[tuple[int, float], ...] = ()          # (等级, 在这一级平均搜几次牌)
     positions: dict[str, tuple[tuple[int, float], ...]] = field(default_factory=dict)   # 英雄 → ((格子, 比例), …)
+    items: tuple[CompItem, ...] = ()                   # 阵容里的装备，出场多的在前，带“谁带”
+    carriers: tuple[ItemCarrier, ...] = ()             # 带装备的英雄，带满 3 件越多越靠前
+
+    def item(self, item_id: str) -> CompItem | None:
+        for item in self.items:
+            if item.item == item_id:
+                return item
+        return None
+
+    def carrier(self, unit: str) -> ItemCarrier | None:
+        for carrier in self.carriers:
+            if carrier.unit == unit:
+                return carrier
+        return None
+
+    def builds_for(self, unit: str) -> list[UnitBuild]:
+        return [b for b in self.builds if b.unit == unit]
+
+    def items_on(self, unit: str) -> list[tuple[str, float]]:
+        """这个英雄上场时常带的装备和比例（多的在前）。"""
+        out = [(i.item, h.unit_rate) for i in self.items for h in i.holders if h.unit == unit]
+        return sorted(out, key=lambda x: -x[1])
 
     @property
     def three_star_rates(self) -> dict[str, float]:

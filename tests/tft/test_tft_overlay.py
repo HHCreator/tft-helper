@@ -1,4 +1,5 @@
-"""小窗：阵容列表（头像）和搜索、段位、阵容详情（各等级阵容、站位、阵容代码）、目标、散件、海克斯、缩小。
+"""小窗：阵容列表（头像）和搜索、段位、阵容详情（装备图标、装备优先级、优先给谁带、各等级阵容、站位、阵容代码）、
+目标、散件、海克斯、缩小。
 
 用 Qt 的 offscreen 模式跑。
 """
@@ -28,7 +29,7 @@ from tft_helper.settings import Settings  # noqa: E402
 from tft_helper.ui.icons import IconCache  # noqa: E402
 from tft_helper.ui.overlay import Overlay  # noqa: E402
 from tft_helper.ui.store import DataStore  # noqa: E402
-from tft_helper.ui.widgets import HexBoard, UnitTile  # noqa: E402
+from tft_helper.ui.widgets import HexBoard, ItemTile, UnitTile  # noqa: E402
 
 MASTER_UP = "CHALLENGER,GRANDMASTER,MASTER"
 
@@ -139,7 +140,16 @@ def test_open_comp_shows_final_board_unlocks_and_requests_detail(window, qapp, s
     assert page.stack.currentIndex() == 1
     view = page.view
     assert "古典乐 锤石" in view.summary.text()
-    assert "无尽之刃" in view.builds.text()
+    # 主 C 出装：头像 + 三件装备的图标（合成散件画在图标下面）
+    comp = snap.comp("431004")
+    assert [r.build.unit for r in view.build_rows] == [b.unit for b in comp.builds]
+    jhin = next(r for r in view.build_rows if r.build.unit == "DA_Jhin19")
+    assert "DA_InfinityEdge" in jhin.items()
+    assert jhin.tiles[0].recipe and "无尽之刃" in jhin.tiles[jhin.items().index("DA_InfinityEdge")].toolTip()
+    # 装备优先级：详情没到时先用阵容榜里的几件（没有“谁带”）
+    assert view.priority.items()[:2] == ["DA_GargoyleStoneplate", "DA_InfinityEdge"]
+    assert not view.priority.tiles[0].holder
+    assert not view.carriers_box.isVisibleTo(window)
     assert view.final_strip.units() == list(snap.comp("431004").units)
     assert "敌人因【古典乐】" in view.unlocks.text() and "8 级起才算" in view.unlocks.text()
     assert "正在从 MetaTFT 下载" in view.detail_status.text()
@@ -214,13 +224,13 @@ def test_pin_target_updates_other_pages(window, qapp):
     target = window.target_page
     assert target.view.isVisibleTo(window.target_page) or not window.target_page.isVisible()
     assert "古典乐 锤石" in target.view.summary.text()
-    assert "装备怎么合" in target.view.builds.text()
+    assert "装备怎么合" in target.view.builds_title.text() and target.view.build_rows
     assert "要凑的英雄" in target.view.final_title.text()
     assert target.copy_code.code and target.copy_code.code.startswith("02")
     # 散件：无尽之刃是目标阵容要的
     window.items_page.buttons["DA_Component_BFSword"].set_count(1)
     window.items_page.buttons["DA_Component_SparringGloves"].set_count(1)
-    text = window.items_page.result.text()
+    text = window.items_page.text()
     assert "无尽之刃" in text and "✓" in text
     # 海克斯页最上面是目标阵容推荐的
     first = window.augments_page.rows_box.findChildren(QtWidgets.QLabel)[0]
@@ -233,6 +243,35 @@ def test_pin_target_updates_other_pages(window, qapp):
     assert window.tab_buttons[3].text() == "目标"
     assert not page.pin.isChecked()
     assert "还没有目标阵容" in target.text.text() and not target.view.isVisibleTo(target)
+
+
+def test_detail_item_priority_and_carriers(window, qapp, snap):
+    page = window.comps_page
+    page.open_comp("431004")
+    detail = give_detail(window, "431004")
+    view = page.view
+    # 装备优先级：按出场率，只列成装和纹章；百分比=平均每局几件，小头像=最常带它的英雄
+    first = view.priority.tiles[0]
+    assert first.item_id == "DA_GargoyleStoneplate" and first.caption == "108%" and first.holder == "DA_Thresh19"
+    assert first.recipe == ("DA_Component_ChainVest", "DA_Component_NegatronCloak")
+    assert "谁带：锤石" in first.toolTip() and "平均每局 1.08 件" in first.toolTip()
+    assert len(view.priority.tiles) == view.PRIORITY_TOP
+    assert all(snap.items[t.item_id].kind in ("craftable", "emblem") for t in view.priority.tiles)
+    # 优先给谁带装备：锤石、烬、弗拉基米尔、梅尔（带满 3 件不到 10% 的不算）
+    assert view.carriers_box.isVisibleTo(window)
+    blocks = view.carrier_blocks
+    assert [b.carrier.unit for b in blocks] == ["DA_Thresh19", "DA_Jhin19", "DA_Vladimir19", "DA_Mel19", "DA_Smeech19"]
+    thresh = blocks[0]
+    assert "带满 3 件 95%" in thresh.header.text()
+    assert thresh.common.items()[0] == "DA_GargoyleStoneplate" and thresh.common.tiles[0].caption == "96%"
+    assert [r.items() for r in thresh.builds] == [list(b.items) for b in detail.builds_for("DA_Thresh19")]
+    text = thresh.builds[0].text.text()
+    assert "出场 </span>28%" in text and "4.12" in text and "(-0.15)" in text   # 带满 3 件时 28% 用这一套
+    # 目标页：同样的几块，整套每人两套
+    page.pin.setChecked(True)
+    target = window.target_page.view
+    assert [b.carrier.unit for b in target.carrier_blocks][:2] == ["DA_Thresh19", "DA_Jhin19"]
+    assert len(target.carrier_blocks[0].builds) == 2
 
 
 def test_detail_failure_is_shown(window, qapp):
@@ -248,19 +287,34 @@ def test_detail_failure_is_shown(window, qapp):
 
 def test_component_buttons_right_click_decrements(window):
     button = window.items_page.buttons["DA_Component_BFSword"]
+    assert button.text() == "暴风大剑" and "左键 +1" in button.toolTip()
     button.set_count(2)
     assert button.text().endswith("×2")
-    button.set_count(button.count - 1)
+    QTest.mouseClick(button, Qt.MouseButton.RightButton)
     assert window.items_page.have() == {"DA_Component_BFSword": 1}
     window.items_page._clear()
     assert window.items_page.have() == {}
-    assert "点上面的散件" in window.items_page.result.text()
+    assert "点上面的散件" in window.items_page.text()
+
+
+def test_craft_rows_use_item_icons(window):
+    page = window.items_page
+    page.buttons["DA_Component_BFSword"].set_count(1)
+    page.buttons["DA_Component_SparringGloves"].set_count(1)
+    tiles = [t for row in page.rows for t in row.findChildren(ItemTile)]
+    crafted = [t for t in tiles if t.recipe]
+    assert crafted and crafted[0].item_id == "DA_InfinityEdge"
+    assert crafted[0].recipe == ("DA_Component_BFSword", "DA_Component_SparringGloves")
+    # 适合的阵容后面是用得上的装备图标
+    assert any(t.item_id == "DA_InfinityEdge" and not t.recipe for t in tiles)
+    page.buttons["DA_Component_SparringGloves"].set_count(0)
+    assert "凑不成" in page.text()
 
 
 def test_craft_link_opens_comp(window):
     window.items_page.buttons["DA_Component_BFSword"].set_count(1)
     window.items_page.buttons["DA_Component_SparringGloves"].set_count(1)
-    assert 'href="comp:' in window.items_page.result.text()
+    assert 'href="comp:' in window.items_page.text()
     window.items_page._link("comp:431000")
     assert window.pages.currentIndex() == 0
     assert "主宰 艾希" in window.comps_page.summary.text()
@@ -419,3 +473,43 @@ def test_tiles_and_hex_board_paint(qapp, snap):
     assert board.center(25).y() < board.center(7).y()
     assert board.unit_at(board.center(25)) == "DA_Thresh19"
     assert board.unit_at(board.center(1)) is None
+
+
+def test_item_icons_download_to_items_folder(qapp, tmp_path):
+    urls: list[str] = []
+
+    def fetch(url: str) -> bytes:
+        urls.append(url)
+        return _png("#00ff00")
+
+    icons = IconCache(fetch, tmp_path)
+    assert icons.item_pixmap("DA_InfinityEdge") is None
+    assert wait_until(qapp, lambda: icons.item_pixmap("DA_InfinityEdge") is not None)
+    assert urls[0].endswith("/file/metatft/items/da_infinityedge.png") and "width=64,height=64" in urls[0]
+    assert (tmp_path / "items" / "da_infinityedge.png").exists()
+    icons.shutdown()
+
+
+def test_item_tile_paints_icon_recipe_and_caption(qapp, snap, tmp_path):
+    def fetch(url: str) -> bytes:
+        return _png("#ff0000" if "infinityedge" in url else "#0000ff")
+
+    icons = IconCache(fetch, tmp_path)
+    keys = ("DA_InfinityEdge", "DA_Component_BFSword", "DA_Component_SparringGloves")
+    for key in keys:
+        icons.item_pixmap(key)
+    icons.pixmap("DA_Jhin19")   # 小字前的英雄头像也先下好（不然画的时候才开始下载，测试结束时下载线程还拿着它）
+    assert wait_until(qapp, lambda: all(icons.item_pixmap(k) is not None for k in keys) and icons.pixmap("DA_Jhin19") is not None)
+    tile = ItemTile(icons, snap, "DA_InfinityEdge", size=28, recipe=True, caption="89%", holder="DA_Jhin19",
+                    tooltip_lines=["谁带：烬 94%"])
+    assert tile.recipe == ("DA_Component_BFSword", "DA_Component_SparringGloves")
+    assert "无尽之刃" in tile.toolTip() and "暴风大剑 + 拳套" in tile.toolTip() and "谁带：烬 94%" in tile.toolTip()
+    image = tile.grab().toImage()
+    center = image.pixelColor(tile.width() // 2, 14)
+    assert center.red() > 200 and center.blue() < 60                 # 装备图标
+    part = image.pixelColor((tile.width() - 2 * tile.part - 2) // 2 + tile.part // 2, 28 + 2 + tile.part // 2)
+    assert part.blue() > 200 and part.red() < 60                      # 下面的散件
+    assert tile.height() == 28 + 2 + tile.part + 2 + tile.holder_size + 1
+    plain = ItemTile(icons, snap, "DA_InfinityEdge", size=20)
+    assert plain.size == 20 and not plain.recipe and plain.height() == 21
+    icons.shutdown()

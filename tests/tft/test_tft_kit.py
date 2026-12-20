@@ -57,6 +57,9 @@ def test_comp_detail(run):
     assert "第1排（最前）：内瑟斯@3、锤石@4" in out
     assert "第4排（最后）：卢锡安@1、梅尔@5、史密奇@6、烬@7" in out
     assert "win 45%" in out                       # 前期过渡的回合胜率
+    assert "装备优先级" in out and "1. 石像鬼石板甲（锁子甲+负极斗篷） 108%" in out and "锤石 89%" in out
+    assert "锤石：带满 3 件 95%" in out and "常带：石像鬼石板甲 96%" in out
+    assert "整套：冕卫 + 石像鬼石板甲 + 振奋盔甲  出场 28.5%" in out
 
 
 def test_rank_option(run, fake):

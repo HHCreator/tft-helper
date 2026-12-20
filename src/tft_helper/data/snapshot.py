@@ -21,8 +21,11 @@ from tft_helper.data.models import (
     Comp,
     CompAugment,
     CompDetail,
+    CompItem,
     CompTrait,
     Item,
+    ItemCarrier,
+    ItemHolder,
     ItemStat,
     Trait,
     Unit,
@@ -222,6 +225,36 @@ def _parse_build(raw: dict[str, Any]) -> UnitBuild | None:
     return UnitBuild(unit, items, int(raw.get("count") or 0), float(raw.get("avg") or 0), float(raw.get("place_change") or 0))
 
 
+def _parse_comp_item(raw: dict[str, Any]) -> CompItem | None:
+    """comps_data 的 top_itemNames 和 comp_details 的 itemNames 是同一种格式。"""
+    item = raw.get("itemNames")
+    if not item:
+        return None
+    holders = tuple(
+        ItemHolder(
+            str(h["units"]), float(h.get("item_pick") or 0), float(h.get("unit_pick") or 0),
+            float(h.get("avg") or 0), int(h.get("count") or 0),
+        )
+        for h in raw.get("units") or []
+        if h.get("units")
+    )
+    return CompItem(str(item), int(raw.get("count") or 0), float(raw.get("avg") or 0), float(raw.get("pcnt") or 0), holders)
+
+
+def _top_items(raw: dict[str, Any]) -> tuple[CompItem, ...]:
+    """阵容榜里每个阵容最常出的装备。没有 pcnt 时用 盘数 / 这个阵容的总盘数 算（pcnt 就是这么来的）。"""
+    games = int((raw.get("overall") or {}).get("count") or 0)
+    out = []
+    for x in raw.get("top_itemNames") or []:
+        item = _parse_comp_item(x)
+        if item is None:
+            continue
+        if not item.rate and games:
+            item = dataclasses.replace(item, rate=item.count / games)
+        out.append(item)
+    return tuple(out)
+
+
 def _order_units(units: list[str], carries: list[str], unit_table: dict[str, Unit]) -> tuple[str, ...]:
     rest = [u for u in units if u not in carries]
     rest.sort(key=lambda u: (-(unit_table[u].cost if u in unit_table else 0), unit_table[u].name if u in unit_table else u))
@@ -288,11 +321,7 @@ def parse_comps(
                 traits=tuple(comp_traits),
                 levelling=str(raw.get("levelling") or ""),
                 builds=builds,
-                top_items=tuple(
-                    (x["itemNames"], int(x.get("count") or 0), float(x.get("avg") or 0))
-                    for x in raw.get("top_itemNames") or []
-                    if x.get("itemNames")
-                ),
+                top_items=_top_items(raw),
                 augments=tuple(
                     CompAugment(a["id"], str(a.get("tier") or ""))
                     for a in aug_entry.get("augments") or []
@@ -494,24 +523,46 @@ def parse_comp_detail(raw: dict[str, Any], comp_id: str) -> CompDetail:
             boards.append(Board(int(level), units, count, total_place / count if count else 0.0))
     boards.sort(key=lambda b: (b.level, b.avg))
 
+    stars: dict[str, dict[int, float]] = {}
+    carriers: list[ItemCarrier] = []
+    for row in res.get("unit_stats") or []:
+        unit = row.get("unit")
+        if not unit:
+            continue
+        stars[unit] = {
+            int(t["tier"]): float(t.get("pcnt") or 0) for t in row.get("tiers") or [] if t.get("tier") in (1, 2, 3, 4)
+        }
+        # 上场时带 0~3 件装备的比例
+        shares = [0.0] * 4
+        for n in row.get("num_items") or []:
+            k = n.get("num_items")
+            if isinstance(k, int) and 0 <= k <= 3:
+                shares[k] = float(n.get("pcnt") or 0)
+        if any(shares):
+            carriers.append(ItemCarrier(
+                unit, int(row.get("count") or 0), float(row.get("avg") or 0), float(row.get("pcnt") or 0), tuple(shares),
+            ))
+    carriers.sort(key=lambda c: -c.priority)
+
+    # 核心棋子的整套出装：带满 3 件的盘数最多的 5 个英雄，每人最常见的 3 套（按出场率，不按名次：
+    # 名次最好的往往只有几十盘，带着神器、光明装备）。出场率 = 这一套的盘数 / 这个英雄带满 3 件的盘数
     by_unit: dict[str, list[UnitBuild]] = defaultdict(list)
-    unit_total: dict[str, int] = {}
+    full: dict[str, int] = {c.unit: c.full_count for c in carriers}
     for row in res.get("builds") or []:
         build = _parse_build(row)
         if build and len(build.items) == 3:
             by_unit[build.unit].append(build)
-            unit_total[build.unit] = max(unit_total.get(build.unit, 0), int(row.get("unit_numitems_count") or 0))
+            if not full.get(build.unit):   # 没有 unit_stats 时用接口给的（大多数行没有这个字段）
+                full[build.unit] = int(row.get("unit_numitems_count") or 0)
+    for unit, rows in by_unit.items():
+        total = max(full.get(unit) or 0, sum(b.count for b in rows))
+        by_unit[unit] = [dataclasses.replace(b, share=b.count / total if total else 0.0) for b in rows]
     builds: list[UnitBuild] = []
-    for unit in sorted(by_unit, key=lambda u: -unit_total[u])[:4]:
-        # 每个英雄最常见的两套（按次数，不按名次：名次最好的往往只有几十盘，带着神器、光明装备）
-        builds.extend(sorted(by_unit[unit], key=lambda b: -b.count)[:2])
+    for unit in sorted(by_unit, key=lambda u: -max(full.get(u) or 0, sum(b.count for b in by_unit[u])))[:5]:
+        builds.extend(sorted(by_unit[unit], key=lambda b: -b.count)[:3])
 
-    stars: dict[str, dict[int, float]] = {}
-    for row in res.get("unit_stats") or []:
-        if row.get("unit"):
-            stars[row["unit"]] = {
-                int(t["tier"]): float(t.get("pcnt") or 0) for t in row.get("tiers") or [] if t.get("tier") in (1, 2, 3, 4)
-            }
+    items = tuple(i for i in (_parse_comp_item(x) for x in res.get("itemNames") or []) if i)
+    items = tuple(sorted(items, key=lambda i: -i.count))
 
     finals = [(int(r["level"]), int(r.get("count") or 0)) for r in res.get("final_levels") or [] if str(r.get("level", "")).isdigit()]
     total = sum(c for _, c in finals) or 1
@@ -535,5 +586,5 @@ def parse_comp_detail(raw: dict[str, Any], comp_id: str) -> CompDetail:
 
     return CompDetail(
         comp_id, tuple(timings), tuple(early), tuple(boards), tuple(builds), stars, final_levels,
-        tuple(rolls), positions,
+        tuple(rolls), positions, items, tuple(carriers),
     )
