@@ -1,0 +1,145 @@
+{
+"content": {
+"content": {
+"tierList": [
+{
+"label": "S",
+"content": [
+{
+"id": "DA_TheDrop",
+"type": "augment"
+},
+{
+"id": "DA_CalculatedLoss",
+"type": "augment"
+},
+{
+"id": "DA_EpicRolldown",
+"type": "augment"
+},
+{
+"id": "DA_TheTraitTree",
+"type": "augment"
+},
+{
+"id": "DA_AllThatShimmers",
+"type": "augment"
+}
+]
+},
+{
+"label": "A",
+"content": [
+{
+"id": "DA_BeltSmith1",
+"type": "augment"
+},
+{
+"id": "DA_SliceOfLife",
+"type": "augment"
+},
+{
+"id": "DA_BoxingLessons",
+"type": "augment"
+},
+{
+"id": "DA_RollingForDays",
+"type": "augment"
+},
+{
+"id": "DA_Renegade19_HighRolling",
+"type": "augment"
+}
+]
+},
+{
+"label": "B",
+"content": [
+{
+"id": "DA_AugmentedPower",
+"type": "augment"
+},
+{
+"id": "DA_FourFourTime",
+"type": "augment"
+},
+{
+"id": "DA_CapitalGainsI",
+"type": "augment"
+},
+{
+"id": "DA_CelestialBlessingI",
+"type": "augment"
+},
+{
+"id": "DA_Expedition",
+"type": "augment"
+},
+{
+"id": "DA_HeartOfSteel",
+"type": "augment"
+},
+{
+"id": "DA_RadiantRelic",
+"type": "augment"
+},
+{
+"id": "DA_Cloning",
+"type": "augment"
+},
+{
+"id": "DA_NoScoutNoPivot",
+"type": "augment"
+}
+]
+},
+{
+"label": "C",
+"content": [
+{
+"id": "DA_Corrosion",
+"type": "augment"
+},
+{
+"id": "DA_OneTwosThree",
+"type": "augment"
+},
+{
+"id": "DA_ClearMind",
+"type": "augment"
+},
+{
+"id": "DA_ClockworkAccelerator",
+"type": "augment"
+},
+{
+"id": "DA_EarlyLearnings",
+"type": "augment"
+}
+]
+},
+{
+"label": "D",
+"content": [
+{
+"id": "DA_Heavenscale19_TheImmortalJourney",
+"type": "augment"
+},
+{
+"id": "DA_19_PentakillPrismaticTour",
+"type": "augment"
+},
+{
+"id": "DA_19_PentakillPrismaticTourPlus",
+"type": "augment"
+},
+{
+"id": "DA_19_IonicSparkPrismaticTour",
+"type": "augment"
+}
+]
+}
+]
+}
+}
+}

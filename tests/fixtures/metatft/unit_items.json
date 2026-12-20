@@ -1,0 +1,3714 @@
+{
+"units": {
+"DA_KSante19": {
+"unit": "DA_KSante19",
+"count": 1012927,
+"place": 4492608,
+"avg": 4.4353,
+"pick": 0.3912981837511087,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_SteadfastHeart"
+},
+{
+"itemName": "DA_IonicSpark"
+}
+]
+},
+"DA_Galio19": {
+"unit": "DA_Galio19",
+"count": 861801,
+"place": 3852311,
+"avg": 4.4701,
+"pick": 0.3329175410023518,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_IonicSpark"
+},
+{
+"itemName": "DA_Component_GiantsBelt"
+}
+]
+},
+"DA_Mel19": {
+"unit": "DA_Mel19",
+"count": 637709,
+"place": 2745082,
+"avg": 4.3046,
+"pick": 0.24634980947465687,
+"items": [
+{
+"itemName": "DA_VoidStaff"
+},
+{
+"itemName": "DA_Morellonomicon"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_BlueBuff"
+},
+{
+"itemName": "DA_AdaptiveHelm"
+},
+{
+"itemName": "DA_RabadonsDeathcap"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_ArchangelsStaff"
+}
+]
+},
+"DA_Olaf19": {
+"unit": "DA_Olaf19",
+"count": 632948,
+"place": 2778149,
+"avg": 4.3892,
+"pick": 0.2445106141004206,
+"items": [
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_Component_GiantsBelt"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_Component_NegatronCloak"
+},
+{
+"itemName": "DA_KrakensFury"
+},
+{
+"itemName": "DA_Component_ChainVest"
+}
+]
+},
+"DA_Yorick19": {
+"unit": "DA_Yorick19",
+"count": 573082,
+"place": 2476855,
+"avg": 4.322,
+"pick": 0.22138411330772392,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_DragonsClaw"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_SteadfastHeart"
+},
+{
+"itemName": "DA_ThiefsGloves"
+}
+]
+},
+"DA_Swain19": {
+"unit": "DA_Swain19",
+"count": 534062,
+"place": 2404429,
+"avg": 4.5022,
+"pick": 0.20631051458840036,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_IonicSpark"
+},
+{
+"itemName": "DA_DragonsClaw"
+}
+]
+},
+"DA_Lucian19": {
+"unit": "DA_Lucian19",
+"count": 528477,
+"place": 2354413,
+"avg": 4.4551,
+"pick": 0.20415300436678524,
+"items": [
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_Component_BFSword"
+},
+{
+"itemName": "DA_Component_RecurveBow"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_TacticiansCrown"
+},
+{
+"itemName": "DA_Mosher19_Emblem"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_Component_SparringGloves"
+}
+]
+},
+"DA_Illaoi19": {
+"unit": "DA_Illaoi19",
+"count": 406549,
+"place": 1826183,
+"avg": 4.4919,
+"pick": 0.15705167826095018,
+"items": [
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_AdaptiveHelm"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_SteadfastHeart"
+}
+]
+},
+"DA_Braum19": {
+"unit": "DA_Braum19",
+"count": 392604,
+"place": 1755838,
+"avg": 4.4723,
+"pick": 0.15166466303437492,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_DragonsClaw"
+},
+{
+"itemName": "DA_SteadfastHeart"
+}
+]
+},
+"DA_Nasus19": {
+"unit": "DA_Nasus19",
+"count": 368798,
+"place": 1611542,
+"avg": 4.3697,
+"pick": 0.1424682998587671,
+"items": [
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_SteadfastHeart"
+},
+{
+"itemName": "DA_IonicSpark"
+},
+{
+"itemName": "DA_DragonsClaw"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_BrambleVest"
+}
+]
+},
+"DA_Vayne19": {
+"unit": "DA_Vayne19",
+"count": 350355,
+"place": 1498372,
+"avg": 4.2767,
+"pick": 0.1353436873221068,
+"items": [
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_KrakensFury"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_Artifact_GamblersBlade"
+},
+{
+"itemName": "DA_Renegade19_Emblem"
+},
+{
+"itemName": "DA_HextechGunblade"
+}
+]
+},
+"DA_Annie19": {
+"unit": "DA_Annie19",
+"count": 332404,
+"place": 1507869,
+"avg": 4.5363,
+"pick": 0.1284091365632504,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_DragonsClaw"
+}
+]
+},
+"DA_Kennen19": {
+"unit": "DA_Kennen19",
+"count": 331433,
+"place": 1462633,
+"avg": 4.4131,
+"pick": 0.12803403496518626,
+"items": [
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_IonicSpark"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_SteadfastHeart"
+},
+{
+"itemName": "DA_SunfireCape"
+}
+]
+},
+"DA_Zac19": {
+"unit": "DA_Zac19",
+"count": 320001,
+"place": 1364292,
+"avg": 4.2634,
+"pick": 0.12361780276223117,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_AdaptiveHelm"
+},
+{
+"itemName": "DA_DragonsClaw"
+},
+{
+"itemName": "DA_SteadfastHeart"
+}
+]
+},
+"DA_Graves19": {
+"unit": "DA_Graves19",
+"count": 319082,
+"place": 1330678,
+"avg": 4.1703,
+"pick": 0.12326278899434141,
+"items": [
+{
+"itemName": "DA_SteraksGage"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_EdgeOfNight"
+},
+{
+"itemName": "DA_Bloodthirster"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_Quicksilver"
+}
+]
+},
+"DA_Taric19": {
+"unit": "DA_Taric19",
+"count": 315218,
+"place": 1410706,
+"avg": 4.4753,
+"pick": 0.12177010869061342,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_Component_GiantsBelt"
+},
+{
+"itemName": "DA_SteadfastHeart"
+}
+]
+},
+"DA_Ekko19": {
+"unit": "DA_Ekko19",
+"count": 310649,
+"place": 1396056,
+"avg": 4.494,
+"pick": 0.12000508376625182,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_IonicSpark"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_DragonsClaw"
+}
+]
+},
+"DA_Smeech19": {
+"unit": "DA_Smeech19",
+"count": 310285,
+"place": 937822,
+"avg": 3.0225,
+"pick": 0.11986446895503107,
+"items": [
+{
+"itemName": "DA_Bloodthirster"
+},
+{
+"itemName": "DA_SteraksGage"
+},
+{
+"itemName": "DA_EdgeOfNight"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_TitansResolve"
+},
+{
+"itemName": "DA_Hitmaker19_Emblem"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_Deathblade"
+}
+]
+},
+"DA_Yone19": {
+"unit": "DA_Yone19",
+"count": 293264,
+"place": 1353068,
+"avg": 4.6138,
+"pick": 0.11328918131275516,
+"items": [
+{
+"itemName": "DA_Bloodthirster"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_EdgeOfNight"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_SteraksGage"
+},
+{
+"itemName": "DA_TitansResolve"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_GiantSlayer"
+}
+]
+},
+"DA_Rell19": {
+"unit": "DA_Rell19",
+"count": 292241,
+"place": 1124624,
+"avg": 3.8483,
+"pick": 0.11289399188451661,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_DragonsClaw"
+},
+{
+"itemName": "DA_SteadfastHeart"
+}
+]
+},
+"DA_Seraphine19_Indie": {
+"unit": "DA_Seraphine19_Indie",
+"count": 261328,
+"place": 1168483,
+"avg": 4.4713,
+"pick": 0.10095216315026624,
+"items": [
+{
+"itemName": "DA_Morellonomicon"
+},
+{
+"itemName": "DA_VoidStaff"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_BlueBuff"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_RabadonsDeathcap"
+},
+{
+"itemName": "DA_KDA19_Emblem"
+},
+{
+"itemName": "DA_Bodyguard19_Emblem"
+},
+{
+"itemName": "DA_ArchangelsStaff"
+}
+]
+},
+"DA_Gragas19": {
+"unit": "DA_Gragas19",
+"count": 246275,
+"place": 1138716,
+"avg": 4.6238,
+"pick": 0.09513712261920582,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_IonicSpark"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_DragonsClaw"
+},
+{
+"itemName": "DA_SteadfastHeart"
+}
+]
+},
+"DA_Draven19": {
+"unit": "DA_Draven19",
+"count": 215327,
+"place": 941478,
+"avg": 4.3723,
+"pick": 0.08318177323003038,
+"items": [
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_BlueBuff"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_Artifact_GoldCollector"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+}
+]
+},
+"DA_Vladimir19": {
+"unit": "DA_Vladimir19",
+"count": 209394,
+"place": 887001,
+"avg": 4.236,
+"pick": 0.0808898290680174,
+"items": [
+{
+"itemName": "DA_Morellonomicon"
+},
+{
+"itemName": "DA_BlueBuff"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_AdaptiveHelm"
+},
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_VoidStaff"
+},
+{
+"itemName": "DA_RabadonsDeathcap"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_ArchangelsStaff"
+},
+{
+"itemName": "DA_Mosher19_Emblem"
+}
+]
+},
+"DA_MissFortune19": {
+"unit": "DA_MissFortune19",
+"count": 198934,
+"place": 812255,
+"avg": 4.083,
+"pick": 0.0768490847675529,
+"items": [
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_BlueBuff"
+},
+{
+"itemName": "DA_IonicSpark19_Emblem"
+}
+]
+},
+"DA_Thresh19": {
+"unit": "DA_Thresh19",
+"count": 190234,
+"place": 825173,
+"avg": 4.3377,
+"pick": 0.07348823625760634,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_DragonsClaw"
+},
+{
+"itemName": "DA_SteadfastHeart"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_BrambleVest"
+},
+{
+"itemName": "DA_Evenshroud"
+}
+]
+},
+"DA_Kaisa19": {
+"unit": "DA_Kaisa19",
+"count": 190169,
+"place": 846788,
+"avg": 4.4528,
+"pick": 0.07346312646988834,
+"items": [
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_KrakensFury"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_IllBeats19_Emblem"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_Artifact_GamblersBlade"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_HextechGunblade"
+}
+]
+},
+"DA_Jhin19": {
+"unit": "DA_Jhin19",
+"count": 185715,
+"place": 800308,
+"avg": 4.3093,
+"pick": 0.07174252655456627,
+"items": [
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_Hitmaker19_Emblem"
+},
+{
+"itemName": "DA_Mosher19_Emblem"
+},
+{
+"itemName": "DA_Artifact_GoldCollector"
+},
+{
+"itemName": "DA_RedBuff"
+}
+]
+},
+"DA_Evelynn19": {
+"unit": "DA_Evelynn19",
+"count": 172546,
+"place": 754141,
+"avg": 4.3707,
+"pick": 0.06665528356290118,
+"items": [
+{
+"itemName": "DA_RabadonsDeathcap"
+},
+{
+"itemName": "DA_NashorsTooth"
+},
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_EdgeOfNight"
+},
+{
+"itemName": "DA_HextechGunblade"
+},
+{
+"itemName": "DA_Bloodthirster"
+}
+]
+},
+"DA_Ziggs19": {
+"unit": "DA_Ziggs19",
+"count": 171384,
+"place": 776863,
+"avg": 4.5329,
+"pick": 0.06620639781938878,
+"items": [
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_RabadonsDeathcap"
+},
+{
+"itemName": "DA_HextechGunblade"
+},
+{
+"itemName": "DA_VoidStaff"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_ThiefsGloves"
+}
+]
+},
+"DA_Qiyana19": {
+"unit": "DA_Qiyana19",
+"count": 162377,
+"place": 714602,
+"avg": 4.4009,
+"pick": 0.062726953850528,
+"items": [
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_EdgeOfNight"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_Artifact_GoldCollector"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_HandOfJusticeRadiant"
+},
+{
+"itemName": "DA_Bloodthirster"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_SteraksGage"
+}
+]
+},
+"DA_Kayn19": {
+"unit": "DA_Kayn19",
+"count": 155410,
+"place": 748267,
+"avg": 4.8148,
+"pick": 0.060035570911585734,
+"items": [
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_SteraksGage"
+},
+{
+"itemName": "DA_Bloodthirster"
+},
+{
+"itemName": "DA_Component_BFSword"
+},
+{
+"itemName": "DA_TitansResolve"
+},
+{
+"itemName": "DA_EdgeOfNight"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_LastWhisper"
+}
+]
+},
+"DA_Sett19": {
+"unit": "DA_Sett19",
+"count": 149762,
+"place": 754763,
+"avg": 5.0397,
+"pick": 0.05785372351110548,
+"items": [
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_SteraksGage"
+}
+]
+},
+"DA_Amumu19": {
+"unit": "DA_Amumu19",
+"count": 147188,
+"place": 664568,
+"avg": 4.5151,
+"pick": 0.05685937591747301,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "TFT_Emblem_CHANGEME"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_AdaptiveHelm"
+},
+{
+"itemName": "DA_DragonsClaw"
+}
+]
+},
+"DA_Karthus19": {
+"unit": "DA_Karthus19",
+"count": 146152,
+"place": 675925,
+"avg": 4.6248,
+"pick": 0.05645916453169087,
+"items": [
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_RabadonsDeathcap"
+},
+{
+"itemName": "DA_ArchangelsStaff"
+},
+{
+"itemName": "DA_VoidStaff"
+},
+{
+"itemName": "DA_BlueBuff"
+},
+{
+"itemName": "DA_Morellonomicon"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_GiantSlayer"
+}
+]
+},
+"DA_Lulu19": {
+"unit": "DA_Lulu19",
+"count": 143347,
+"place": 639626,
+"avg": 4.4621,
+"pick": 0.05537558061555293,
+"items": [
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_ArchangelsStaff"
+},
+{
+"itemName": "DA_BlueBuff"
+},
+{
+"itemName": "DA_AdaptiveHelm"
+},
+{
+"itemName": "DA_RabadonsDeathcap"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_NashorsTooth"
+},
+{
+"itemName": "DA_Oceansong19_Emblem"
+},
+{
+"itemName": "DA_Morellonomicon"
+},
+{
+"itemName": "DA_ThiefsGloves"
+}
+]
+},
+"DA_Elise19": {
+"unit": "DA_Elise19",
+"count": 120752,
+"place": 580982,
+"avg": 4.8114,
+"pick": 0.04664703210035262,
+"items": [
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_Component_GiantsBelt"
+}
+]
+},
+"DA_Syndra19": {
+"unit": "DA_Syndra19",
+"count": 118301,
+"place": 518588,
+"avg": 4.3836,
+"pick": 0.04570019995117112,
+"items": [
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_Morellonomicon"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_VoidStaff"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_RabadonsDeathcap"
+},
+{
+"itemName": "DA_NashorsTooth"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_ArchangelsStaff"
+}
+]
+},
+"DA_Tibbers19": {
+"unit": "DA_Tibbers19",
+"count": 111901,
+"place": 490449,
+"avg": 4.3829,
+"pick": 0.04322785162201503,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_Evenshroud"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_IonicSpark"
+},
+{
+"itemName": "DA_DragonsClaw"
+}
+]
+},
+"DA_Ashe19": {
+"unit": "DA_Ashe19",
+"count": 106336,
+"place": 469430,
+"avg": 4.4146,
+"pick": 0.04107806748892852,
+"items": [
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_KrakensFury"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_HextechGunblade"
+},
+{
+"itemName": "DA_Artifact_GoldCollector"
+},
+{
+"itemName": "DA_RedBuff"
+}
+]
+},
+"DA_Yasuo19": {
+"unit": "DA_Yasuo19",
+"count": 101373,
+"place": 455456,
+"avg": 4.4929,
+"pick": 0.03916083862055325,
+"items": [
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_Bloodthirster"
+},
+{
+"itemName": "DA_SteraksGage"
+},
+{
+"itemName": "DA_EdgeOfNight"
+},
+{
+"itemName": "DA_TitansResolve"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_Hitmaker19_Emblem"
+},
+{
+"itemName": "DA_GiantSlayer"
+}
+]
+},
+"DA_Ezreal19": {
+"unit": "DA_Ezreal19",
+"count": 101306,
+"place": 511887,
+"avg": 5.0529,
+"pick": 0.039134956223982394,
+"items": [
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_BlueBuff"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_KrakensFury"
+},
+{
+"itemName": "DA_Component_BFSword"
+}
+]
+},
+"DA_Senna19": {
+"unit": "DA_Senna19",
+"count": 78797,
+"place": 379548,
+"avg": 4.8168,
+"pick": 0.030439629889455127,
+"items": [
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_BlueBuff"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_Artifact_SilvermereDawn"
+}
+]
+},
+"DA_Renekton19": {
+"unit": "DA_Renekton19",
+"count": 68165,
+"place": 337490,
+"avg": 4.9511,
+"pick": 0.026332441227644564,
+"items": [
+{
+"itemName": "DA_SteraksGage"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_TitansResolve"
+},
+{
+"itemName": "DA_Bloodthirster"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_SunfireCape"
+}
+]
+},
+"DA_Kobuko19": {
+"unit": "DA_Kobuko19",
+"count": 62790,
+"place": 301713,
+"avg": 4.8051,
+"pick": 0.024256054935579873,
+"items": [
+{
+"itemName": "DA_GargoyleStoneplate"
+},
+{
+"itemName": "DA_SpiritVisage"
+},
+{
+"itemName": "DA_WarmogsArmor"
+},
+{
+"itemName": "DA_Crownguard"
+},
+{
+"itemName": "DA_DragonsClaw"
+},
+{
+"itemName": "DA_SteadfastHeart"
+},
+{
+"itemName": "DA_ProtectorsVow"
+},
+{
+"itemName": "DA_BrambleVest"
+},
+{
+"itemName": "DA_SunfireCape"
+},
+{
+"itemName": "DA_Artifact_MogulsMail"
+}
+]
+},
+"DA_Samira19": {
+"unit": "DA_Samira19",
+"count": 61448,
+"place": 287516,
+"avg": 4.679,
+"pick": 0.023737634395309955,
+"items": [
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_TacticiansCrown"
+},
+{
+"itemName": "DA_Component_BFSword"
+},
+{
+"itemName": "DA_Component_RecurveBow"
+},
+{
+"itemName": "DA_GiantSlayer"
+}
+]
+},
+"DA_Briar19": {
+"unit": "DA_Briar19",
+"count": 58604,
+"place": 277662,
+"avg": 4.7379,
+"pick": 0.022638984606541214,
+"items": [
+{
+"itemName": "DA_TitansResolve"
+},
+{
+"itemName": "DA_SteraksGage"
+},
+{
+"itemName": "DA_Bloodthirster"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_EdgeOfNight"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_LastWhisper"
+}
+]
+},
+"DA_Lux19": {
+"unit": "DA_Lux19",
+"count": 57308,
+"place": 277672,
+"avg": 4.8453,
+"pick": 0.022138334069887106,
+"items": [
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_VoidStaff"
+},
+{
+"itemName": "DA_RabadonsDeathcap"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_Morellonomicon"
+},
+{
+"itemName": "DA_ArchangelsStaff"
+},
+{
+"itemName": "DA_StrikersFlail"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_HextechGunblade"
+}
+]
+},
+"DA_Camille19": {
+"unit": "DA_Camille19",
+"count": 45976,
+"place": 216985,
+"avg": 4.7195,
+"pick": 0.017760732309575096,
+"items": [
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_SteraksGage"
+},
+{
+"itemName": "DA_Bloodthirster"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_TitansResolve"
+},
+{
+"itemName": "DA_EdgeOfNight"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_Evenshroud"
+}
+]
+},
+"DA_RenataGlasc19": {
+"unit": "DA_RenataGlasc19",
+"count": 39297,
+"place": 196305,
+"avg": 4.9954,
+"pick": 0.015180605045444853,
+"items": [
+{
+"itemName": "DA_ArchangelsStaff"
+},
+{
+"itemName": "DA_Morellonomicon"
+},
+{
+"itemName": "DA_HextechGunblade"
+},
+{
+"itemName": "DA_VoidStaff"
+},
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_BlueBuff"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_RabadonsDeathcap"
+},
+{
+"itemName": "DA_AdaptiveHelm"
+}
+]
+},
+"DA_Katarina19": {
+"unit": "DA_Katarina19",
+"count": 16113,
+"place": 85196,
+"avg": 5.2874,
+"pick": 0.006224523223076899,
+"items": [
+{
+"itemName": "DA_JeweledGauntlet"
+},
+{
+"itemName": "DA_HandOfJustice"
+},
+{
+"itemName": "DA_EdgeOfNight"
+},
+{
+"itemName": "DA_RabadonsDeathcap"
+},
+{
+"itemName": "DA_ThiefsGloves"
+},
+{
+"itemName": "DA_Bloodthirster"
+},
+{
+"itemName": "DA_Morellonomicon"
+},
+{
+"itemName": "DA_Component_NeedlesslyLargeRod"
+},
+{
+"itemName": "DA_TitansResolve"
+},
+{
+"itemName": "DA_Arcanist19_Emblem"
+}
+]
+},
+"DA_Varus19": {
+"unit": "DA_Varus19",
+"count": 14301,
+"place": 74591,
+"avg": 5.2158,
+"pick": 0.00552453960238458,
+"items": [
+{
+"itemName": "DA_SpearOfShojin"
+},
+{
+"itemName": "DA_InfinityEdge"
+},
+{
+"itemName": "DA_LastWhisper"
+},
+{
+"itemName": "DA_GuinsoosRageblade"
+},
+{
+"itemName": "DA_RedBuff"
+},
+{
+"itemName": "DA_BlueBuff"
+},
+{
+"itemName": "DA_Deathblade"
+},
+{
+"itemName": "DA_Morellonomicon"
+},
+{
+"itemName": "DA_GiantSlayer"
+},
+{
+"itemName": "DA_TacticiansCrown"
+}
+]
+}
+},
+"itemNames": {
+"DA_GargoyleStoneplate": {
+"itemName": "DA_GargoyleStoneplate",
+"count": 2396525,
+"place": 10531386,
+"avg": 4.3944,
+"pick": 0.9257882155516891,
+"units": [
+{
+"unit": "DA_Garen19"
+},
+{
+"unit": "DA_Yorick19"
+},
+{
+"unit": "DA_Shyvana19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Zac19"
+}
+]
+},
+"DA_SpearOfShojin": {
+"itemName": "DA_SpearOfShojin",
+"count": 1478190,
+"place": 6318962,
+"avg": 4.2748,
+"pick": 0.5710313401055075,
+"units": [
+{
+"unit": "DA_19_Ahri"
+},
+{
+"unit": "DA_Jax19"
+},
+{
+"unit": "DA_Draven19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Seraphine19_Indie"
+}
+]
+},
+"DA_SpiritVisage": {
+"itemName": "DA_SpiritVisage",
+"count": 1389058,
+"place": 5916955,
+"avg": 4.2597,
+"pick": 0.5365992539688916,
+"units": [
+{
+"unit": "DA_Yorick19"
+},
+{
+"unit": "DA_Shyvana19"
+},
+{
+"unit": "DA_Thresh19"
+},
+{
+"unit": "DA_Zac19"
+},
+{
+"unit": "DA_Leona19"
+}
+]
+},
+"DA_GuinsoosRageblade": {
+"itemName": "DA_GuinsoosRageblade",
+"count": 1302691,
+"place": 5730639,
+"avg": 4.3991,
+"pick": 0.5032352995713566,
+"units": [
+{
+"unit": "DA_Vayne19"
+},
+{
+"unit": "DA_Jinx19"
+},
+{
+"unit": "DA_Aphelios19"
+},
+{
+"unit": "DA_Kaisa19"
+},
+{
+"unit": "DA_Kayle19"
+}
+]
+},
+"DA_JeweledGauntlet": {
+"itemName": "DA_JeweledGauntlet",
+"count": 1204741,
+"place": 5147515,
+"avg": 4.2727,
+"pick": 0.46539678100247545,
+"units": [
+{
+"unit": "DA_19_Ahri"
+},
+{
+"unit": "DA_Kayle19"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_Aurora19"
+},
+{
+"unit": "DA_Mel19"
+}
+]
+},
+"DA_InfinityEdge": {
+"itemName": "DA_InfinityEdge",
+"count": 1179415,
+"place": 5124222,
+"avg": 4.3447,
+"pick": 0.45561323509869306,
+"units": [
+{
+"unit": "DA_Jinx19"
+},
+{
+"unit": "DA_Jhin19"
+},
+{
+"unit": "DA_Draven19"
+},
+{
+"unit": "DA_Aphelios19"
+},
+{
+"unit": "DA_Vayne19"
+}
+]
+},
+"DA_WarmogsArmor": {
+"itemName": "DA_WarmogsArmor",
+"count": 1019905,
+"place": 4267484,
+"avg": 4.1842,
+"pick": 0.3939938160387417,
+"units": [
+{
+"unit": "DA_Yorick19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Zac19"
+},
+{
+"unit": "DA_Shyvana19"
+},
+{
+"unit": "DA_DrMundo19"
+}
+]
+},
+"DA_Crownguard": {
+"itemName": "DA_Crownguard",
+"count": 983623,
+"place": 4129095,
+"avg": 4.1978,
+"pick": 0.37997791883898524,
+"units": [
+{
+"unit": "DA_Thresh19"
+},
+{
+"unit": "DA_Zac19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Garen19"
+},
+{
+"unit": "DA_Yorick19"
+}
+]
+},
+"DA_Morellonomicon": {
+"itemName": "DA_Morellonomicon",
+"count": 916853,
+"place": 3856432,
+"avg": 4.2062,
+"pick": 0.3541843722862114,
+"units": [
+{
+"unit": "DA_Seraphine19_Indie"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_Alune19"
+},
+{
+"unit": "DA_Vladimir19"
+}
+]
+},
+"DA_ThiefsGloves": {
+"itemName": "DA_ThiefsGloves",
+"count": 896798,
+"place": 3496236,
+"avg": 3.8986,
+"pick": 0.3464370370141449,
+"units": [
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_KSante19"
+},
+{
+"unit": "DA_Locke19"
+},
+{
+"unit": "DA_Pyke19"
+},
+{
+"unit": "DA_Smeech19"
+}
+]
+},
+"DA_LastWhisper": {
+"itemName": "DA_LastWhisper",
+"count": 882277,
+"place": 3783434,
+"avg": 4.2883,
+"pick": 0.3408275104379456,
+"units": [
+{
+"unit": "DA_Jhin19"
+},
+{
+"unit": "DA_Jinx19"
+},
+{
+"unit": "DA_Vayne19"
+},
+{
+"unit": "DA_Ashe19"
+},
+{
+"unit": "DA_Kaisa19"
+}
+]
+},
+"DA_VoidStaff": {
+"itemName": "DA_VoidStaff",
+"count": 877682,
+"place": 3615875,
+"avg": 4.1198,
+"pick": 0.3390524415984968,
+"units": [
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Seraphine19_Indie"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_Alune19"
+},
+{
+"unit": "DA_Bard19"
+}
+]
+},
+"DA_ProtectorsVow": {
+"itemName": "DA_ProtectorsVow",
+"count": 736957,
+"place": 3023476,
+"avg": 4.1026,
+"pick": 0.28468975118904505,
+"units": [
+{
+"unit": "DA_Alistar19"
+},
+{
+"unit": "DA_Yorick19"
+},
+{
+"unit": "DA_Zac19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Garen19"
+}
+]
+},
+"DA_SteraksGage": {
+"itemName": "DA_SteraksGage",
+"count": 732057,
+"place": 2970312,
+"avg": 4.0575,
+"pick": 0.28279685949953487,
+"units": [
+{
+"unit": "DA_Garen19"
+},
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Pyke19"
+},
+{
+"unit": "DA_Vi19"
+}
+]
+},
+"DA_HandOfJustice": {
+"itemName": "DA_HandOfJustice",
+"count": 659990,
+"place": 2636754,
+"avg": 3.9951,
+"pick": 0.25495705839995797,
+"units": [
+{
+"unit": "DA_Qiyana19"
+},
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Evelynn19"
+},
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Pyke19"
+}
+]
+},
+"DA_StrikersFlail": {
+"itemName": "DA_StrikersFlail",
+"count": 633077,
+"place": 2604394,
+"avg": 4.1139,
+"pick": 0.24456044737143015,
+"units": [
+{
+"unit": "DA_19_Ahri"
+},
+{
+"unit": "DA_Kayle19"
+},
+{
+"unit": "DA_Aurora19"
+},
+{
+"unit": "DA_Draven19"
+},
+{
+"unit": "DA_Graves19"
+}
+]
+},
+"DA_RedBuff": {
+"itemName": "DA_RedBuff",
+"count": 603937,
+"place": 2532721,
+"avg": 4.1937,
+"pick": 0.23330353638524132,
+"units": [
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_Kayle19"
+},
+{
+"unit": "DA_Alune19"
+},
+{
+"unit": "DA_Seraphine19_Indie"
+}
+]
+},
+"DA_Bloodthirster": {
+"itemName": "DA_Bloodthirster",
+"count": 598290,
+"place": 2432977,
+"avg": 4.0666,
+"pick": 0.2311220752891875,
+"units": [
+{
+"unit": "DA_Jax19"
+},
+{
+"unit": "DA_Mordekaiser19"
+},
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Yone19"
+}
+]
+},
+"DA_EdgeOfNight": {
+"itemName": "DA_EdgeOfNight",
+"count": 577842,
+"place": 2309573,
+"avg": 3.9969,
+"pick": 0.22322292237753377,
+"units": [
+{
+"unit": "DA_Qiyana19"
+},
+{
+"unit": "DA_Mordekaiser19"
+},
+{
+"unit": "DA_Pyke19"
+},
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Smeech19"
+}
+]
+},
+"DA_GiantSlayer": {
+"itemName": "DA_GiantSlayer",
+"count": 551518,
+"place": 2227232,
+"avg": 4.0384,
+"pick": 0.2130538446561736,
+"units": [
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Jhin19"
+},
+{
+"unit": "DA_Vayne19"
+},
+{
+"unit": "DA_Kayle19"
+},
+{
+"unit": "DA_Mel19"
+}
+]
+},
+"DA_AdaptiveHelm": {
+"itemName": "DA_AdaptiveHelm",
+"count": 544075,
+"place": 2168985,
+"avg": 3.9866,
+"pick": 0.21017858081025034,
+"units": [
+{
+"unit": "DA_Vladimir19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Sona19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Yuumi19"
+}
+]
+},
+"DA_RabadonsDeathcap": {
+"itemName": "DA_RabadonsDeathcap",
+"count": 534424,
+"place": 2162185,
+"avg": 4.0458,
+"pick": 0.20645035679076826,
+"units": [
+{
+"unit": "DA_Evelynn19"
+},
+{
+"unit": "DA_19_Ahri"
+},
+{
+"unit": "DA_Aurora19"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_Kayle19"
+}
+]
+},
+"DA_Deathblade": {
+"itemName": "DA_Deathblade",
+"count": 522772,
+"place": 2155385,
+"avg": 4.123,
+"pick": 0.20194913761399844,
+"units": [
+{
+"unit": "DA_Jhin19"
+},
+{
+"unit": "DA_Draven19"
+},
+{
+"unit": "DA_Ashe19"
+},
+{
+"unit": "DA_Jinx19"
+},
+{
+"unit": "DA_Vayne19"
+}
+]
+},
+"DA_BlueBuff": {
+"itemName": "DA_BlueBuff",
+"count": 521700,
+"place": 2123319,
+"avg": 4.07,
+"pick": 0.2015350192688648,
+"units": [
+{
+"unit": "DA_Vladimir19"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_19_Ahri"
+},
+{
+"unit": "DA_Lulu19"
+}
+]
+},
+"DA_SunfireCape": {
+"itemName": "DA_SunfireCape",
+"count": 472777,
+"place": 1979843,
+"avg": 4.1877,
+"pick": 0.1826358478145986,
+"units": [
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Yorick19"
+},
+{
+"unit": "DA_KSante19"
+},
+{
+"unit": "DA_Zac19"
+},
+{
+"unit": "DA_Gragas19"
+}
+]
+},
+"DA_TitansResolve": {
+"itemName": "DA_TitansResolve",
+"count": 455745,
+"place": 1827496,
+"avg": 4.0099,
+"pick": 0.17605631082363193,
+"units": [
+{
+"unit": "DA_Jax19"
+},
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Yone19"
+},
+{
+"unit": "DA_Vi19"
+},
+{
+"unit": "DA_Graves19"
+}
+]
+},
+"DA_Evenshroud": {
+"itemName": "DA_Evenshroud",
+"count": 405593,
+"place": 1650077,
+"avg": 4.0683,
+"pick": 0.1566823712292825,
+"units": [
+{
+"unit": "DA_Gragas19"
+},
+{
+"unit": "DA_KSante19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Ekko19"
+},
+{
+"unit": "DA_Yorick19"
+}
+]
+},
+"DA_KrakensFury": {
+"itemName": "DA_KrakensFury",
+"count": 355635,
+"place": 1505915,
+"avg": 4.2344,
+"pick": 0.13738337469366058,
+"units": [
+{
+"unit": "DA_Vayne19"
+},
+{
+"unit": "DA_Kaisa19"
+},
+{
+"unit": "DA_Aphelios19"
+},
+{
+"unit": "DA_Jinx19"
+},
+{
+"unit": "DA_Ashe19"
+}
+]
+},
+"DA_HextechGunblade": {
+"itemName": "DA_HextechGunblade",
+"count": 323172,
+"place": 1291055,
+"avg": 3.9949,
+"pick": 0.12484277409844273,
+"units": [
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_TwistedFate19"
+},
+{
+"unit": "DA_Kayle19"
+},
+{
+"unit": "DA_Seraphine19_Indie"
+}
+]
+},
+"DA_NashorsTooth": {
+"itemName": "DA_NashorsTooth",
+"count": 316144,
+"place": 1272345,
+"avg": 4.0246,
+"pick": 0.12212782658948819,
+"units": [
+{
+"unit": "DA_Evelynn19"
+},
+{
+"unit": "DA_19_Ahri"
+},
+{
+"unit": "DA_Aurora19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Yuumi19"
+}
+]
+},
+"DA_ArchangelsStaff": {
+"itemName": "DA_ArchangelsStaff",
+"count": 310140,
+"place": 1238700,
+"avg": 3.994,
+"pick": 0.11980845481319863,
+"units": [
+{
+"unit": "DA_Lulu19"
+},
+{
+"unit": "DA_19_Ahri"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Alune19"
+}
+]
+},
+"DA_DragonsClaw": {
+"itemName": "DA_DragonsClaw",
+"count": 307224,
+"place": 1253181,
+"avg": 4.079,
+"pick": 0.11868199110572689,
+"units": [
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Yorick19"
+},
+{
+"unit": "DA_Garen19"
+},
+{
+"unit": "DA_Zac19"
+},
+{
+"unit": "DA_DrMundo19"
+}
+]
+},
+"DA_SteadfastHeart": {
+"itemName": "DA_SteadfastHeart",
+"count": 304578,
+"place": 1213772,
+"avg": 3.9851,
+"pick": 0.11765982959339141,
+"units": [
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Yorick19"
+},
+{
+"unit": "DA_Nasus19"
+},
+{
+"unit": "DA_Garen19"
+},
+{
+"unit": "DA_Zac19"
+}
+]
+},
+"DA_IonicSpark": {
+"itemName": "DA_IonicSpark",
+"count": 276825,
+"place": 1083021,
+"avg": 3.9123,
+"pick": 0.10693872284666187,
+"units": [
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Nasus19"
+},
+{
+"unit": "DA_Gragas19"
+},
+{
+"unit": "DA_Yorick19"
+},
+{
+"unit": "DA_Swain19"
+}
+]
+},
+"DA_BrambleVest": {
+"itemName": "DA_BrambleVest",
+"count": 234128,
+"place": 908975,
+"avg": 3.8824,
+"pick": 0.09044468275135284,
+"units": [
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Yorick19"
+},
+{
+"unit": "DA_Garen19"
+},
+{
+"unit": "DA_Zac19"
+},
+{
+"unit": "DA_Shyvana19"
+}
+]
+},
+"DA_Quicksilver": {
+"itemName": "DA_Quicksilver",
+"count": 168609,
+"place": 662802,
+"avg": 3.931,
+"pick": 0.06513440303604374,
+"units": [
+{
+"unit": "DA_Mordekaiser19"
+},
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Yone19"
+},
+{
+"unit": "DA_Pyke19"
+}
+]
+},
+"DA_Component_GiantsBelt": {
+"itemName": "DA_Component_GiantsBelt",
+"count": 156689,
+"place": 739272,
+"avg": 4.7181,
+"pick": 0.06052965427299052,
+"units": [
+{
+"unit": "DA_KSante19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Galio19"
+},
+{
+"unit": "DA_Swain19"
+},
+{
+"unit": "DA_Yorick19"
+}
+]
+},
+"DA_Component_RecurveBow": {
+"itemName": "DA_Component_RecurveBow",
+"count": 139756,
+"place": 667500,
+"avg": 4.7762,
+"pick": 0.0539883614202405,
+"units": [
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_TwistedFate19"
+},
+{
+"unit": "DA_Lucian19"
+},
+{
+"unit": "DA_Bard19"
+},
+{
+"unit": "DA_Alune19"
+}
+]
+},
+"DA_Mosher19_Emblem": {
+"itemName": "DA_Mosher19_Emblem",
+"count": 129685,
+"place": 440018,
+"avg": 3.393,
+"pick": 0.050097889541657524,
+"units": [
+{
+"unit": "DA_Jhin19"
+},
+{
+"unit": "DA_Vladimir19"
+},
+{
+"unit": "DA_Mordekaiser19"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_19_Ahri"
+}
+]
+},
+"DA_Component_NeedlesslyLargeRod": {
+"itemName": "DA_Component_NeedlesslyLargeRod",
+"count": 124461,
+"place": 602420,
+"avg": 4.8402,
+"pick": 0.04807983521798386,
+"units": [
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_TwistedFate19"
+},
+{
+"unit": "DA_Alune19"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_Bard19"
+}
+]
+},
+"DA_Component_TearOfTheGoddess": {
+"itemName": "DA_Component_TearOfTheGoddess",
+"count": 117870,
+"place": 560481,
+"avg": 4.7551,
+"pick": 0.04553370274337951,
+"units": [
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Alune19"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_TwistedFate19"
+},
+{
+"unit": "DA_KSante19"
+}
+]
+},
+"DA_Component_NegatronCloak": {
+"itemName": "DA_Component_NegatronCloak",
+"count": 116597,
+"place": 552700,
+"avg": 4.7403,
+"pick": 0.04504193720853331,
+"units": [
+{
+"unit": "DA_KSante19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Galio19"
+},
+{
+"unit": "DA_Swain19"
+},
+{
+"unit": "DA_Yorick19"
+}
+]
+},
+"DA_Component_ChainVest": {
+"itemName": "DA_Component_ChainVest",
+"count": 116507,
+"place": 546570,
+"avg": 4.6913,
+"pick": 0.045007169810154554,
+"units": [
+{
+"unit": "DA_KSante19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Galio19"
+},
+{
+"unit": "DA_Swain19"
+},
+{
+"unit": "DA_Yorick19"
+}
+]
+},
+"DA_Component_BFSword": {
+"itemName": "DA_Component_BFSword",
+"count": 113598,
+"place": 554509,
+"avg": 4.8813,
+"pick": 0.04388341023366782,
+"units": [
+{
+"unit": "DA_Lucian19"
+},
+{
+"unit": "DA_Pyke19"
+},
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Vayne19"
+}
+]
+},
+"DA_Component_SparringGloves": {
+"itemName": "DA_Component_SparringGloves",
+"count": 100976,
+"place": 486241,
+"avg": 4.8154,
+"pick": 0.03900747576326029,
+"units": [
+{
+"unit": "DA_Pyke19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Lucian19"
+},
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Locke19"
+}
+]
+},
+"DA_IllBeats19_Emblem": {
+"itemName": "DA_IllBeats19_Emblem",
+"count": 98645,
+"place": 400044,
+"avg": 4.0554,
+"pick": 0.038107000145250466,
+"units": [
+{
+"unit": "DA_Kaisa19"
+},
+{
+"unit": "DA_Vayne19"
+},
+{
+"unit": "DA_Swain19"
+},
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Leona19"
+}
+]
+},
+"DA_Hitmaker19_Emblem": {
+"itemName": "DA_Hitmaker19_Emblem",
+"count": 97223,
+"place": 340044,
+"avg": 3.4976,
+"pick": 0.0375576752508661,
+"units": [
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Jhin19"
+},
+{
+"unit": "DA_Yasuo19"
+},
+{
+"unit": "DA_LeeSin19"
+},
+{
+"unit": "DA_Mel19"
+}
+]
+},
+"DA_Renegade19_Emblem": {
+"itemName": "DA_Renegade19_Emblem",
+"count": 89134,
+"place": 368225,
+"avg": 4.1311,
+"pick": 0.03443285874546865,
+"units": [
+{
+"unit": "DA_Vayne19"
+},
+{
+"unit": "DA_Ekko19"
+},
+{
+"unit": "DA_Locke19"
+},
+{
+"unit": "DA_Akali_TrueDamage19"
+},
+{
+"unit": "DA_Mel19"
+}
+]
+},
+"DA_Swiftstriker19_Emblem": {
+"itemName": "DA_Swiftstriker19_Emblem",
+"count": 84313,
+"place": 331003,
+"avg": 3.9259,
+"pick": 0.032570485105646536,
+"units": [
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Vi19"
+},
+{
+"unit": "DA_Mordekaiser19"
+}
+]
+},
+"DA_Artifact_GoldCollector": {
+"itemName": "DA_Artifact_GoldCollector",
+"count": 83004,
+"place": 338771,
+"avg": 4.0814,
+"pick": 0.03206481261144883,
+"units": [
+{
+"unit": "DA_Jhin19"
+},
+{
+"unit": "DA_Qiyana19"
+},
+{
+"unit": "DA_Jinx19"
+},
+{
+"unit": "DA_Draven19"
+},
+{
+"unit": "DA_Vayne19"
+}
+]
+},
+"DA_Heartsteel19_Emblem": {
+"itemName": "DA_Heartsteel19_Emblem",
+"count": 82506,
+"place": 355483,
+"avg": 4.3086,
+"pick": 0.03187243300708637,
+"units": [
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_DrMundo19"
+},
+{
+"unit": "DA_Nunu19"
+},
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Galio19"
+}
+]
+},
+"DA_Bodyguard19_Emblem": {
+"itemName": "DA_Bodyguard19_Emblem",
+"count": 81344,
+"place": 314485,
+"avg": 3.8661,
+"pick": 0.031423547263573964,
+"units": [
+{
+"unit": "DA_Seraphine19_Indie"
+},
+{
+"unit": "DA_Vi19"
+},
+{
+"unit": "DA_DrMundo19"
+},
+{
+"unit": "DA_Galio19"
+},
+{
+"unit": "DA_Garen19"
+}
+]
+},
+"DA_Pentakill19_Emblem": {
+"itemName": "DA_Pentakill19_Emblem",
+"count": 80984,
+"place": 333137,
+"avg": 4.1136,
+"pick": 0.03128447767005894,
+"units": [
+{
+"unit": "DA_Locke19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Nidalee19"
+},
+{
+"unit": "DA_Garen19"
+},
+{
+"unit": "DA_Smeech19"
+}
+]
+},
+"TFT_Emblem_CHANGEME": {
+"itemName": "TFT_Emblem_CHANGEME",
+"count": 71445,
+"place": 295252,
+"avg": 4.1326,
+"pick": 0.02759951974633706,
+"units": [
+{
+"unit": "DA_Amumu19"
+},
+{
+"unit": "DA_19_Ahri"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_BaronNashor19"
+}
+]
+},
+"DA_Artifact_GamblersBlade": {
+"itemName": "DA_Artifact_GamblersBlade",
+"count": 70504,
+"place": 279461,
+"avg": 3.9638,
+"pick": 0.02723600728106583,
+"units": [
+{
+"unit": "DA_Kaisa19"
+},
+{
+"unit": "DA_Vayne19"
+},
+{
+"unit": "DA_Kayle19"
+},
+{
+"unit": "DA_TwistedFate19"
+},
+{
+"unit": "DA_Jinx19"
+}
+]
+},
+"DA_KDA19_Emblem": {
+"itemName": "DA_KDA19_Emblem",
+"count": 69831,
+"place": 298471,
+"avg": 4.2742,
+"pick": 0.026976024402078008,
+"units": [
+{
+"unit": "DA_Seraphine19_Indie"
+},
+{
+"unit": "DA_Qiyana19"
+},
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_Ekko19"
+},
+{
+"unit": "DA_Smeech19"
+}
+]
+},
+"DA_Oceansong19_Emblem": {
+"itemName": "DA_Oceansong19_Emblem",
+"count": 60826,
+"place": 252151,
+"avg": 4.1454,
+"pick": 0.023497353042070096,
+"units": [
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_Lulu19"
+},
+{
+"unit": "DA_Pyke19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Yorick19"
+}
+]
+},
+"DA_IonicSpark19_Emblem": {
+"itemName": "DA_IonicSpark19_Emblem",
+"count": 60623,
+"place": 258634,
+"avg": 4.2663,
+"pick": 0.023418933243504678,
+"units": [
+{
+"unit": "DA_MissFortune19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Nunu19"
+},
+{
+"unit": "DA_DrMundo19"
+},
+{
+"unit": "DA_Xayah19"
+}
+]
+},
+"DA_TacticiansCrown": {
+"itemName": "DA_TacticiansCrown",
+"count": 60569,
+"place": 240048,
+"avg": 3.9632,
+"pick": 0.02339807280447742,
+"units": [
+{
+"unit": "DA_Lucian19"
+},
+{
+"unit": "DA_Bard19"
+},
+{
+"unit": "DA_Gnar19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_KSante19"
+}
+]
+},
+"DA_Frontman19_Emblem": {
+"itemName": "DA_Frontman19_Emblem",
+"count": 58845,
+"place": 235930,
+"avg": 4.0093,
+"pick": 0.022732083973311,
+"units": [
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_DrMundo19"
+},
+{
+"unit": "DA_Braum19"
+},
+{
+"unit": "DA_Garen19"
+},
+{
+"unit": "DA_KSante19"
+}
+]
+},
+"DA_Artifact_MogulsMail": {
+"itemName": "DA_Artifact_MogulsMail",
+"count": 57170,
+"place": 246701,
+"avg": 4.3152,
+"pick": 0.022085024059039678,
+"units": [
+{
+"unit": "DA_Yorick19"
+},
+{
+"unit": "DA_Zac19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_Garen19"
+},
+{
+"unit": "DA_Braum19"
+}
+]
+},
+"DA_Virtuosos19_Emblem": {
+"itemName": "DA_Virtuosos19_Emblem",
+"count": 54220,
+"place": 223958,
+"avg": 4.1305,
+"pick": 0.02094542600106929,
+"units": [
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Galio19"
+},
+{
+"unit": "DA_KSante19"
+},
+{
+"unit": "DA_Lucian19"
+}
+]
+},
+"DA_DemonVision19_Emblem": {
+"itemName": "DA_DemonVision19_Emblem",
+"count": 49712,
+"place": 206586,
+"avg": 4.1557,
+"pick": 0.019203965646719966,
+"units": [
+{
+"unit": "DA_TwistedFate19"
+},
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Smeech19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Galio19"
+}
+]
+},
+"DA_Arcanist19_Emblem": {
+"itemName": "DA_Arcanist19_Emblem",
+"count": 43085,
+"place": 185056,
+"avg": 4.2951,
+"pick": 0.016643926212764115,
+"units": [
+{
+"unit": "DA_Yuumi19"
+},
+{
+"unit": "DA_19_Ahri"
+},
+{
+"unit": "DA_Locke19"
+},
+{
+"unit": "DA_Aurora19"
+},
+{
+"unit": "DA_Bard19"
+}
+]
+},
+"DA_TacticiansCape": {
+"itemName": "DA_TacticiansCape",
+"count": 30079,
+"place": 128586,
+"avg": 4.2749,
+"pick": 0.011619650842607215,
+"units": [
+{
+"unit": "DA_Lucian19"
+},
+{
+"unit": "DA_Bard19"
+},
+{
+"unit": "DA_Gnar19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_KSante19"
+}
+]
+},
+"DA_HandOfJusticeRadiant": {
+"itemName": "DA_HandOfJusticeRadiant",
+"count": 16766,
+"place": 66363,
+"avg": 3.9582,
+"pick": 0.006476780013536107,
+"units": [
+{
+"unit": "DA_Qiyana19"
+},
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Jax19"
+},
+{
+"unit": "DA_Mordekaiser19"
+},
+{
+"unit": "DA_Viego19"
+}
+]
+},
+"DA_Artifact_SilvermereDawn": {
+"itemName": "DA_Artifact_SilvermereDawn",
+"count": 11850,
+"place": 50349,
+"avg": 4.2489,
+"pick": 0.004577707453203082,
+"units": [
+{
+"unit": "DA_Senna19"
+},
+{
+"unit": "DA_Draven19"
+},
+{
+"unit": "DA_Qiyana19"
+},
+{
+"unit": "DA_Graves19"
+},
+{
+"unit": "DA_Pyke19"
+}
+]
+},
+"DA_TacticiansShield": {
+"itemName": "DA_TacticiansShield",
+"count": 6870,
+"place": 25740,
+"avg": 3.7467,
+"pick": 0.0026539114095784954,
+"units": [
+{
+"unit": "DA_KSante19"
+},
+{
+"unit": "DA_Lucian19"
+},
+{
+"unit": "DA_Olaf19"
+},
+{
+"unit": "DA_Galio19"
+},
+{
+"unit": "DA_Bard19"
+}
+]
+},
+"DA_Component_Spatula": {
+"itemName": "DA_Component_Spatula",
+"count": 5332,
+"place": 28814,
+"avg": 5.404,
+"pick": 0.0020597752017281713,
+"units": [
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Leona19"
+},
+{
+"unit": "DA_KSante19"
+},
+{
+"unit": "DA_Lucian19"
+},
+{
+"unit": "DA_Seraphine19_Indie"
+}
+]
+},
+"DA_Component_FryingPan": {
+"itemName": "DA_Component_FryingPan",
+"count": 3792,
+"place": 20117,
+"avg": 5.3051,
+"pick": 0.001464866385024986,
+"units": [
+{
+"unit": "DA_KSante19"
+},
+{
+"unit": "DA_Mel19"
+},
+{
+"unit": "DA_Seraphine19_Indie"
+},
+{
+"unit": "DA_Lucian19"
+},
+{
+"unit": "DA_TwistedFate19"
+}
+]
+}
+}
+}

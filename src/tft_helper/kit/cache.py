@@ -1,0 +1,60 @@
+"""命令行工具用的下载缓存（主程序不用，主程序只在内存里放数据）。
+
+同一份数据短时间内反复查不用重新下载：名字说明（lookup，1.3 MB）缓存 12 小时，其余 30 分钟。
+位置：环境变量 TFT_KIT_CACHE；否则 Windows 是 %LOCALAPPDATA%\\tft-helper\\kit-cache，其他系统 ~/.cache/tft-helper/kit。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+from tft_helper.data.metatft import MetaTftClient
+
+LOOKUP_TTL = 12 * 3600
+DEFAULT_TTL = 30 * 60
+
+
+def cache_dir() -> Path:
+    env = os.environ.get("TFT_KIT_CACHE")
+    if env:
+        return Path(env)
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        return Path(local) / "tft-helper" / "kit-cache"
+    return Path.home() / ".cache" / "tft-helper" / "kit"
+
+
+class CachingClient(MetaTftClient):
+    def __init__(self, *args: Any, fresh: bool = False, directory: Path | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fresh = fresh
+        self.directory = directory or cache_dir()
+        self.hits = 0
+        self.downloads = 0
+
+    def get(self, url: str, params: dict[str, Any] | None = None) -> Any:
+        key = url + "?" + "&".join(f"{k}={v}" for k, v in sorted((params or {}).items()))
+        path = self.directory / (hashlib.sha1(key.encode()).hexdigest()[:20] + ".json")
+        ttl = LOOKUP_TTL if "/lookups/" in url else DEFAULT_TTL
+        if not self.fresh and path.exists() and time.time() - path.stat().st_mtime < ttl:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                self.hits += 1
+                return data
+            except (OSError, ValueError):
+                pass
+        data = super().get(url, params)
+        self.downloads += 1
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            pass   # 写不了缓存也照常返回
+        return data
