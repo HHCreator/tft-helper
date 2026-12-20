@@ -15,7 +15,7 @@ from tft_fake import fake  # noqa: F401  （fixture）
 @pytest.fixture
 def run(fake, tmp_path, monkeypatch, capsys):
     def factory(*args, fresh=False, **kwargs):
-        return CachingClient(transport=httpx.MockTransport(fake.handler), fresh=fresh, directory=tmp_path)
+        return CachingClient(transport=httpx.MockTransport(fake.handler), fresh=fresh, directory=tmp_path, **kwargs)
 
     monkeypatch.setattr(cli, "CachingClient", factory)
 
@@ -50,6 +50,26 @@ def test_comp_detail(run):
     assert "烬: 无尽之刃 + 最后的轻语 + 舞者纹章" in out
     assert "升级节奏：5级 2-5  6级 3-2" in out
     assert "推荐海克斯：远征(S)" in out
+    assert "8级 19.3（最多）" in out and "9级 13.4" in out
+    assert "阵容代码：02432" in out and "TFTSet19" in out
+    assert "要解锁：锤石 —— 敌人因【古典乐】" in out
+    assert "锤石4🔒" in out
+    assert "第1排（最前）：内瑟斯@3、锤石@4" in out
+    assert "第4排（最后）：卢锡安@1、梅尔@5、史密奇@6、烬@7" in out
+    assert "win 45%" in out                       # 前期过渡的回合胜率
+
+
+def test_rank_option(run, fake):
+    code, out, _ = run("comps", "--rank", "大师+")
+    assert code == 0 and "大师以上" in out
+    stats = [r for r in fake.requests if r.url.path.endswith("comps_stats")]
+    assert stats[-1].url.params["rank"] == "CHALLENGER,GRANDMASTER,MASTER"
+
+def test_bad_rank_is_a_usage_error(run, capsys):
+    with pytest.raises(SystemExit) as exc:
+        run("comps", "--rank", "钻石二")
+    assert exc.value.code == 2
+    assert "不认识的段位“钻石二”" in capsys.readouterr().err
 
 
 def test_comp_json(run):
@@ -61,6 +81,7 @@ def test_comp_json(run):
 def test_unit_item_aug(run):
     _, out, _ = run("unit", "锤石")
     assert "【锤石】4 费" in out and "古典乐 锤石" in out
+    assert "要先解锁才会出现在商店：敌人因【古典乐】" in out
     _, out, _ = run("item", "无尽之刃")
     assert "合成：暴风大剑 + 拳套" in out
     _, out, _ = run("item", "暴风大剑")

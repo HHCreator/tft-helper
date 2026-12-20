@@ -1,0 +1,1174 @@
+{
+"results": {
+"cluster": "431000",
+"levels": [
+{
+"stage": "",
+"round": "",
+"count": 258,
+"level": 4
+},
+{
+"stage": "3",
+"round": "1",
+"count": 21929,
+"level": 5
+},
+{
+"stage": "3",
+"round": "2",
+"count": 21142,
+"level": 6
+},
+{
+"stage": "5",
+"round": "1",
+"count": 21200,
+"level": 7
+},
+{
+"stage": "6",
+"round": "1",
+"count": 11996,
+"level": 8
+},
+{
+"stage": "6",
+"round": "6",
+"count": 1340,
+"level": 9
+}
+],
+"final_levels": [
+{
+"level": "10",
+"count": 1019,
+"avg": 1.8047
+},
+{
+"level": "4",
+"count": 12,
+"avg": 8
+},
+{
+"level": "5",
+"count": 82,
+"avg": 7.9512
+},
+{
+"level": "6",
+"count": 12382,
+"avg": 6.7905
+},
+{
+"level": "7",
+"count": 24025,
+"avg": 5.2819
+},
+{
+"level": "8",
+"count": 33297,
+"avg": 3.368
+},
+{
+"level": "9",
+"count": 12475,
+"avg": 2.2665
+}
+],
+"early_options": {
+"4": [
+{
+"cluster": "431000",
+"level": 4,
+"unit_list": "DA_Annie19&DA_Ashe19&DA_Taric19&DA_Ziggs19",
+"count": 5995,
+"avg": 3.9955,
+"win": 0.5736
+},
+{
+"cluster": "431000",
+"level": 4,
+"unit_list": "DA_Ashe19&DA_Kobuko19&DA_Taric19&DA_Ziggs19",
+"count": 5221,
+"avg": 4.004,
+"win": 0.3873
+}
+],
+"5": [
+{
+"cluster": "431000",
+"level": 5,
+"unit_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Taric19&DA_Ziggs19",
+"count": 11710,
+"avg": 3.7653,
+"win": 0.6301
+},
+{
+"cluster": "431000",
+"level": 5,
+"unit_list": "DA_Annie19&DA_Ashe19&DA_Kobuko19&DA_Taric19&DA_Ziggs19",
+"count": 5293,
+"avg": 4.0359,
+"win": 0.5294
+}
+],
+"6": [
+{
+"cluster": "431000",
+"level": 6,
+"unit_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taric19&DA_Ziggs19",
+"count": 177599,
+"avg": 4.0286,
+"win": 0.677
+},
+{
+"cluster": "431000",
+"level": 6,
+"unit_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Renekton19&DA_Taric19&DA_Ziggs19",
+"count": 6970,
+"avg": 4.2148,
+"win": 0.6805
+}
+],
+"7": [
+{
+"cluster": "431000",
+"level": 7,
+"unit_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taric19&DA_Zac19&DA_Ziggs19",
+"count": 25015,
+"avg": 3.2528,
+"win": 0.6086
+},
+{
+"cluster": "431000",
+"level": 7,
+"unit_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taric19&DA_Yorick19&DA_Ziggs19",
+"count": 8589,
+"avg": 3.5313,
+"win": 0.6241
+}
+]
+},
+"options": {
+"5": [],
+"6": [],
+"7": [
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taric19&DA_Zac19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_1&DA_GlitterBomb19_1&DA_Juggernaut19_1&DA_OceanSong19_1&DA_Swiftstriker19_1",
+"score": 88.315,
+"avg": 5.0863,
+"count": 5969
+},
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taric19&DA_Zac19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_1&DA_GlitterBomb19_1&DA_Juggernaut19_1&DA_OceanSong19_2&DA_Swiftstriker19_1",
+"score": 56.148,
+"avg": 4.9212,
+"count": 1319,
+"star_trait_extra_count": 1
+},
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taric19&DA_Yorick19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_1&DA_GlitterBomb19_1&DA_Juggernaut19_1&DA_OceanSong19_1&DA_Swiftstriker19_1",
+"score": 55.247,
+"avg": 5.7715,
+"count": 1453
+}
+],
+"8": [
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taric19&DA_Yorick19&DA_Zac19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_1&DA_GlitterBomb19_1&DA_Juggernaut19_2&DA_OceanSong19_1&DA_Swiftstriker19_1",
+"score": 117.219,
+"avg": 3.3396,
+"count": 12787,
+"star_trait_extra_count": 1
+},
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taric19&DA_Yorick19&DA_Zac19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_1&DA_GlitterBomb19_1&DA_Juggernaut19_2&DA_OceanSong19_2&DA_Swiftstriker19_1",
+"score": 67.843,
+"avg": 2.893,
+"count": 2066,
+"star_trait_extra_count": 2
+},
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Braum19&DA_Lulu19&DA_Syndra19&DA_Taric19&DA_Zac19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_1&DA_GlitterBomb19_1&DA_Juggernaut19_2&DA_OceanSong19_1&DA_Swiftstriker19_1",
+"score": 60.917,
+"avg": 3.586,
+"count": 1681,
+"star_trait_extra_count": 2
+}
+],
+"9": [
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taliyah19&DA_Taric19&DA_Yorick19&DA_Zac19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_1&DA_GlitterBomb19_1&DA_Juggernaut19_2&DA_OceanSong19_2&DA_Swiftstriker19_1",
+"score": 72.573,
+"avg": 2.2208,
+"count": 2477
+},
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taliyah19&DA_Taric19&DA_Vi19&DA_Zac19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_1&DA_GlitterBomb19_1&DA_Juggernaut19_2&DA_OceanSong19_2&DA_Swiftstriker19_1",
+"score": 56.303,
+"avg": 2.0707,
+"count": 1230
+},
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Graves19&DA_Lulu19&DA_Syndra19&DA_Taric19&DA_Yorick19&DA_Zac19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_1&DA_GlitterBomb19_1&DA_Juggernaut19_2&DA_OceanSong19_2&DA_Swiftstriker19_1",
+"score": 52.379,
+"avg": 2.3696,
+"count": 855
+}
+],
+"10": [
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Nidalee19&DA_Syndra19&DA_Taliyah19&DA_Taric19&DA_Yorick19&DA_Zac19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_2&DA_GlitterBomb19_1&DA_Juggernaut19_2&DA_Nidalee19_UniqueTrait_1&DA_OceanSong19_2&DA_Swiftstriker19_1",
+"score": 27.43,
+"avg": 1.9368,
+"count": 95
+},
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taliyah19&DA_Taric19&DA_Yorick19&DA_Zac19&DA_Zeri19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_1&DA_GlitterBomb19_1&DA_Juggernaut19_2&DA_OceanSong19_2&DA_Swiftstriker19_2&DA_Zeri19_UniqueTrait_1",
+"score": 24.666,
+"avg": 1.8806,
+"count": 67
+},
+{
+"units_list": "DA_Annie19&DA_Ashe19&DA_Lulu19&DA_Syndra19&DA_Taliyah19&DA_Taric19&DA_Vi19&DA_Zac19&DA_Zeri19&DA_Ziggs19",
+"traits_list": "DA_Arcanist19_1&DA_Choreographer19_1&DA_GlitterBomb19_1&DA_Juggernaut19_2&DA_OceanSong19_2&DA_Swiftstriker19_2&DA_Zeri19_UniqueTrait_1",
+"score": 21.497,
+"avg": 1.8571,
+"count": 49
+}
+]
+},
+"builds": [
+{
+"cluster": "431000",
+"count": 15984,
+"avg": 3.865,
+"unit": "DA_Annie19",
+"buildName": [
+"DA_Crownguard",
+"DA_GargoyleStoneplate",
+"DA_GargoyleStoneplate"
+],
+"build": [],
+"num_items": 3,
+"score": 0.5387,
+"place_change": -0.385,
+"unit_numitems_count": 76662
+},
+{
+"cluster": "431000",
+"count": 5938,
+"avg": 3.5221,
+"unit": "DA_Lulu19",
+"buildName": [
+"DA_ArchangelsStaff",
+"DA_BlueBuff",
+"DA_SpearOfShojin"
+],
+"build": [],
+"num_items": 3,
+"score": 0.5,
+"place_change": -0.728,
+"unit_numitems_count": 62508
+},
+{
+"cluster": "431000",
+"count": 21217,
+"avg": 4.0473,
+"unit": "DA_Ashe19",
+"buildName": [
+"DA_Deathblade",
+"DA_InfinityEdge",
+"DA_LastWhisper"
+],
+"build": [],
+"num_items": 3,
+"score": 0.4767,
+"place_change": -0.203,
+"unit_numitems_count": 80729
+},
+{
+"cluster": "431000",
+"unit_buildNames": "DA_Lulu19&DA_RabadonsDeathcap|DA_SpearOfShojin|DA_SpearOfShojin",
+"count": 1680,
+"avg": 3.2726,
+"unit": "DA_Lulu19",
+"buildName": [
+"DA_RabadonsDeathcap",
+"DA_SpearOfShojin",
+"DA_SpearOfShojin"
+],
+"build": [],
+"num_items": 3,
+"score": 0.4673,
+"adjusted_score": 0.4673,
+"place_change": -0.977
+},
+{
+"cluster": "431000",
+"unit_buildNames": "DA_Annie19&DA_Crownguard|DA_GargoyleStoneplate|DA_SpiritVisage",
+"count": 11240,
+"avg": 3.9856,
+"unit": "DA_Annie19",
+"buildName": [
+"DA_Crownguard",
+"DA_GargoyleStoneplate",
+"DA_SpiritVisage"
+],
+"build": [],
+"num_items": 3,
+"score": 0.4337,
+"adjusted_score": 0.4337,
+"place_change": -0.264
+},
+{
+"cluster": "431000",
+"unit_buildNames": "DA_Lulu19&DA_BlueBuff|DA_RabadonsDeathcap|DA_SpearOfShojin",
+"count": 1585,
+"avg": 3.3861,
+"unit": "DA_Lulu19",
+"buildName": [
+"DA_BlueBuff",
+"DA_RabadonsDeathcap",
+"DA_SpearOfShojin"
+],
+"build": [],
+"num_items": 3,
+"score": 0.4264,
+"adjusted_score": 0.4264,
+"place_change": -0.864
+},
+{
+"cluster": "431000",
+"unit_buildNames": "DA_Lulu19&DA_ArchangelsStaff|DA_SpearOfShojin|DA_SpearOfShojin",
+"count": 2147,
+"avg": 3.4835,
+"unit": "DA_Lulu19",
+"buildName": [
+"DA_ArchangelsStaff",
+"DA_SpearOfShojin",
+"DA_SpearOfShojin"
+],
+"build": [],
+"num_items": 3,
+"score": 0.4208,
+"adjusted_score": 0.4208,
+"place_change": -0.766
+},
+{
+"cluster": "431000",
+"unit_buildNames": "DA_Lulu19&DA_Oceansong19_Emblem|DA_RabadonsDeathcap|DA_SpearOfShojin",
+"count": 478,
+"avg": 3.1381,
+"unit": "DA_Lulu19",
+"buildName": [
+"DA_Oceansong19_Emblem",
+"DA_RabadonsDeathcap",
+"DA_SpearOfShojin"
+],
+"build": [],
+"num_items": 3,
+"score": 0.3965,
+"adjusted_score": 0.3965,
+"place_change": -1.112
+},
+{
+"cluster": "431000",
+"unit_buildNames": "DA_Annie19&DA_GargoyleStoneplate|DA_GargoyleStoneplate|DA_SpiritVisage",
+"count": 4490,
+"avg": 3.9263,
+"unit": "DA_Annie19",
+"buildName": [
+"DA_GargoyleStoneplate",
+"DA_GargoyleStoneplate",
+"DA_SpiritVisage"
+],
+"build": [],
+"num_items": 3,
+"score": 0.389,
+"adjusted_score": 0.389,
+"place_change": -0.324
+},
+{
+"cluster": "431000",
+"unit_buildNames": "DA_Ashe19&DA_Deathblade|DA_Deathblade|DA_Deathblade",
+"count": 289,
+"avg": 3.4014,
+"unit": "DA_Ashe19",
+"buildName": [
+"DA_Deathblade",
+"DA_Deathblade",
+"DA_Deathblade"
+],
+"build": [],
+"num_items": 3,
+"score": 0.3875,
+"adjusted_score": 0.3875,
+"place_change": -0.849
+},
+{
+"cluster": "431000",
+"unit_buildNames": "DA_Ashe19&DA_Deathblade|DA_Deathblade|DA_InfinityEdge",
+"count": 1126,
+"avg": 3.7345,
+"unit": "DA_Ashe19",
+"buildName": [
+"DA_Deathblade",
+"DA_Deathblade",
+"DA_InfinityEdge"
+],
+"build": [],
+"num_items": 3,
+"score": 0.3829,
+"adjusted_score": 0.3829,
+"place_change": -0.515
+},
+{
+"cluster": "431000",
+"unit_buildNames": "DA_Lulu19&DA_ArchangelsStaff|DA_Oceansong19_Emblem|DA_SpearOfShojin",
+"count": 927,
+"avg": 3.4186,
+"unit": "DA_Lulu19",
+"buildName": [
+"DA_ArchangelsStaff",
+"DA_Oceansong19_Emblem",
+"DA_SpearOfShojin"
+],
+"build": [],
+"num_items": 3,
+"score": 0.3739,
+"adjusted_score": 0.3739,
+"place_change": -0.831
+}
+],
+"unit_stats": [
+{
+"unit": "DA_Ashe19",
+"tiers": [
+{
+"tier": 1,
+"avg": 7.793,
+"count": 174,
+"pcnt": 0.00209
+},
+{
+"tier": 2,
+"avg": 6.736,
+"count": 5770,
+"pcnt": 0.06928
+},
+{
+"tier": 3,
+"avg": 4.056,
+"count": 77343,
+"pcnt": 0.92863
+}
+]
+},
+{
+"unit": "DA_Annie19",
+"tiers": [
+{
+"tier": 1,
+"avg": 6.99,
+"count": 285,
+"pcnt": 0.00344
+},
+{
+"tier": 2,
+"avg": 5.918,
+"count": 13248,
+"pcnt": 0.16011
+},
+{
+"tier": 3,
+"avg": 3.918,
+"count": 69059,
+"pcnt": 0.83462
+},
+{
+"tier": 4,
+"avg": 2.563,
+"count": 151,
+"pcnt": 0.00182
+}
+]
+},
+{
+"unit": "DA_Lulu19",
+"tiers": [
+{
+"tier": 1,
+"avg": 6.256,
+"count": 597,
+"pcnt": 0.00725
+},
+{
+"tier": 2,
+"avg": 5.478,
+"count": 15109,
+"pcnt": 0.18355
+},
+{
+"tier": 3,
+"avg": 3.932,
+"count": 66611,
+"pcnt": 0.8092
+}
+]
+},
+{
+"unit": "DA_Ziggs19",
+"tiers": [
+{
+"tier": 1,
+"avg": 5.093,
+"count": 1377,
+"pcnt": 0.01689
+},
+{
+"tier": 2,
+"avg": 4.396,
+"count": 48204,
+"pcnt": 0.59121
+},
+{
+"tier": 3,
+"avg": 3.977,
+"count": 31953,
+"pcnt": 0.3919
+}
+]
+},
+{
+"unit": "DA_Taric19",
+"tiers": [
+{
+"tier": 1,
+"avg": 5.599,
+"count": 734,
+"pcnt": 0.00901
+},
+{
+"tier": 2,
+"avg": 4.592,
+"count": 39774,
+"pcnt": 0.48828
+},
+{
+"tier": 3,
+"avg": 3.889,
+"count": 40912,
+"pcnt": 0.50225
+},
+{
+"tier": 4,
+"avg": 3.105,
+"count": 38,
+"pcnt": 0.00047
+}
+]
+},
+{
+"unit": "DA_Syndra19",
+"tiers": [
+{
+"tier": 1,
+"avg": 5.059,
+"count": 9229,
+"pcnt": 0.1212
+},
+{
+"tier": 2,
+"avg": 4.087,
+"count": 64950,
+"pcnt": 0.85293
+},
+{
+"tier": 3,
+"avg": 3.442,
+"count": 1970,
+"pcnt": 0.02587
+}
+]
+},
+{
+"unit": "DA_Zac19",
+"tiers": [
+{
+"tier": 1,
+"avg": 3.941,
+"count": 33974,
+"pcnt": 0.62511
+},
+{
+"tier": 2,
+"avg": 2.747,
+"count": 20375,
+"pcnt": 0.37489
+}
+]
+},
+{
+"unit": "DA_Yorick19",
+"tiers": [
+{
+"tier": 1,
+"avg": 3.662,
+"count": 17534,
+"pcnt": 0.57687
+},
+{
+"tier": 2,
+"avg": 2.894,
+"count": 12836,
+"pcnt": 0.42231
+},
+{
+"tier": 3,
+"avg": 1.28,
+"count": 25,
+"pcnt": 0.00082
+}
+]
+}
+],
+"rerolls": {
+"1": {
+"rerolls": -8705,
+"matches": 8575,
+"count": 8714
+},
+"2": {
+"rerolls": -11,
+"matches": 173,
+"count": 179
+},
+"3": {
+"rerolls": 1728,
+"matches": 6828,
+"count": 12710
+},
+"4": {
+"rerolls": 6314,
+"matches": 8721,
+"count": 29743
+},
+"5": {
+"rerolls": 8861,
+"matches": 8266,
+"count": 21277
+},
+"6": {
+"rerolls": 504949,
+"matches": 8840,
+"count": 95429
+},
+"7": {
+"rerolls": 45002,
+"matches": 7686,
+"count": 27125
+},
+"8": {
+"rerolls": 50618,
+"matches": 5145,
+"count": 18501
+},
+"9": {
+"rerolls": 12659,
+"matches": 1422,
+"count": 3974
+},
+"10": {
+"rerolls": 785,
+"matches": 111,
+"count": 250
+},
+"-1": {
+"rerolls": 7,
+"matches": 67,
+"count": 89
+}
+},
+"positioning": {
+"units": {
+"DA_Ashe19": {
+"unit": "DA_Ashe19",
+"positions": [
+{
+"cell": "cell_1",
+"count": 223187
+},
+{
+"cell": "cell_7",
+"count": 21367
+},
+{
+"cell": "cell_6",
+"count": 8523
+},
+{
+"cell": "cell_2",
+"count": 3862
+},
+{
+"cell": "cell_5",
+"count": 589
+},
+{
+"cell": "cell_3",
+"count": 476
+}
+]
+},
+"DA_Lulu19": {
+"unit": "DA_Lulu19",
+"positions": [
+{
+"cell": "cell_2",
+"count": 210703
+},
+{
+"cell": "cell_6",
+"count": 18646
+},
+{
+"cell": "cell_5",
+"count": 9516
+},
+{
+"cell": "cell_8",
+"count": 6421
+},
+{
+"cell": "cell_3",
+"count": 3895
+},
+{
+"cell": "cell_1",
+"count": 2990
+}
+]
+},
+"DA_Annie19": {
+"unit": "DA_Annie19",
+"positions": [
+{
+"cell": "cell_25",
+"count": 202261
+},
+{
+"cell": "cell_24",
+"count": 15670
+},
+{
+"cell": "cell_16",
+"count": 15060
+},
+{
+"cell": "cell_26",
+"count": 13183
+},
+{
+"cell": "cell_15",
+"count": 3311
+},
+{
+"cell": "cell_27",
+"count": 1903
+}
+]
+},
+"DA_Syndra19": {
+"unit": "DA_Syndra19",
+"positions": [
+{
+"cell": "cell_8",
+"count": 172116
+},
+{
+"cell": "cell_10",
+"count": 17783
+},
+{
+"cell": "cell_7",
+"count": 8065
+},
+{
+"cell": "cell_13",
+"count": 7285
+},
+{
+"cell": "cell_2",
+"count": 7043
+},
+{
+"cell": "cell_6",
+"count": 6209
+}
+]
+},
+"DA_Ziggs19": {
+"unit": "DA_Ziggs19",
+"positions": [
+{
+"cell": "cell_7",
+"count": 142711
+},
+{
+"cell": "cell_10",
+"count": 33392
+},
+{
+"cell": "cell_8",
+"count": 20240
+},
+{
+"cell": "cell_1",
+"count": 16265
+},
+{
+"cell": "cell_3",
+"count": 11927
+},
+{
+"cell": "cell_2",
+"count": 9295
+}
+]
+},
+"DA_Taric19": {
+"unit": "DA_Taric19",
+"positions": [
+{
+"cell": "cell_16",
+"count": 136386
+},
+{
+"cell": "cell_15",
+"count": 35319
+},
+{
+"cell": "cell_10",
+"count": 30583
+},
+{
+"cell": "cell_20",
+"count": 11747
+},
+{
+"cell": "cell_25",
+"count": 6652
+},
+{
+"cell": "cell_19",
+"count": 5036
+}
+]
+},
+"DA_Zac19": {
+"unit": "DA_Zac19",
+"positions": [
+{
+"cell": "cell_15",
+"count": 22716
+},
+{
+"cell": "cell_16",
+"count": 19663
+},
+{
+"cell": "cell_10",
+"count": 18489
+},
+{
+"cell": "cell_20",
+"count": 3757
+},
+{
+"cell": "cell_18",
+"count": 2839
+},
+{
+"cell": "cell_19",
+"count": 2497
+}
+]
+},
+"DA_Yorick19": {
+"unit": "DA_Yorick19",
+"positions": [
+{
+"cell": "cell_15",
+"count": 15136
+},
+{
+"cell": "cell_10",
+"count": 8137
+},
+{
+"cell": "cell_16",
+"count": 6778
+},
+{
+"cell": "cell_25",
+"count": 2058
+},
+{
+"cell": "cell_18",
+"count": 1926
+},
+{
+"cell": "cell_21",
+"count": 1924
+}
+]
+},
+"DA_Taliyah19": {
+"unit": "DA_Taliyah19",
+"positions": [
+{
+"cell": "cell_8",
+"count": 1892
+},
+{
+"cell": "cell_10",
+"count": 1177
+},
+{
+"cell": "cell_11",
+"count": 700
+},
+{
+"cell": "cell_6",
+"count": 330
+},
+{
+"cell": "cell_2",
+"count": 328
+},
+{
+"cell": "cell_7",
+"count": 319
+}
+]
+},
+"DA_Braum19": {
+"unit": "DA_Braum19",
+"positions": [
+{
+"cell": "cell_10",
+"count": 1860
+},
+{
+"cell": "cell_15",
+"count": 1845
+},
+{
+"cell": "cell_16",
+"count": 803
+},
+{
+"cell": "cell_18",
+"count": 352
+},
+{
+"cell": "cell_17",
+"count": 340
+},
+{
+"cell": "cell_19",
+"count": 290
+}
+]
+},
+"DA_Renekton19": {
+"unit": "DA_Renekton19",
+"positions": [
+{
+"cell": "cell_15",
+"count": 1780
+},
+{
+"cell": "cell_16",
+"count": 1510
+},
+{
+"cell": "cell_10",
+"count": 1439
+},
+{
+"cell": "cell_25",
+"count": 562
+},
+{
+"cell": "cell_11",
+"count": 476
+},
+{
+"cell": "cell_8",
+"count": 372
+}
+]
+},
+"DA_Vi19": {
+"unit": "DA_Vi19",
+"positions": [
+{
+"cell": "cell_10",
+"count": 1760
+},
+{
+"cell": "cell_15",
+"count": 1254
+},
+{
+"cell": "cell_16",
+"count": 650
+},
+{
+"cell": "cell_11",
+"count": 394
+},
+{
+"cell": "cell_18",
+"count": 307
+},
+{
+"cell": "cell_12",
+"count": 259
+}
+]
+},
+"DA_Graves19": {
+"unit": "DA_Graves19",
+"positions": [
+{
+"cell": "cell_10",
+"count": 1175
+},
+{
+"cell": "cell_11",
+"count": 892
+},
+{
+"cell": "cell_8",
+"count": 331
+},
+{
+"cell": "cell_12",
+"count": 312
+},
+{
+"cell": "cell_15",
+"count": 288
+},
+{
+"cell": "cell_16",
+"count": 159
+}
+]
+},
+"DA_Kobuko19": {
+"unit": "DA_Kobuko19",
+"positions": [
+{
+"cell": "cell_10",
+"count": 900
+},
+{
+"cell": "cell_15",
+"count": 857
+},
+{
+"cell": "cell_16",
+"count": 680
+},
+{
+"cell": "cell_25",
+"count": 205
+},
+{
+"cell": "cell_24",
+"count": 151
+},
+{
+"cell": "cell_8",
+"count": 140
+}
+]
+},
+"DA_Nidalee19": {
+"unit": "DA_Nidalee19",
+"positions": [
+{
+"cell": "cell_10",
+"count": 624
+},
+{
+"cell": "cell_8",
+"count": 333
+},
+{
+"cell": "cell_6",
+"count": 307
+},
+{
+"cell": "cell_3",
+"count": 207
+},
+{
+"cell": "cell_4",
+"count": 152
+},
+{
+"cell": "cell_7",
+"count": 147
+}
+]
+},
+"DA_Zeri19": {
+"unit": "DA_Zeri19",
+"positions": [
+{
+"cell": "cell_7",
+"count": 301
+},
+{
+"cell": "cell_10",
+"count": 257
+},
+{
+"cell": "cell_8",
+"count": 247
+},
+{
+"cell": "cell_6",
+"count": 211
+},
+{
+"cell": "cell_3",
+"count": 187
+},
+{
+"cell": "cell_4",
+"count": 129
+}
+]
+}
+}
+}
+}
+}

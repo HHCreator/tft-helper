@@ -21,6 +21,18 @@ def test_requests_carry_metatft_origin_and_filters(fake):
     assert "PLATINUM" in params["rank"] and "IRON" not in params["rank"]
 
 
+def test_rank_filter_goes_into_comps_stats_and_snapshot(fake):
+    with fake.client(ranks="CHALLENGER,GRANDMASTER") as client:
+        snap = load_snapshot(client)
+    stats = [r for r in fake.requests if r.url.path.endswith("comps_stats")]
+    assert stats[-1].url.params["rank"] == "CHALLENGER,GRANDMASTER"
+    assert snap.ranks == "CHALLENGER,GRANDMASTER" and snap.ranks_used == ""
+    # 详情不分段位，不带 rank
+    with fake.client() as client:
+        client.comp_details("431004", 431)
+    assert "rank" not in fake.requests[-1].url.params
+
+
 def test_load_snapshot_downloads_everything(fake):
     with fake.client() as client:
         snap = load_snapshot(client)

@@ -49,6 +49,16 @@ QListWidget::item {{ padding: 4px 4px; border-bottom: 1px solid rgba(255, 255, 2
 QListWidget::item:selected {{ background: rgba(255, 255, 255, 26); color: {TEXT}; }}
 QCheckBox {{ color: {DIM}; font-size: 11px; }}
 QToolTip {{ color: {TEXT}; background: #1b2130; border: 1px solid #3a4256; padding: 4px; }}
+QPushButton#small {{ padding: 1px 6px; font-size: 11px; }}
+QPushButton#rank {{ padding: 2px 8px; font-size: 11px; }}
+QPushButton#rank::menu-indicator {{ subcontrol-position: right center; subcontrol-origin: padding; left: -2px; }}
+QPushButton#level {{ padding: 2px 0; font-size: 11px; min-width: 38px; }}
+QPushButton#level[main="true"] {{ color: {STAR}; border-color: rgba(255, 209, 102, 110); }}
+QPushButton#level:disabled {{ color: rgba(255, 255, 255, 70); }}
+QMenu {{ background: #1b2130; border: 1px solid #3a4256; padding: 4px 0; }}
+QMenu::item {{ padding: 4px 20px 4px 24px; }}
+QMenu::item:selected {{ background: rgba(255, 138, 61, 70); }}
+QMenu::separator {{ height: 1px; background: #3a4256; margin: 4px 8px; }}
 """
 
 

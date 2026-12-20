@@ -2,7 +2,8 @@
 
     python tools/mtft.py comps                 # 阵容榜
     python tools/mtft.py comps -q 锤石 烬       # 含这些英雄 / 羁绊的阵容
-    python tools/mtft.py comp 锤石 --detail     # 一个阵容的全部信息（含升级节奏、前期过渡）
+    python tools/mtft.py comp 锤石 --detail     # 一个阵容的全部信息（升级节奏、每级搜牌、各等级阵容、站位、阵容代码）
+    python tools/mtft.py comps --rank 大师+      # 换段位（默认和网页一样：铂金+）
     python tools/mtft.py unit 烬 / item 无尽之刃 / aug 远征 / augs --tier S
     python tools/mtft.py craft 暴风大剑 拳套 拳套  # 散件能合成什么、适合哪些阵容
     python tools/mtft.py find 金铲 / raw comps_data --pick results.data.tft_set
@@ -19,12 +20,14 @@ from dataclasses import asdict
 from typing import Any, Sequence
 
 from tft_helper import advisor
+from tft_helper.data import ranks as rank_filter
 from tft_helper.data.metatft import LANGS, MetaTftError
 from tft_helper.data.models import Comp, CompDetail
 from tft_helper.data.snapshot import Snapshot, build_snapshot, parse_comp_detail
 from tft_helper.kit.cache import CachingClient
 
 UNITS_NOTE = "单位：avg=平均名次（越小越好），top4/win/pick 是百分比（前四率/吃鸡率/选取率：所有玩家里玩它的比例）"
+UNIT_MARKS = "英雄后的数字是费用，★=常追三星，🔒=要先解锁才会出现在商店"
 
 
 # ---------------------------------------------------------------------------
@@ -34,7 +37,7 @@ UNITS_NOTE = "单位：avg=平均名次（越小越好），top4/win/pick 是百
 class Kit:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
-        self.client = CachingClient(fresh=args.fresh)
+        self.client = CachingClient(fresh=args.fresh, ranks=args.ranks)
         self._snapshot: Snapshot | None = None
 
     @property
@@ -49,6 +52,7 @@ class Kit:
                 "comps_stats": c.comps_stats(),
                 "lookup": c.lookup(tft_set, self.args.lang),
                 "warnings": [],
+                "ranks": c.ranks,
             }
             for key, fn in (
                 ("comp_augment_tiers", lambda: c.comp_augment_tiers(cluster)),
@@ -66,7 +70,9 @@ class Kit:
     def header(self) -> str:
         s = self.snap
         days = self.client.days
-        line = f"MetaTFT {s.set_name or s.tft_set} {s.patch}（排位，白金以上，近 {days} 天，{s.total_boards:,} 个阵容样本）"
+        line = f"MetaTFT {s.set_name or s.tft_set} {s.patch}（排位，{rank_filter.label(s.ranks)}，近 {days} 天，{s.total_boards:,} 个阵容样本）"
+        if s.ranks_used:
+            line += f"\n注意：{rank_filter.label(s.ranks)}样本太少，MetaTFT 自动放宽到{rank_filter.label(s.ranks_used)}"
         if s.warnings:
             line += "\n注意：" + "；".join(s.warnings)
         return line
@@ -82,7 +88,8 @@ def pct(v: float | None, digits: int = 1) -> str:
 
 def unit_label(s: Snapshot, unit: str, comp: Comp | None = None) -> str:
     star = "★" if comp and unit in comp.three_stars else ""
-    return f"{s.name(unit)}{s.unit_cost(unit) or ''}{star}"
+    lock = "🔒" if unit in s.units and s.units[unit].unlockable else ""
+    return f"{s.name(unit)}{s.unit_cost(unit) or ''}{star}{lock}"
 
 
 def trait_label(s: Snapshot, comp: Comp) -> str:
@@ -151,7 +158,7 @@ def cmd_comps(kit: Kit, a: argparse.Namespace) -> int:
         emit_json([dict(asdict(m.comp), rank=i + 1) for i, m in enumerate(rows)])
         return 0
     print(kit.header())
-    print(UNITS_NOTE + "；节奏：速8=运营快升 8 级，6级D=停在 6 级赌三星；英雄后的数字是费用，★=常追三星")
+    print(UNITS_NOTE + "；节奏：速8=运营快升 8 级，6级D=停在 6 级赌三星；" + UNIT_MARKS)
     hidden = len(s.comps) - len(s.visible_comps())
     print(f"【阵容】{len(rows)}/{len(pool)} 个" + ("" if a.all else f"（另有 {hidden} 个选取率 < 0.2% 的冷门阵容，加 --all 显示）"))
     print("#  T  avg top4  win pick 节奏 名字 | 最终阵容")
@@ -166,16 +173,32 @@ def cmd_comps(kit: Kit, a: argparse.Namespace) -> int:
 def print_detail(s: Snapshot, comp: Comp, d: CompDetail) -> None:
     if d.level_timings:
         print("升级节奏：" + "  ".join(f"{lvl}级 {stage}" for lvl, stage in d.level_timings))
+    if d.rolls:
+        top = d.roll_level()
+        print("每级平均搜牌（次）：" + "  ".join(
+            f"{lvl}级 {n:.1f}" + ("（最多）" if lvl == top else "") for lvl, n in d.rolls if lvl >= 4 and n >= 0.05
+        ))
     if d.final_levels:
         print("最终等级：" + "  ".join(f"{lvl}级 {pct(p, 0)}%" for lvl, p in d.final_levels[:3]))
     if d.early_boards:
-        print("前期过渡（最常见的两套）：")
+        print("前期过渡（每级最常见的两套，win=回合胜率）：")
         for b in d.early_boards:
-            print(f"  {b.level}级 avg {b.avg:.2f} n={b.count:,}: " + " ".join(unit_label(s, u) for u in b.units))
+            print(f"  {b.level}级 win {pct(b.win, 0)}% n={b.count:,}: " + " ".join(unit_label(s, u) for u in advisor.by_cost(s, b.units)))
     if d.boards:
-        print("各等级成型阵容：")
+        print("最终停在各等级的阵容（MetaTFT 每级前三套，英雄一样的合成一套）：")
         for b in d.boards:
-            print(f"  {b.level}级 avg {b.avg:.2f} n={b.count:,}: " + " ".join(unit_label(s, u, comp) for u in b.units))
+            code = advisor.team_code(s, b.units) or ""
+            print(f"  {b.level}级 avg {b.avg:.2f} n={b.count:,}: " + " ".join(unit_label(s, u, comp) for u in advisor.by_cost(s, b.units)) + f"  代码 {code}")
+    if d.positions:
+        cells = advisor.board_positions(s, d, comp.units)
+        print("站位（最终阵容；每个英雄放在它最常站的格子，格=从左数第几格）：")
+        rows: dict[int, list[str]] = {}
+        for unit, cell in cells.items():
+            row, col = advisor.cell_row_col(cell)
+            rows.setdefault(row, []).append((col, f"{s.name(unit)}@{col + 1}"))
+        for row in range(advisor.ROWS):
+            names = [label for _col, label in sorted(rows.get(row, []))]
+            print(f"  第{row + 1}排{'（最前）' if row == 0 else '（最后）' if row == advisor.ROWS - 1 else ''}：" + ("、".join(names) or "-"))
     if d.builds:
         print("出装（每人最常见的两套）：")
         for b in d.builds:
@@ -198,8 +221,13 @@ def cmd_comp(kit: Kit, a: argparse.Namespace) -> int:
     print(kit.header())
     print(f"【{comp.name}】[{comp.id}] {comp.tier} · avg {comp.avg:.2f} · top4 {pct(comp.top4)}% · win {pct(comp.win)}% · pick {pct(comp.share, 2)}% · n={comp.count:,}")
     print(f"节奏：{short}（{comp.levelling}）—— {long}")
-    print("阵容：" + " ".join(unit_label(s, u, comp) for u in comp.units) + "   （数字=费用，★=常追三星）")
+    print("阵容：" + " ".join(unit_label(s, u, comp) for u in comp.units) + f"   （{UNIT_MARKS}）")
     print("羁绊：" + trait_label(s, comp) + "   （数字=激活这一档要几个人）")
+    code = advisor.team_code(s, comp.units)
+    if code:
+        print(f"阵容代码：{code}（复制后在游戏的阵容规划器里粘贴）")
+    for unit, text in advisor.unlockables(s, comp.units):
+        print(f"要解锁：{s.name(unit)} —— {text}")
     if comp.builds:
         print("推荐出装：")
         for b in comp.builds:
@@ -213,7 +241,7 @@ def cmd_comp(kit: Kit, a: argparse.Namespace) -> int:
     if detail:
         print_detail(s, comp, detail)
     elif not a.json:
-        print("（加 --detail 看升级节奏、前期过渡、各等级阵容，要多下载约 300 KB）")
+        print("（加 --detail 看升级节奏、每级搜牌、前期过渡、各等级阵容、站位，要多下载约 300 KB）")
     return 0
 
 
@@ -231,6 +259,8 @@ def cmd_unit(kit: Kit, a: argparse.Namespace) -> int:
     print(kit.header())
     traits = "、".join(s.name(t) for t in unit.traits)
     print(f"【{unit.name}】{unit.cost} 费 · {traits}" + (f" · {unit.role}" if unit.role else "") + f"  ({unit.id})")
+    if unit.unlockable:
+        print(f"要先解锁才会出现在商店：{advisor.unlock_text(s, unit.id)}")
     if stat:
         print(f"上场时 avg {stat.avg:.2f} · pick {pct(stat.pick)}% · n={stat.count:,}")
         print("常出装备：" + "、".join(s.name(i) for i in stat.items[:8]))
@@ -418,6 +448,8 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--top", type=int, default=0, help="只列前几个")
     common.add_argument("--lang", default="zh_cn", choices=LANGS, help="名字的语言（默认中文）")
     common.add_argument("--fresh", action="store_true", help="不用缓存，重新下载")
+    common.add_argument("--rank", default="铂金+",
+                        help="名次统计用的段位：铂金+（默认，和网页一样）/ 大师+ / 王者 / 黄金 / 全部 / MASTER,GRANDMASTER")
 
     p = argparse.ArgumentParser(prog="mtft", description="MetaTFT 云顶之弈数据查询（说明：docs/METATFT-KIT.md）")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -472,7 +504,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8")   # Windows 控制台默认 GBK，中文和 ★ 会乱
         except (AttributeError, ValueError):
             pass
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        args.ranks = rank_filter.parse(args.rank)
+    except ValueError as exc:
+        parser.error(str(exc))
     kit = Kit(args)
     try:
         return args.fn(kit, args)

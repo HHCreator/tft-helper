@@ -6,7 +6,9 @@
 tests/fixtures/metatft 里是 2026-12-20 从 MetaTFT（api-hc.metatft.com / data.metatft.com，S19 19.2b）取的真实数据，
 已裁剪：阵容只留 5 个（431004 古典乐锤石、431000 主宰艾希、431010 非主流奇亚娜、431022 花式射手德莱文、
 431057 舞者凯隐（选取率很低，测“冷门”）），lookup 只留这些阵容用到的英雄、羁绊和全部散件、成装，
-海克斯强度榜每档只留几个，海克斯强度榜原有的整理者账号信息已删掉。comp_details 只有 431004 的，每个等级只留前两套。
+海克斯强度榜每档只留几个，海克斯强度榜原有的整理者账号信息已删掉。
+comp_details 有 431004（速 8）和 431000（6 级赌狗）两个：前期过渡每级留两套，各等级阵容每级留 score 前三套，
+站位只留这些阵容用到的英雄、每人前 6 个格子。
 """
 
 from __future__ import annotations
@@ -55,15 +57,19 @@ class FakeMetaTft:
     """按路径返回 fixture；fail 里的路径返回 500。记下收到的请求。"""
 
     def __init__(self) -> None:
-        self.files = {name: load(name) for name in set(ROUTES.values()) | {"comp_details_431004"}}
+        details = {f.stem for f in FIXTURES.glob("comp_details_*.json")}
+        self.files = {name: load(name) for name in set(ROUTES.values()) | details}
         self.fail: set[str] = set()
         self.requests: list[httpx.Request] = []
+        self.stats_by_rank: dict[str, Any] = {}   # rank 参数 → 换掉的 comps_stats（测换段位）
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         path = request.url.path
         if path in self.fail:
             return httpx.Response(500, json={"error": "boom"})
+        if path == "/tft-comps-api/comps_stats" and request.url.params.get("rank") in self.stats_by_rank:
+            return httpx.Response(200, json=copy.deepcopy(self.stats_by_rank[request.url.params["rank"]]))
         if path == "/tft-comps-api/comp_details":
             comp = request.url.params.get("comp")
             name = f"comp_details_{comp}"
