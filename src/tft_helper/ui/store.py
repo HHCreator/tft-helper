@@ -26,6 +26,10 @@ class DataStore(QObject):
     failed = Signal(str)
     detail_loaded = Signal(str, object)   # 阵容 id, CompDetail
     detail_failed = Signal(str, str)
+    # 后台线程只发这两个内部信号，结果回到界面线程后再记下来、发上面的公开信号：
+    # 这样 detail() 拿得到的详情，界面一定已经收到 detail_loaded
+    _detail_done = Signal(str, object)
+    _detail_error = Signal(str, str)
 
     def __init__(
         self,
@@ -46,6 +50,8 @@ class DataStore(QObject):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.refresh)
+        self._detail_done.connect(self._on_detail_done)
+        self._detail_error.connect(self._on_detail_error)
 
     # ---- 整份数据 ----
     def refresh(self) -> None:
@@ -143,16 +149,22 @@ class DataStore(QObject):
         threading.Thread(target=self._load_detail, args=(comp_id, cluster), name="metatft-detail", daemon=True).start()
 
     def _load_detail(self, comp_id: str, cluster: int) -> None:
+        # 后台线程：只下载、整理，不碰 _details / _pending
         try:
             with self._factory() as client:
                 detail = parse_comp_detail(client.comp_details(comp_id, cluster), comp_id)
         except MetaTftError as exc:
-            self._pending.discard(comp_id)
-            self.detail_failed.emit(comp_id, str(exc))
+            self._detail_error.emit(comp_id, str(exc))
         except Exception as exc:  # noqa: BLE001
-            self._pending.discard(comp_id)
-            self.detail_failed.emit(comp_id, f"{type(exc).__name__}: {exc}")
+            self._detail_error.emit(comp_id, f"{type(exc).__name__}: {exc}")
         else:
-            self._details[comp_id] = detail
-            self._pending.discard(comp_id)
-            self.detail_loaded.emit(comp_id, detail)
+            self._detail_done.emit(comp_id, detail)
+
+    def _on_detail_done(self, comp_id: str, detail: CompDetail) -> None:
+        self._details[comp_id] = detail
+        self._pending.discard(comp_id)
+        self.detail_loaded.emit(comp_id, detail)
+
+    def _on_detail_error(self, comp_id: str, error: str) -> None:
+        self._pending.discard(comp_id)
+        self.detail_failed.emit(comp_id, error)

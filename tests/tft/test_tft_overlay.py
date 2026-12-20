@@ -9,6 +9,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import threading  # noqa: E402
 import time  # noqa: E402
 
 import pytest  # noqa: E402
@@ -317,10 +318,14 @@ def test_store_loads_in_background_thread(qapp, fake):
     assert wait_until(qapp, lambda: store.snapshot is not None)
     assert "19.2b" in w.subtitle.text()
     assert len(rows(w)) == 4
-    # 详情也在后台下载，回到界面线程后显示
+    # 详情也在后台下载，回到界面线程后才记下来并显示
     w.comps_page.open_comp("431004")
+    for thread in threading.enumerate():
+        if thread.name == "metatft-detail":
+            thread.join(10)
+    assert store.detail("431004") is None            # 后台下完了，但界面线程还没收到
     assert wait_until(qapp, lambda: store.detail("431004") is not None)
-    assert w.comps_page.view.level_boards.level == 8
+    assert w.comps_page.view.level_boards.level == 8  # 拿得到详情时，界面已经显示了
     w.close()
 
 
