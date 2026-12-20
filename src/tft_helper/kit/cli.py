@@ -1,0 +1,483 @@
+"""MetaTFT 数据查询工具：把几 MB 的原始 JSON 整理成几十行的紧凑文字（或 JSON）。
+
+    python tools/mtft.py comps                 # 阵容榜
+    python tools/mtft.py comps -q 锤石 烬       # 含这些英雄 / 羁绊的阵容
+    python tools/mtft.py comp 锤石 --detail     # 一个阵容的全部信息（含升级节奏、前期过渡）
+    python tools/mtft.py unit 烬 / item 无尽之刃 / aug 远征 / augs --tier S
+    python tools/mtft.py craft 暴风大剑 拳套 拳套  # 散件能合成什么、适合哪些阵容
+    python tools/mtft.py find 金铲 / raw comps_data --pick results.data.tft_set
+
+说明见 docs/METATFT-KIT.md。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from typing import Any, Sequence
+
+from tft_helper import advisor
+from tft_helper.data.metatft import LANGS, MetaTftError
+from tft_helper.data.models import Comp, CompDetail
+from tft_helper.data.snapshot import Snapshot, build_snapshot, parse_comp_detail
+from tft_helper.kit.cache import CachingClient
+
+UNITS_NOTE = "单位：avg=平均名次（越小越好），top4/win/pick 是百分比（前四率/吃鸡率/选取率：所有玩家里玩它的比例）"
+
+
+# ---------------------------------------------------------------------------
+# 加载
+# ---------------------------------------------------------------------------
+
+class Kit:
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.args = args
+        self.client = CachingClient(fresh=args.fresh)
+        self._snapshot: Snapshot | None = None
+
+    @property
+    def snap(self) -> Snapshot:
+        if self._snapshot is None:
+            c = self.client
+            comps_data = c.comps_data()
+            tft_set = comps_data["results"]["data"]["tft_set"]
+            cluster = comps_data["results"]["data"]["cluster_id"]
+            raw: dict[str, Any] = {
+                "comps_data": comps_data,
+                "comps_stats": c.comps_stats(),
+                "lookup": c.lookup(tft_set, self.args.lang),
+                "warnings": [],
+            }
+            for key, fn in (
+                ("comp_augment_tiers", lambda: c.comp_augment_tiers(cluster)),
+                ("augment_tiers", c.augment_tiers),
+                ("unit_items", c.unit_items),
+                ("patch", c.patch),
+            ):
+                try:
+                    raw[key] = fn()
+                except MetaTftError as exc:
+                    raw["warnings"].append(f"{key}: {exc}")
+            self._snapshot = build_snapshot(raw, self.args.lang)
+        return self._snapshot
+
+    def header(self) -> str:
+        s = self.snap
+        days = self.client.days
+        line = f"MetaTFT {s.set_name or s.tft_set} {s.patch}（排位，白金以上，近 {days} 天，{s.total_boards:,} 个阵容样本）"
+        if s.warnings:
+            line += "\n注意：" + "；".join(s.warnings)
+        return line
+
+
+# ---------------------------------------------------------------------------
+# 格式
+# ---------------------------------------------------------------------------
+
+def pct(v: float | None, digits: int = 1) -> str:
+    return "-" if v is None else f"{v * 100:.{digits}f}"
+
+
+def unit_label(s: Snapshot, unit: str, comp: Comp | None = None) -> str:
+    star = "★" if comp and unit in comp.three_stars else ""
+    return f"{s.name(unit)}{s.unit_cost(unit) or ''}{star}"
+
+
+def trait_label(s: Snapshot, comp: Comp) -> str:
+    return " ".join(f"{s.name(t.id)}{t.needed or ''}" for t in comp.traits)
+
+
+def build_label(s: Snapshot, items: Sequence[str]) -> str:
+    return " + ".join(s.name(i) for i in items)
+
+
+def pick_one(kit: Kit, text: str, kinds: Sequence[str]) -> tuple[str, str] | None:
+    hits = advisor.find(kit.snap, text, kinds)
+    if not hits:
+        print(f"没找到“{text}”。试试 find {text}", file=sys.stderr)
+        return None
+    exact = [h for h in hits if advisor._norm(h[2]) == advisor._norm(text)]
+    if len(exact) == 1 or len(hits) == 1:
+        kind, api, _ = (exact or hits)[0]
+        return kind, api
+    print(f"“{text}”对上多个，写清楚一点：", file=sys.stderr)
+    for kind, api, name in hits[:12]:
+        print(f"  {kind:7} {name}  ({api})", file=sys.stderr)
+    return None
+
+
+def find_comp(kit: Kit, text: str) -> Comp | None:
+    s = kit.snap
+    if text.startswith("#") and text[1:].isdigit():
+        comps = s.visible_comps()
+        idx = int(text[1:]) - 1
+        return comps[idx] if 0 <= idx < len(comps) else None
+    comp = s.comp(text)
+    if comp:
+        return comp
+    exact = [c for c in s.comps if advisor._norm(c.name) == advisor._norm(text)]
+    if exact:
+        return exact[0]
+    matches = advisor.search_comps(s, text, s.comps)
+    if not matches:
+        print(f"没有阵容对上“{text}”。用 comps -q {text} 看看", file=sys.stderr)
+        return None
+    best = matches[0]
+    others = [m.comp for m in matches[1:4] if m.score == best.score]
+    if others:
+        print("（同样对上的还有：" + "、".join(f"{c.name} {c.id}" for c in others) + "）", file=sys.stderr)
+    return best.comp
+
+
+def emit_json(data: Any) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=1, default=str))
+
+
+# ---------------------------------------------------------------------------
+# 命令
+# ---------------------------------------------------------------------------
+
+def cmd_comps(kit: Kit, a: argparse.Namespace) -> int:
+    s = kit.snap
+    pool = s.comps if a.all else s.visible_comps()
+    if a.tier:
+        tiers = set(a.tier.upper().replace(",", ""))
+        pool = [c for c in pool if c.tier in tiers]
+    matches = advisor.search_comps(s, " ".join(a.q or []), pool)
+    rows = matches[: a.top] if a.top else matches
+    if a.json:
+        emit_json([dict(asdict(m.comp), rank=i + 1) for i, m in enumerate(rows)])
+        return 0
+    print(kit.header())
+    print(UNITS_NOTE + "；节奏：速8=运营快升 8 级，6级D=停在 6 级赌三星；英雄后的数字是费用，★=常追三星")
+    hidden = len(s.comps) - len(s.visible_comps())
+    print(f"【阵容】{len(rows)}/{len(pool)} 个" + ("" if a.all else f"（另有 {hidden} 个选取率 < 0.2% 的冷门阵容，加 --all 显示）"))
+    print("#  T  avg top4  win pick 节奏 名字 | 最终阵容")
+    for i, m in enumerate(rows, 1):
+        c = m.comp
+        short, _ = advisor.levelling_info(c.levelling)
+        units = " ".join(unit_label(s, u, c) for u in c.units)
+        print(f"{i:<2} {c.tier} {c.avg:.2f} {pct(c.top4)} {pct(c.win):>4} {pct(c.share):>4} {short:4} {c.name} [{c.id}] | {units}")
+    return 0
+
+
+def print_detail(s: Snapshot, comp: Comp, d: CompDetail) -> None:
+    if d.level_timings:
+        print("升级节奏：" + "  ".join(f"{lvl}级 {stage}" for lvl, stage in d.level_timings))
+    if d.final_levels:
+        print("最终等级：" + "  ".join(f"{lvl}级 {pct(p, 0)}%" for lvl, p in d.final_levels[:3]))
+    if d.early_boards:
+        print("前期过渡（最常见的两套）：")
+        for b in d.early_boards:
+            print(f"  {b.level}级 avg {b.avg:.2f} n={b.count:,}: " + " ".join(unit_label(s, u) for u in b.units))
+    if d.boards:
+        print("各等级成型阵容：")
+        for b in d.boards:
+            print(f"  {b.level}级 avg {b.avg:.2f} n={b.count:,}: " + " ".join(unit_label(s, u, comp) for u in b.units))
+    if d.builds:
+        print("出装（每人最常见的两套）：")
+        for b in d.builds:
+            print(f"  {s.name(b.unit)}: {build_label(s, b.items)}  avg {b.avg:.2f} n={b.count:,}")
+    stars = sorted(((u, p) for u, p in d.three_star_rates.items() if p >= 0.1), key=lambda x: -x[1])
+    if stars:
+        print("三星率：" + "  ".join(f"{s.name(u)} {pct(p, 0)}%" for u, p in stars))
+
+
+def cmd_comp(kit: Kit, a: argparse.Namespace) -> int:
+    s = kit.snap
+    comp = find_comp(kit, " ".join(a.name))
+    if not comp:
+        return 1
+    detail = parse_comp_detail(kit.client.comp_details(comp.id, s.cluster_id), comp.id) if a.detail else None
+    if a.json:
+        emit_json({"comp": asdict(comp), "detail": asdict(detail) if detail else None})
+        return 0
+    short, long = advisor.levelling_info(comp.levelling)
+    print(kit.header())
+    print(f"【{comp.name}】[{comp.id}] {comp.tier} · avg {comp.avg:.2f} · top4 {pct(comp.top4)}% · win {pct(comp.win)}% · pick {pct(comp.share, 2)}% · n={comp.count:,}")
+    print(f"节奏：{short}（{comp.levelling}）—— {long}")
+    print("阵容：" + " ".join(unit_label(s, u, comp) for u in comp.units) + "   （数字=费用，★=常追三星）")
+    print("羁绊：" + trait_label(s, comp) + "   （数字=激活这一档要几个人）")
+    if comp.builds:
+        print("推荐出装：")
+        for b in comp.builds:
+            print(f"  {s.name(b.unit)}: {build_label(s, b.items)}  avg {b.avg:.2f}（比这个英雄平均 {b.place_change:+.2f}）")
+    if comp.top_items:
+        print("阵容里最常出：" + "、".join(f"{s.name(i)}" for i, _n, _avg in comp.top_items[:8]))
+    if comp.augments:
+        print("推荐海克斯：" + "、".join(f"{s.name(x.id)}({x.tier})" for x in comp.augments))
+    else:
+        print("推荐海克斯：MetaTFT 没给这个阵容整理")
+    if detail:
+        print_detail(s, comp, detail)
+    elif not a.json:
+        print("（加 --detail 看升级节奏、前期过渡、各等级阵容，要多下载约 300 KB）")
+    return 0
+
+
+def cmd_unit(kit: Kit, a: argparse.Namespace) -> int:
+    s = kit.snap
+    hit = pick_one(kit, " ".join(a.name), ("unit",))
+    if not hit:
+        return 1
+    unit = s.units[hit[1]]
+    stat = s.unit_stats.get(unit.id)
+    comps = [m.comp for m in advisor.search_comps(s, unit.name) if unit.id in m.comp.units]
+    if a.json:
+        emit_json({"unit": asdict(unit), "stat": asdict(stat) if stat else None, "comps": [c.id for c in comps]})
+        return 0
+    print(kit.header())
+    traits = "、".join(s.name(t) for t in unit.traits)
+    print(f"【{unit.name}】{unit.cost} 费 · {traits}" + (f" · {unit.role}" if unit.role else "") + f"  ({unit.id})")
+    if stat:
+        print(f"上场时 avg {stat.avg:.2f} · pick {pct(stat.pick)}% · n={stat.count:,}")
+        print("常出装备：" + "、".join(s.name(i) for i in stat.items[:8]))
+    print(f"出现在 {len(comps)} 个阵容里：")
+    for c in comps[:8]:
+        b = c.best_build(unit.id)
+        extra = f" — 出装 {build_label(s, b.items)}" if b else ""
+        print(f"  {c.tier} {c.avg:.2f} {c.name} [{c.id}]{extra}")
+    return 0
+
+
+def cmd_item(kit: Kit, a: argparse.Namespace) -> int:
+    s = kit.snap
+    hit = pick_one(kit, " ".join(a.name), ("item",))
+    if not hit:
+        return 1
+    item = s.items[hit[1]]
+    stat = s.item_stats.get(item.id)
+    if a.json:
+        emit_json({"item": asdict(item), "stat": asdict(stat) if stat else None})
+        return 0
+    print(kit.header())
+    print(f"【{item.name}】{item.kind}  ({item.id})")
+    if item.composition:
+        print("合成：" + " + ".join(s.name(c) for c in item.composition))
+    if item.desc:
+        print("说明：" + item.desc.replace("\n", " "))
+    if stat:
+        print(f"avg {stat.avg:.2f} · pick {pct(stat.pick)}% · 最常带的英雄：" + "、".join(s.name(u) for u in stat.units))
+    if item.kind == "component":
+        print("能合成：" + "、".join(f"{i.name}(+{s.name(next((c for c in i.composition if c != item.id), item.id))})" for i in advisor.builds_into(s, item.id)))
+    else:
+        matches = advisor.comps_for_items(s, [item.id], top=6)
+        if matches:
+            print("想要它的阵容：" + "；".join(f"{m.comp.tier} {m.comp.name}" for m in matches))
+    return 0
+
+
+def cmd_augs(kit: Kit, a: argparse.Namespace) -> int:
+    s = kit.snap
+    tiers = set(a.tier.upper().replace(",", "")) if a.tier else None
+    q = advisor._norm(" ".join(a.q or []))
+    out: dict[str, list[str]] = {}
+    for label, ids in s.augment_tiers.items():
+        if tiers and label not in tiers:
+            continue
+        for aid in ids:
+            aug = s.augments.get(aid)
+            if not aug:
+                continue
+            if a.rarity and aug.rarity_label != a.rarity and aug.rarity.lower() != a.rarity.lower():
+                continue
+            if q and q not in advisor._norm(aug.name) and q not in advisor._norm(aug.desc):
+                continue
+            out.setdefault(label, []).append(f"{aug.name}({aug.rarity_label})" if aug.rarity_label else aug.name)
+    if a.json:
+        emit_json(out)
+        return 0
+    print(kit.header())
+    print("海克斯强度榜（MetaTFT 人工整理；括号里是品质：银/金/彩）")
+    for label, names in out.items():
+        print(f"【{label}】{len(names)} 个：" + "、".join(names[: a.top] if a.top else names))
+    return 0
+
+
+def cmd_aug(kit: Kit, a: argparse.Namespace) -> int:
+    s = kit.snap
+    hit = pick_one(kit, " ".join(a.name), ("augment",))
+    if not hit:
+        return 1
+    aug = s.augments[hit[1]]
+    comps = [(c, x.tier) for c in s.comps for x in c.augments if x.id == aug.id]
+    if a.json:
+        emit_json({"augment": asdict(aug), "comps": [(c.id, t) for c, t in comps]})
+        return 0
+    print(kit.header())
+    print(f"【{aug.name}】{aug.rarity_label or aug.rarity} · 强度榜 {aug.tier or '未上榜'}  ({aug.id})")
+    print("说明：" + aug.desc.replace("\n", " "))
+    if comps:
+        print("推荐它的阵容：" + "；".join(f"{c.name}({t})" for c, t in comps))
+    return 0
+
+
+def cmd_craft(kit: Kit, a: argparse.Namespace) -> int:
+    s = kit.snap
+    have: dict[str, int] = {}
+    for word in a.components:
+        hit = pick_one(kit, word, ("item",))
+        if not hit:
+            return 1
+        if s.items[hit[1]].kind != "component":
+            print(f"{s.name(hit[1])} 不是散件", file=sys.stderr)
+            return 1
+        have[hit[1]] = have.get(hit[1], 0) + 1
+    crafts = advisor.craftable(s, have)
+    matches = advisor.comps_for_items(s, [c.item.id for c in crafts], top=a.top or 6)
+    if a.json:
+        emit_json({"craftable": [c.item.id for c in crafts], "comps": [(m.comp.id, m.score, m.hits) for m in matches]})
+        return 0
+    print(kit.header())
+    print("手里：" + "、".join(f"{s.name(k)}×{v}" for k, v in have.items()))
+    print("能合成（常用的在前）：")
+    for c in crafts:
+        users = "、".join(s.name(u) for u in (c.stat.units[:3] if c.stat else ()))
+        avg = f"avg {c.stat.avg:.2f}" if c.stat else ""
+        print(f"  {c.item.name} = {build_label(s, c.recipe)}  {avg}  {users}")
+    print("适合的阵容（主 C 推荐出装命中 2 分，阵容常出 1 分）：")
+    for m in matches:
+        print(f"  {m.comp.tier} {m.comp.avg:.2f} {m.comp.name} [{m.comp.id}] 分 {m.score:g}: " + "、".join(s.name(i) for i in m.hits))
+    return 0
+
+
+def cmd_find(kit: Kit, a: argparse.Namespace) -> int:
+    hits = advisor.find(kit.snap, " ".join(a.text), (a.type,) if a.type else ("unit", "trait", "item", "augment"))
+    if a.json:
+        emit_json(hits)
+        return 0
+    for kind, api, name in hits[: a.top or 30]:
+        print(f"{kind:7} {name}  ({api})")
+    if not hits:
+        print("没找到")
+    return 0 if hits else 1
+
+
+ENDPOINTS = ("patch", "comps_data", "comps_stats", "comp_augment_tiers", "comp_details", "augment_tiers", "unit_items", "lookup")
+
+
+def _summarize(value: Any, depth: int = 0) -> str:
+    if isinstance(value, dict):
+        parts = []
+        for k, v in list(value.items())[:40]:
+            size = len(json.dumps(v, ensure_ascii=False))
+            kind = type(v).__name__ + (f"[{len(v)}]" if isinstance(v, (list, dict)) else "")
+            preview = "" if isinstance(v, (list, dict)) else " = " + json.dumps(v, ensure_ascii=False)[:60]
+            parts.append(f"{'  ' * depth}{k}: {kind} ({size:,} 字节){preview}")
+        if len(value) > 40:
+            parts.append(f"{'  ' * depth}…共 {len(value)} 个键")
+        return "\n".join(parts)
+    if isinstance(value, list):
+        head = json.dumps(value[0], ensure_ascii=False)[:600] if value else ""
+        return f"list[{len(value)}]，第一个：{head}"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def cmd_raw(kit: Kit, a: argparse.Namespace) -> int:
+    c = kit.client
+    if a.endpoint == "lookup":
+        data = c.lookup(kit.snap.tft_set, kit.args.lang)
+    elif a.endpoint == "comp_details":
+        comp = find_comp(kit, a.comp or "#1")
+        if not comp:
+            return 1
+        data = c.comp_details(comp.id, kit.snap.cluster_id)
+    elif a.endpoint == "comp_augment_tiers":
+        data = c.comp_augment_tiers(kit.snap.cluster_id)
+    else:
+        data = getattr(c, a.endpoint)()
+    for key in [k for k in (a.pick or "").split(".") if k]:
+        if isinstance(data, list):
+            data = data[int(key)]
+        elif isinstance(data, dict):
+            if key not in data:
+                print(f"没有键 {key}，可选：{', '.join(list(data)[:30])}", file=sys.stderr)
+                return 1
+            data = data[key]
+        else:
+            print(f"{key} 前面已经是 {type(data).__name__}", file=sys.stderr)
+            return 1
+    text = json.dumps(data, ensure_ascii=False)
+    if a.full or len(text) <= 1500:
+        print(text if not a.full else json.dumps(data, ensure_ascii=False, indent=1))
+    else:
+        print(f"（{len(text):,} 字节，只列结构；加 --full 输出全部，或用 --pick 往下走）")
+        print(_summarize(data))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# 入口
+# ---------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", help="输出 JSON")
+    common.add_argument("--top", type=int, default=0, help="只列前几个")
+    common.add_argument("--lang", default="zh_cn", choices=LANGS, help="名字的语言（默认中文）")
+    common.add_argument("--fresh", action="store_true", help="不用缓存，重新下载")
+
+    p = argparse.ArgumentParser(prog="mtft", description="MetaTFT 云顶之弈数据查询（说明：docs/METATFT-KIT.md）")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sp = sub.add_parser("comps", parents=[common], help="阵容榜")
+    sp.add_argument("-q", nargs="*", help="只看含这些英雄 / 羁绊的阵容（命中多的在前）")
+    sp.add_argument("--tier", help="只看这些档，如 SA")
+    sp.add_argument("--all", action="store_true", help="包括选取率 < 0.2%% 的冷门阵容")
+    sp.set_defaults(fn=cmd_comps)
+
+    sp = sub.add_parser("comp", parents=[common], help="一个阵容（名字、英雄名、id 或 #序号）")
+    sp.add_argument("name", nargs="+")
+    sp.add_argument("--detail", action="store_true", help="再下载详情：升级节奏、前期过渡、各等级阵容、三星率")
+    sp.set_defaults(fn=cmd_comp)
+
+    for name, fn, help_text in (
+        ("unit", cmd_unit, "英雄：费用、羁绊、常出装备、出现在哪些阵容"),
+        ("item", cmd_item, "装备：合成、说明、谁带、哪些阵容要"),
+        ("aug", cmd_aug, "海克斯：说明、强度档、推荐它的阵容"),
+    ):
+        sp = sub.add_parser(name, parents=[common], help=help_text)
+        sp.add_argument("name", nargs="+")
+        sp.set_defaults(fn=fn)
+
+    sp = sub.add_parser("augs", parents=[common], help="海克斯强度榜")
+    sp.add_argument("--tier", help="只看这些档，如 S 或 SA")
+    sp.add_argument("--rarity", help="银 / 金 / 彩（或 Silver / Gold / Prismatic）")
+    sp.add_argument("-q", nargs="*", help="名字或说明里含这些字")
+    sp.set_defaults(fn=cmd_augs)
+
+    sp = sub.add_parser("craft", parents=[common], help="散件能合成什么、适合哪些阵容")
+    sp.add_argument("components", nargs="+", help="散件名字，有两个就写两次")
+    sp.set_defaults(fn=cmd_craft)
+
+    sp = sub.add_parser("find", parents=[common], help="按名字找 id")
+    sp.add_argument("text", nargs="+")
+    sp.add_argument("--type", choices=("unit", "trait", "item", "augment"))
+    sp.set_defaults(fn=cmd_find)
+
+    sp = sub.add_parser("raw", parents=[common], help="原始接口：默认只列结构，--pick 往下走")
+    sp.add_argument("endpoint", choices=ENDPOINTS)
+    sp.add_argument("--pick", help="用点分隔的路径，如 results.data.cluster_details.431004.builds.0")
+    sp.add_argument("--comp", help="comp_details 用：阵容名字或 id（默认第 1 个）")
+    sp.add_argument("--full", action="store_true", help="输出全部 JSON")
+    sp.set_defaults(fn=cmd_raw)
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")   # Windows 控制台默认 GBK，中文和 ★ 会乱
+        except (AttributeError, ValueError):
+            pass
+    args = build_parser().parse_args(argv)
+    kit = Kit(args)
+    try:
+        return args.fn(kit, args)
+    except MetaTftError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+    finally:
+        kit.client.close()

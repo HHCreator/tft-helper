@@ -1,0 +1,577 @@
+{
+"results": {
+"data": {
+"cluster_id": 431,
+"tft_set": "TFTSet19",
+"cluster_details": {
+"431004": {
+"Cluster": 431004,
+"units_string": "DA_Galio19, DA_Jhin19, DA_KSante19, DA_Lucian19, DA_Mel19, DA_Nasus19, DA_Smeech19, DA_Thresh19, DA_Vladimir19",
+"traits_string": "DA_Arcanist19_1, DA_Bodyguard19_1, DA_Encore19_1, DA_Frontman19_1, DA_Heartsteel19_1, DA_Jazz19_2, DA_RnB19_1, DA_Virtuosos19_2",
+"name": [
+{
+"name": "DA_Virtuosos19",
+"type": "trait",
+"score": 2.0777213903651734
+},
+{
+"name": "DA_Thresh19",
+"type": "unit",
+"score": 4.350965023947207
+}
+],
+"name_string": "DA_Virtuosos19, DA_Thresh19, DA_Mel19",
+"overall": {
+"count": 175177,
+"avg": 4.2673
+},
+"stars": [],
+"builds": [
+{
+"unit": "DA_Thresh19",
+"buildName": [
+"DA_GargoyleStoneplate",
+"DA_SpiritVisage",
+"DA_SpiritVisage"
+],
+"count": 8533,
+"avg": 3.7957,
+"place_change": -0.472,
+"num_items": 3
+},
+{
+"unit": "DA_Jhin19",
+"buildName": [
+"DA_InfinityEdge",
+"DA_LastWhisper",
+"DA_Mosher19_Emblem"
+],
+"count": 6836,
+"avg": 3.0007,
+"place_change": -1.267,
+"num_items": 3
+},
+{
+"unit": "DA_Vladimir19",
+"buildName": [
+"DA_BlueBuff",
+"DA_Morellonomicon",
+"DA_Mosher19_Emblem"
+],
+"count": 1749,
+"avg": 2.5923,
+"place_change": -1.675,
+"num_items": 3
+},
+{
+"unit": "DA_Mel19",
+"buildName": [
+"DA_RedBuff",
+"DA_SpearOfShojin",
+"DA_VoidStaff"
+],
+"count": 463,
+"avg": 3.3801,
+"place_change": -0.887,
+"num_items": 3
+}
+],
+"top_itemNames": [
+{
+"itemNames": "DA_GargoyleStoneplate",
+"count": 188332,
+"avg": 4.195
+},
+{
+"itemNames": "DA_InfinityEdge",
+"count": 156535,
+"avg": 4.1532
+},
+{
+"itemNames": "DA_SpiritVisage",
+"count": 138904,
+"avg": 4.1012
+},
+{
+"itemNames": "DA_LastWhisper",
+"count": 135906,
+"avg": 4.1705
+},
+{
+"itemNames": "DA_Crownguard",
+"count": 100318,
+"avg": 4.188
+},
+{
+"itemNames": "DA_Morellonomicon",
+"count": 97499,
+"avg": 4.0012
+},
+{
+"itemNames": "DA_Deathblade",
+"count": 89768,
+"avg": 4.1021
+}
+],
+"levelling": "Fast 8"
+},
+"431000": {
+"Cluster": 431000,
+"units_string": "DA_Annie19, DA_Ashe19, DA_Lulu19, DA_Syndra19, DA_Taric19, DA_Yorick19, DA_Zac19, DA_Ziggs19",
+"traits_string": "DA_Arcanist19_1, DA_Choreographer19_1, DA_GlitterBomb19_1, DA_Juggernaut19_2, DA_OceanSong19_1, DA_Swiftstriker19_1",
+"name": [
+{
+"name": "DA_Juggernaut19",
+"type": "trait",
+"score": 1.5067551382168352
+},
+{
+"name": "DA_Ashe19",
+"type": "unit",
+"score": 4.442006419776745
+}
+],
+"name_string": "DA_OceanSong19, DA_Ashe19, DA_Annie19",
+"overall": {
+"count": 83492,
+"avg": 4.2477
+},
+"stars": [
+"DA_Ashe19",
+"DA_Annie19",
+"DA_Lulu19",
+"DA_Ziggs19",
+"DA_Taric19",
+"DA_Renekton19",
+"DA_Kobuko19",
+"DA_Seraphine19_Indie",
+"DA_Illaoi19"
+],
+"builds": [
+{
+"unit": "DA_Ashe19",
+"buildName": [
+"DA_Deathblade",
+"DA_InfinityEdge",
+"DA_LastWhisper"
+],
+"count": 21250,
+"avg": 4.0446,
+"place_change": -0.203,
+"num_items": 3
+},
+{
+"unit": "DA_Annie19",
+"buildName": [
+"DA_Crownguard",
+"DA_GargoyleStoneplate",
+"DA_GargoyleStoneplate"
+],
+"count": 15992,
+"avg": 3.8641,
+"place_change": -0.384,
+"num_items": 3
+},
+{
+"unit": "DA_Lulu19",
+"buildName": [
+"DA_ArchangelsStaff",
+"DA_BlueBuff",
+"DA_SpearOfShojin"
+],
+"count": 5933,
+"avg": 3.5156,
+"place_change": -0.732,
+"num_items": 3
+},
+{
+"unit": "DA_Taric19",
+"buildName": [
+"DA_GargoyleStoneplate",
+"DA_SpiritVisage",
+"DA_WarmogsArmor"
+],
+"count": 321,
+"avg": 4.433,
+"place_change": 0.185,
+"num_items": 3
+}
+],
+"top_itemNames": [
+{
+"itemNames": "DA_GargoyleStoneplate",
+"count": 117397,
+"avg": 4.0534
+},
+{
+"itemNames": "DA_InfinityEdge",
+"count": 68346,
+"avg": 4.1669
+},
+{
+"itemNames": "DA_LastWhisper",
+"count": 66949,
+"avg": 4.1884
+},
+{
+"itemNames": "DA_Crownguard",
+"count": 58636,
+"avg": 4.0126
+},
+{
+"itemNames": "DA_SpearOfShojin",
+"count": 58369,
+"avg": 3.8625
+},
+{
+"itemNames": "DA_Deathblade",
+"count": 45705,
+"avg": 4.077
+},
+{
+"itemNames": "DA_SpiritVisage",
+"count": 44281,
+"avg": 4
+}
+],
+"levelling": "lvl 6"
+},
+"431010": {
+"Cluster": 431010,
+"units_string": "DA_Ekko19, DA_Evelynn19, DA_Gragas19, DA_Graves19, DA_KSante19, DA_Kennen19, DA_Qiyana19",
+"traits_string": "DA_Bodyguard19_1, DA_Heartsteel19_1, DA_Juggernaut19_1, DA_KDA19_2, DA_Renegade19_2, DA_TrueDamage19_1",
+"name": [
+{
+"name": "DA_Renegade19",
+"type": "trait",
+"score": 2.7245761760413156
+},
+{
+"name": "DA_Qiyana19",
+"type": "unit",
+"score": 4.406231054227012
+}
+],
+"name_string": "DA_KDA19, DA_Qiyana19",
+"overall": {
+"count": 133605,
+"avg": 4.165
+},
+"stars": [
+"DA_Qiyana19",
+"DA_Evelynn19",
+"DA_Gragas19",
+"DA_Ekko19",
+"DA_Senna19",
+"DA_Lux19",
+"DA_Ezreal19",
+"DA_Amumu19",
+"DA_Nasus19",
+"DA_Seraphine19_Indie",
+"DA_Annie19",
+"DA_Karthus19",
+"DA_Illaoi19",
+"DA_Briar19",
+"DA_Tibbers19"
+],
+"builds": [
+{
+"unit": "DA_Qiyana19",
+"buildName": [
+"DA_EdgeOfNight",
+"DA_HandOfJustice",
+"DA_HandOfJustice"
+],
+"count": 35802,
+"avg": 3.9699,
+"place_change": -0.195,
+"num_items": 3
+},
+{
+"unit": "DA_Evelynn19",
+"buildName": [
+"DA_NashorsTooth",
+"DA_RabadonsDeathcap",
+"DA_StrikersFlail"
+],
+"count": 7397,
+"avg": 3.477,
+"place_change": -0.688,
+"num_items": 3
+},
+{
+"unit": "DA_Gragas19",
+"buildName": [
+"DA_Evenshroud",
+"DA_IonicSpark",
+"DA_SunfireCape"
+],
+"count": 3833,
+"avg": 3.2327,
+"place_change": -0.932,
+"num_items": 3
+},
+{
+"unit": "DA_Ekko19",
+"buildName": [
+"DA_Evenshroud",
+"DA_IonicSpark",
+"DA_SunfireCape"
+],
+"count": 1744,
+"avg": 2.9146,
+"place_change": -1.25,
+"num_items": 3
+}
+],
+"top_itemNames": [
+{
+"itemNames": "DA_HandOfJustice",
+"count": 214454,
+"avg": 3.9817
+},
+{
+"itemNames": "DA_EdgeOfNight",
+"count": 136958,
+"avg": 4.0175
+},
+{
+"itemNames": "DA_GargoyleStoneplate",
+"count": 74986,
+"avg": 4.1478
+},
+{
+"itemNames": "DA_Evenshroud",
+"count": 72896,
+"avg": 3.7541
+},
+{
+"itemNames": "DA_RabadonsDeathcap",
+"count": 72405,
+"avg": 3.9431
+},
+{
+"itemNames": "DA_NashorsTooth",
+"count": 67983,
+"avg": 3.7237
+}
+],
+"levelling": "lvl 6"
+},
+"431022": {
+"Cluster": 431022,
+"units_string": "DA_Braum19, DA_Draven19, DA_Illaoi19, DA_Kaisa19, DA_Olaf19, DA_Swain19, DA_Vayne19",
+"traits_string": "DA_DemonVision19_1, DA_Frontman19_1, DA_Illbeats19_2, DA_Juggernaut19_1, DA_KDA19_1, DA_Trickshot19_2",
+"name": [
+{
+"name": "DA_Trickshot19",
+"type": "trait",
+"score": 2.4432957103648194
+},
+{
+"name": "DA_Draven19",
+"type": "unit",
+"score": 4.289434730317328
+}
+],
+"name_string": "DA_Illbeats19, DA_Draven19",
+"overall": {
+"count": 129708,
+"avg": 4.2839
+},
+"stars": [
+"DA_Draven19",
+"DA_Kaisa19",
+"DA_Braum19",
+"DA_Swain19",
+"DA_Senna19",
+"DA_Evelynn19"
+],
+"builds": [
+{
+"unit": "DA_Draven19",
+"buildName": [
+"DA_InfinityEdge",
+"DA_SpearOfShojin",
+"DA_StrikersFlail"
+],
+"count": 19367,
+"avg": 3.9567,
+"place_change": -0.327,
+"num_items": 3
+},
+{
+"unit": "DA_Braum19",
+"buildName": [
+"DA_Crownguard",
+"DA_GargoyleStoneplate",
+"DA_SpiritVisage"
+],
+"count": 12125,
+"avg": 3.7558,
+"place_change": -0.528,
+"num_items": 3
+},
+{
+"unit": "DA_Kaisa19",
+"buildName": [
+"DA_GuinsoosRageblade",
+"DA_KrakensFury",
+"DA_LastWhisper"
+],
+"count": 13251,
+"avg": 3.8217,
+"place_change": -0.462,
+"num_items": 3
+},
+{
+"unit": "DA_Swain19",
+"buildName": [
+"DA_GargoyleStoneplate",
+"DA_ProtectorsVow",
+"DA_WarmogsArmor"
+],
+"count": 294,
+"avg": 3.8503,
+"place_change": -0.434,
+"num_items": 3
+}
+],
+"top_itemNames": [
+{
+"itemNames": "DA_GuinsoosRageblade",
+"count": 133351,
+"avg": 4.0273
+},
+{
+"itemNames": "DA_GargoyleStoneplate",
+"count": 129116,
+"avg": 4.0952
+},
+{
+"itemNames": "DA_InfinityEdge",
+"count": 127442,
+"avg": 4.1567
+},
+{
+"itemNames": "DA_SpearOfShojin",
+"count": 100647,
+"avg": 4.2012
+},
+{
+"itemNames": "DA_LastWhisper",
+"count": 89855,
+"avg": 3.9995
+},
+{
+"itemNames": "DA_SpiritVisage",
+"count": 77482,
+"avg": 3.9616
+}
+],
+"levelling": "lvl 7"
+},
+"431057": {
+"Cluster": 431057,
+"units_string": "DA_Elise19, DA_KSante19, DA_Katarina19, DA_Kayn19, DA_Nasus19, DA_Sett19, DA_Yasuo19, DA_Yone19",
+"traits_string": "DA_Bodyguard19_1, DA_Frontman19_1, DA_Heartsteel19_2, DA_Mosher19_2, DA_Virtuosos19_1",
+"name": [
+{
+"name": "DA_Heartsteel19",
+"type": "trait",
+"score": 1.9851367419738406
+},
+{
+"name": "DA_Kayn19",
+"type": "unit",
+"score": 3.192627824019025
+}
+],
+"name_string": "DA_Mosher19, DA_Kayn19",
+"overall": {
+"count": 1682,
+"avg": 5.9067
+},
+"stars": [
+"DA_Kayn19",
+"DA_Katarina19",
+"DA_Sett19",
+"DA_Elise19",
+"DA_Camille19",
+"DA_Varus19",
+"DA_Illaoi19",
+"DA_Seraphine19_Indie"
+],
+"builds": [
+{
+"unit": "DA_Kayn19",
+"buildName": [
+"DA_HandOfJustice",
+"DA_InfinityEdge",
+"DA_SteraksGage"
+],
+"count": 283,
+"avg": 5.0389,
+"place_change": -0.868,
+"num_items": 3
+},
+{
+"unit": "DA_Katarina19",
+"buildName": [
+"DA_EdgeOfNight",
+"DA_HandOfJustice",
+"DA_JeweledGauntlet"
+],
+"count": 172,
+"avg": 4.6744,
+"place_change": -1.232,
+"num_items": 3
+},
+{
+"unit": "DA_Sett19",
+"buildName": [
+"DA_Evenshroud",
+"DA_GargoyleStoneplate",
+"DA_SunfireCape"
+],
+"count": 98,
+"avg": 4.5816,
+"place_change": -1.325,
+"num_items": 3
+},
+{
+"unit": "DA_Elise19",
+"buildName": [
+"DA_Evenshroud",
+"DA_GargoyleStoneplate",
+"DA_SunfireCape"
+],
+"count": 6,
+"avg": 3.6667,
+"place_change": -2.24,
+"num_items": 3
+}
+],
+"top_itemNames": [
+{
+"itemNames": "DA_HandOfJustice",
+"count": 1242,
+"avg": 5.0338
+},
+{
+"itemNames": "DA_InfinityEdge",
+"count": 1025,
+"avg": 5.3971
+},
+{
+"itemNames": "DA_GargoyleStoneplate",
+"count": 957,
+"avg": 5.7116
+}
+],
+"levelling": "lvl 5"
+}
+}
+}
+}
+}

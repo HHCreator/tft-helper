@@ -1,0 +1,96 @@
+"""命令行查询工具 tools/mtft.py：输出紧凑、能按名字找、缓存。"""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from tft_helper.kit import cli
+from tft_helper.kit.cache import CachingClient
+from tft_fake import fake  # noqa: F401  （fixture）
+
+
+@pytest.fixture
+def run(fake, tmp_path, monkeypatch, capsys):
+    def factory(*args, fresh=False, **kwargs):
+        return CachingClient(transport=httpx.MockTransport(fake.handler), fresh=fresh, directory=tmp_path)
+
+    monkeypatch.setattr(cli, "CachingClient", factory)
+
+    def _run(*argv: str) -> tuple[int, str, str]:
+        code = cli.main(list(argv))
+        out, err = capsys.readouterr()
+        return code, out, err
+
+    return _run
+
+
+def test_comps_table(run):
+    code, out, _ = run("comps")
+    assert code == 0
+    assert "MetaTFT Set 19 19.2b" in out
+    assert "古典乐 锤石 [431004]" in out
+    assert "心之钢 凯隐" not in out          # 冷门阵容默认不列
+    assert "另有 1 个" in out
+    line = next(row for row in out.splitlines() if "[431000]" in row)
+    assert "艾希2★" in line and "6级D" in line
+
+
+def test_comps_query_and_all(run):
+    _, out, _ = run("comps", "-q", "凯隐", "--all")
+    assert "心之钢 凯隐" in out and "古典乐 锤石" not in out
+
+
+def test_comp_detail(run):
+    code, out, _ = run("comp", "锤石", "--detail")
+    assert code == 0
+    assert "【古典乐 锤石】[431004] S" in out
+    assert "烬: 无尽之刃 + 最后的轻语 + 舞者纹章" in out
+    assert "升级节奏：5级 2-5  6级 3-2" in out
+    assert "推荐海克斯：远征(S)" in out
+
+
+def test_comp_json(run):
+    _, out, _ = run("comp", "431000", "--json")
+    data = json.loads(out)
+    assert data["comp"]["name"] == "主宰 艾希" and data["detail"] is None
+
+
+def test_unit_item_aug(run):
+    _, out, _ = run("unit", "锤石")
+    assert "【锤石】4 费" in out and "古典乐 锤石" in out
+    _, out, _ = run("item", "无尽之刃")
+    assert "合成：暴风大剑 + 拳套" in out
+    _, out, _ = run("item", "暴风大剑")
+    assert "能合成：" in out and "无尽之刃(+拳套)" in out
+    _, out, _ = run("aug", "闪若金鳞")
+    assert "强度榜 S" in out and "花式射手 德莱文(S)" in out
+
+
+def test_craft(run):
+    _, out, _ = run("craft", "暴风大剑", "拳套", "拳套")
+    assert "无尽之刃 = 暴风大剑 + 拳套" in out and "窃贼手套" in out
+    assert "适合的阵容" in out
+
+
+def test_ambiguous_name_lists_candidates(run):
+    code, _, err = run("item", "纹章")
+    assert code == 1 and "对上多个" in err
+
+
+def test_raw_shows_structure_then_pick(run):
+    _, out, _ = run("raw", "comps_data")
+    assert "results" in out
+    _, out, _ = run("raw", "comps_data", "--pick", "results.data.tft_set")
+    assert out.strip() == '"TFTSet19"'
+
+
+def test_cache_avoids_second_download(run, fake):
+    run("comps")
+    first = len(fake.requests)
+    run("comps")
+    assert len(fake.requests) == first
+    run("comps", "--fresh")
+    assert len(fake.requests) > first

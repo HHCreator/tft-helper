@@ -1,0 +1,60 @@
+{
+"results": {
+"431004": {
+"augments": [
+{
+"id": "DA_Expedition",
+"tier": "S"
+},
+{
+"id": "DA_RadiantRelic",
+"tier": "S"
+},
+{
+"id": "DA_HeartOfSteel",
+"tier": "S"
+}
+]
+},
+"431010": {
+"augments": [
+{
+"id": "DA_Renegade19_HighRolling",
+"tier": "S"
+},
+{
+"id": "DA_Cloning",
+"tier": "S"
+}
+]
+},
+"431022": {
+"augments": [
+{
+"id": "DA_Cloning",
+"tier": "S"
+},
+{
+"id": "DA_AllThatShimmers",
+"tier": "S"
+}
+]
+},
+"431057": {
+"augments": [
+{
+"id": "DA_EarlyLearnings",
+"tier": "S"
+},
+{
+"id": "DA_NoScoutNoPivot",
+"tier": "S"
+},
+{
+"id": "DA_Cloning",
+"tier": "S"
+}
+]
+}
+}
+}

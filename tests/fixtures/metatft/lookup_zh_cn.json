@@ -1,0 +1,4881 @@
+{
+"_metadata": {
+"set": "TFTSet19",
+"setName": "Set 19",
+"patch": "pbe",
+"generated": "2026-12-15T01:39:20.527Z",
+"coreHash": "c2e389952cbba7f86a83405a1a2d803cc0973800",
+"release": "rls-19.2.0.6144448.Set19.Shipping.pbe",
+"manifest": "7A77970F3509BF77",
+"tooltips": "curvetable"
+},
+"roles": {
+"DA_Role_AttackAssassin": "物理刺客",
+"DA_Role_HybridAssassin": "混伤刺客",
+"DA_Role_MagicAssassin": "魔法刺客",
+"DA_Role_AttackCaster": "物理术师",
+"DA_Role_HybridCaster": "混伤术师",
+"DA_Role_MagicCaster": "魔法术师",
+"DA_Role_AttackFighter": "物理战士",
+"DA_Role_HybridFighter": "混伤战士",
+"DA_Role_MagicFighter": "魔法战士",
+"DA_Role_AttackMarksman": "物理射手",
+"DA_Role_HybridMarksman": "混伤射手",
+"DA_Role_MagicMarksman": "魔法射手",
+"DA_Role_AttackSpecialist_Ammo": "物理专家",
+"DA_Role_HybridSpecialist_Ammo": "混伤专家",
+"DA_Role_MagicSpecialist_Ammo": "魔法专家",
+"DA_Role_AttackSpecialist": "物理专家",
+"DA_Role_HybridSpecialist": "混伤专家",
+"DA_Role_MagicSpecialist": "魔法专家",
+"DA_Role_AttackTank_Manaless": "物理坦克",
+"DA_Role_MagicTank_Manaless": "魔法坦克",
+"DA_Role_AttackSpecialist_Rage": "物理专家",
+"DA_Role_HybridSpecialist_Rage": "混伤专家",
+"DA_Role_MagicSpecialist_Rage": "魔法专家",
+"DA_Role_AttackSpecialist_Time": "物理专家",
+"DA_Role_HybridSpecialist_Time": "混伤专家",
+"DA_Role_MagicSpecialist_Time": "魔法专家",
+"DA_Role_AttackTank": "物理坦克",
+"DA_Role_HybridTank": "混伤坦克",
+"DA_Role_MagicTank": "魔法坦克",
+"DA_MysticalInstrumentRole": "乐器"
+},
+"units": [
+{
+"apiName": "DA_Amumu19",
+"name": "阿木木",
+"cost": 3,
+"traitApiNames": [
+"DA_Amumu19_UniqueTrait"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Annie19",
+"name": "安妮",
+"cost": 2,
+"traitApiNames": [
+"DA_IonicSpark19",
+"DA_Arcanist19",
+"DA_Juggernaut19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Ashe19",
+"name": "艾希",
+"cost": 2,
+"traitApiNames": [
+"DA_OceanSong19",
+"DA_Swiftstriker19"
+],
+"role": "DA_Role_AttackMarksman"
+},
+{
+"apiName": "DA_Braum19",
+"name": "布隆",
+"cost": 3,
+"traitApiNames": [
+"DA_Illbeats19",
+"DA_Juggernaut19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Briar19",
+"name": "贝蕾亚",
+"cost": 3,
+"traitApiNames": [
+"DA_IonicSpark19",
+"DA_Mosher19"
+],
+"role": "DA_Role_AttackAssassin"
+},
+{
+"apiName": "DA_Camille19",
+"name": "卡蜜尔",
+"cost": 2,
+"traitApiNames": [
+"DA_DemonVision19",
+"DA_Mosher19"
+],
+"role": "DA_Role_AttackFighter"
+},
+{
+"apiName": "DA_Draven19",
+"name": "德莱文",
+"cost": 3,
+"traitApiNames": [
+"DA_Illbeats19",
+"DA_Trickshot19"
+],
+"role": "DA_Role_AttackCaster"
+},
+{
+"apiName": "DA_Ekko19",
+"name": "艾克",
+"cost": 3,
+"traitApiNames": [
+"DA_TrueDamage19",
+"DA_Juggernaut19",
+"DA_Prodigy19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Elise19",
+"name": "伊莉丝",
+"cost": 1,
+"traitApiNames": [
+"DA_IonicSpark19",
+"DA_Frontman19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Evelynn19",
+"name": "伊芙琳",
+"cost": 3,
+"traitApiNames": [
+"DA_KDA19",
+"DA_Renegade19"
+],
+"role": "DA_Role_MagicFighter"
+},
+{
+"apiName": "DA_Ezreal19",
+"name": "伊泽瑞尔",
+"cost": 2,
+"traitApiNames": [
+"DA_Heartsteel19",
+"DA_Encore19"
+],
+"role": "DA_Role_AttackCaster"
+},
+{
+"apiName": "DA_Galio19",
+"name": "加里奥",
+"cost": 3,
+"traitApiNames": [
+"DA_Jazz19",
+"DA_Frontman19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Gragas19",
+"name": "古拉加斯",
+"cost": 2,
+"traitApiNames": [
+"DA_KDA19",
+"DA_Juggernaut19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Graves19",
+"name": "格雷福斯",
+"cost": 4,
+"traitApiNames": [
+"DA_OceanSong19",
+"DA_Renegade19"
+],
+"role": "DA_Role_AttackFighter"
+},
+{
+"apiName": "DA_Illaoi19",
+"name": "俄洛伊",
+"cost": 2,
+"traitApiNames": [
+"DA_Illbeats19",
+"DA_Frontman19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Jhin19",
+"name": "烬",
+"cost": 4,
+"traitApiNames": [
+"DA_Virtuosos19",
+"DA_Encore19"
+],
+"role": "DA_Role_AttackSpecialist_Ammo"
+},
+{
+"apiName": "DA_Kaisa19",
+"name": "卡莎",
+"cost": 3,
+"traitApiNames": [
+"DA_KDA19",
+"DA_Trickshot19"
+],
+"role": "DA_Role_AttackMarksman"
+},
+{
+"apiName": "DA_Karthus19",
+"name": "卡尔萨斯",
+"cost": 2,
+"traitApiNames": [
+"DA_Pentakill19",
+"DA_Arcanist19"
+],
+"role": "DA_Role_MagicCaster"
+},
+{
+"apiName": "DA_Katarina19",
+"name": "卡特琳娜",
+"cost": 1,
+"traitApiNames": [
+"DA_Virtuosos19",
+"DA_Mosher19"
+],
+"role": "DA_Role_MagicFighter"
+},
+{
+"apiName": "DA_Kayn19",
+"name": "凯隐",
+"cost": 1,
+"traitApiNames": [
+"DA_Heartsteel19",
+"DA_Mosher19"
+],
+"role": "DA_Role_AttackFighter"
+},
+{
+"apiName": "DA_Kennen19",
+"name": "凯南",
+"cost": 1,
+"traitApiNames": [
+"DA_TrueDamage19",
+"DA_Bodyguard19"
+],
+"role": "DA_Role_MagicTank_Manaless"
+},
+{
+"apiName": "DA_Kobuko19",
+"name": "可酷伯",
+"cost": 1,
+"traitApiNames": [
+"DA_GlitterBomb19",
+"DA_Frontman19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_KSante19",
+"name": "奎桑提",
+"cost": 3,
+"traitApiNames": [
+"DA_Heartsteel19",
+"DA_Bodyguard19"
+],
+"role": "DA_Role_AttackTank"
+},
+{
+"apiName": "DA_Lucian19",
+"name": "卢锡安",
+"cost": 2,
+"traitApiNames": [
+"DA_Jazz19",
+"DA_Hitmaker19",
+"DA_Encore19"
+],
+"role": "DA_Role_AttackCaster"
+},
+{
+"apiName": "DA_Lulu19",
+"name": "璐璐",
+"cost": 2,
+"traitApiNames": [
+"DA_GlitterBomb19",
+"DA_Choreographer19"
+],
+"role": "DA_Role_MagicCaster"
+},
+{
+"apiName": "DA_Lux19",
+"name": "拉克丝",
+"cost": 2,
+"traitApiNames": [
+"DA_IonicSpark19",
+"DA_Prodigy19"
+],
+"role": "DA_Role_MagicCaster"
+},
+{
+"apiName": "DA_Mel19",
+"name": "梅尔",
+"cost": 4,
+"traitApiNames": [
+"DA_RnB19",
+"DA_Arcanist19"
+],
+"role": "DA_Role_MagicCaster"
+},
+{
+"apiName": "DA_MissFortune19",
+"name": "厄运小姐",
+"cost": 5,
+"traitApiNames": [
+"DA_MissFortune19_UniqueTrait",
+"DA_Hitmaker19"
+],
+"role": "DA_Role_AttackCaster"
+},
+{
+"apiName": "DA_Nasus19",
+"name": "内瑟斯",
+"cost": 2,
+"traitApiNames": [
+"DA_Virtuosos19",
+"DA_Bodyguard19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Olaf19",
+"name": "奥拉夫",
+"cost": 1,
+"traitApiNames": [
+"DA_Pentakill19",
+"DA_DemonVision19",
+"DA_Juggernaut19"
+],
+"role": "DA_Role_AttackTank_Manaless"
+},
+{
+"apiName": "DA_Qiyana19",
+"name": "奇亚娜",
+"cost": 2,
+"traitApiNames": [
+"DA_TrueDamage19",
+"DA_Renegade19"
+],
+"role": "DA_Role_AttackFighter"
+},
+{
+"apiName": "DA_Rell19",
+"name": "芮尔",
+"cost": 5,
+"traitApiNames": [
+"DA_RnB19",
+"DA_Rell19_UniqueTrait"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_RenataGlasc19",
+"name": "烈娜塔·戈拉斯克",
+"cost": 2,
+"traitApiNames": [
+"DA_Virtuosos19",
+"DA_Choreographer19"
+],
+"role": "DA_Role_MagicCaster"
+},
+{
+"apiName": "DA_Renekton19",
+"name": "雷克顿",
+"cost": 2,
+"traitApiNames": [
+"DA_OceanSong19",
+"DA_Frontman19"
+],
+"role": "DA_Role_AttackTank"
+},
+{
+"apiName": "DA_Samira19",
+"name": "莎弥拉",
+"cost": 2,
+"traitApiNames": [
+"DA_Virtuosos19",
+"DA_Renegade19",
+"DA_Trickshot19"
+],
+"role": "DA_Role_AttackCaster"
+},
+{
+"apiName": "DA_Senna19",
+"name": "赛娜",
+"cost": 3,
+"traitApiNames": [
+"DA_TrueDamage19",
+"DA_Hitmaker19"
+],
+"role": "DA_Role_AttackCaster"
+},
+{
+"apiName": "DA_Seraphine19_Indie",
+"name": "萨勒芬妮",
+"cost": 2,
+"traitApiNames": [
+"DA_Seraphine19_IndieTrait"
+],
+"role": "DA_Role_MagicCaster"
+},
+{
+"apiName": "DA_Sett19",
+"name": "瑟提",
+"cost": 1,
+"traitApiNames": [
+"DA_Heartsteel19",
+"DA_Frontman19"
+],
+"role": "DA_Role_AttackTank"
+},
+{
+"apiName": "DA_Smeech19",
+"name": "史密奇",
+"cost": 7,
+"traitApiNames": [
+"DA_Jazz19",
+"DA_Mosher19"
+],
+"role": "DA_Role_AttackSpecialist_Time"
+},
+{
+"apiName": "DA_Swain19",
+"name": "斯维因",
+"cost": 3,
+"traitApiNames": [
+"DA_DemonVision19",
+"DA_Arcanist19",
+"DA_Frontman19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Syndra19",
+"name": "辛德拉",
+"cost": 3,
+"traitApiNames": [
+"DA_OceanSong19",
+"DA_Choreographer19"
+],
+"role": "DA_Role_MagicCaster"
+},
+{
+"apiName": "DA_Taric19",
+"name": "塔里克",
+"cost": 1,
+"traitApiNames": [
+"DA_OceanSong19",
+"DA_Juggernaut19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Thresh19",
+"name": "锤石",
+"cost": 4,
+"traitApiNames": [
+"DA_Virtuosos19",
+"DA_Frontman19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Tibbers19",
+"name": "提伯斯",
+"cost": 3,
+"traitApiNames": [
+"DA_IonicSpark19",
+"DA_Bodyguard19"
+],
+"role": "DA_Role_AttackTank"
+},
+{
+"apiName": "DA_Varus19",
+"name": "韦鲁斯",
+"cost": 1,
+"traitApiNames": [
+"DA_DemonVision19",
+"DA_Encore19"
+],
+"role": "DA_Role_AttackCaster"
+},
+{
+"apiName": "DA_Vayne19",
+"name": "薇恩",
+"cost": 4,
+"traitApiNames": [
+"DA_DemonVision19",
+"DA_Trickshot19"
+],
+"role": "DA_Role_AttackMarksman"
+},
+{
+"apiName": "DA_Vladimir19",
+"name": "弗拉基米尔",
+"cost": 5,
+"traitApiNames": [
+"DA_Virtuosos19",
+"DA_Arcanist19"
+],
+"role": "DA_Role_MagicFighter"
+},
+{
+"apiName": "DA_Yasuo19",
+"name": "亚索",
+"cost": 4,
+"traitApiNames": [
+"DA_TrueDamage19",
+"DA_Mosher19"
+],
+"role": "DA_Role_AttackFighter"
+},
+{
+"apiName": "DA_Yone19",
+"name": "永恩",
+"cost": 4,
+"traitApiNames": [
+"DA_Heartsteel19",
+"DA_Mosher19"
+],
+"role": "DA_Role_AttackFighter"
+},
+{
+"apiName": "DA_Yorick19",
+"name": "约里克",
+"cost": 4,
+"traitApiNames": [
+"DA_Pentakill19",
+"DA_Juggernaut19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Zac19",
+"name": "扎克",
+"cost": 4,
+"traitApiNames": [
+"DA_OceanSong19",
+"DA_Juggernaut19"
+],
+"role": "DA_Role_MagicTank"
+},
+{
+"apiName": "DA_Ziggs19",
+"name": "吉格斯",
+"cost": 1,
+"traitApiNames": [
+"DA_GlitterBomb19",
+"DA_Arcanist19",
+"DA_Swiftstriker19"
+],
+"role": "DA_Role_MagicMarksman"
+}
+],
+"traits": [
+{
+"apiName": "DA_Amumu19_UniqueTrait",
+"name": "EMO",
+"type": "unique",
+"effects": [
+{
+"minUnits": 1
+}
+],
+"units": [
+{
+"unit": "DA_Amumu19",
+"unit_cost": 3
+}
+]
+},
+{
+"apiName": "DA_MissFortune19_UniqueTrait",
+"name": "8比特音乐",
+"type": "unique",
+"effects": [
+{
+"minUnits": 1
+}
+],
+"units": [
+{
+"unit": "DA_MissFortune19",
+"unit_cost": 5
+}
+]
+},
+{
+"apiName": "DA_Rell19_UniqueTrait",
+"name": "节奏大师",
+"type": "unique",
+"effects": [
+{
+"minUnits": 1
+}
+],
+"units": [
+{
+"unit": "DA_Rell19",
+"unit_cost": 5
+}
+]
+},
+{
+"apiName": "DA_Seraphine19_IndieTrait",
+"name": "独立音乐人",
+"type": "unique",
+"effects": [
+{
+"minUnits": 1
+}
+],
+"units": [
+{
+"unit": "DA_Seraphine19_Indie",
+"unit_cost": 2
+}
+]
+},
+{
+"apiName": "DA_Arcanist19",
+"name": "法师",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 6
+}
+],
+"units": [
+{
+"unit": "DA_Annie19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Karthus19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Mel19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Swain19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Vladimir19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Ziggs19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Zoe19",
+"unit_cost": 1
+}
+]
+},
+{
+"apiName": "DA_Bodyguard19",
+"name": "护卫",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 6
+}
+],
+"units": [
+{
+"unit": "DA_Jax19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Kennen19",
+"unit_cost": 1
+},
+{
+"unit": "DA_KSante19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Leona19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Lillia19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Nasus19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Tibbers19",
+"unit_cost": 3
+}
+]
+},
+{
+"apiName": "DA_Choreographer19",
+"name": "编舞师",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 3
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 5
+}
+],
+"units": [
+{
+"unit": "DA_19_Ahri",
+"unit_cost": 4
+},
+{
+"unit": "DA_Garen19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Lulu19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Nidalee19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Rakan19",
+"unit_cost": 7
+},
+{
+"unit": "DA_RenataGlasc19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Syndra19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Viego19",
+"unit_cost": 3
+}
+]
+},
+{
+"apiName": "DA_DemonVision19",
+"name": "摇滚恶魔",
+"type": null,
+"effects": [
+{
+"minUnits": 3
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 5
+},
+{
+"minUnits": 7
+}
+],
+"units": [
+{
+"unit": "DA_Camille19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Locke19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Olaf19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Pyke19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Swain19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Varus19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Vayne19",
+"unit_cost": 4
+}
+]
+},
+{
+"apiName": "DA_Encore19",
+"name": "安可",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 4
+}
+],
+"units": [
+{
+"unit": "DA_Ezreal19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Jhin19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Lucian19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Neeko19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Taliyah19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Varus19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Yuumi19",
+"unit_cost": 4
+}
+]
+},
+{
+"apiName": "DA_Frontman19",
+"name": "主唱",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 6
+}
+],
+"units": [
+{
+"unit": "DA_Elise19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Galio19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Illaoi19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Kobuko19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Nunu19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Renekton19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Sett19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Shyvana19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Swain19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Thresh19",
+"unit_cost": 4
+}
+]
+},
+{
+"apiName": "DA_GlitterBomb19",
+"name": "高能流行",
+"type": null,
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 3
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 5
+}
+],
+"units": [
+{
+"unit": "DA_Kobuko19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Lulu19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Teemo19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Tristana19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Ziggs19",
+"unit_cost": 1
+}
+]
+},
+{
+"apiName": "DA_Heartsteel19",
+"name": "心之钢",
+"type": null,
+"effects": [
+{
+"minUnits": 1
+},
+{
+"minUnits": 3
+},
+{
+"minUnits": 5
+},
+{
+"minUnits": 7
+},
+{
+"minUnits": 7
+}
+],
+"units": [
+{
+"unit": "DA_Alune19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Aphelios19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Ezreal19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Kayn19",
+"unit_cost": 1
+},
+{
+"unit": "DA_KSante19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Sett19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Sona19",
+"unit_cost": 7
+},
+{
+"unit": "DA_Yone19",
+"unit_cost": 4
+}
+]
+},
+{
+"apiName": "DA_Hitmaker19",
+"name": "音乐制作人",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 4
+}
+],
+"units": [
+{
+"unit": "DA_Jinx19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Lucian19",
+"unit_cost": 2
+},
+{
+"unit": "DA_MissFortune19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Senna19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Tristana19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Xayah19",
+"unit_cost": 4
+}
+]
+},
+{
+"apiName": "DA_Illbeats19",
+"name": "大触打击乐",
+"type": null,
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 3
+},
+{
+"minUnits": 4
+}
+],
+"units": [
+{
+"unit": "DA_Braum19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Draven19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Illaoi19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Yuumi19",
+"unit_cost": 4
+}
+]
+},
+{
+"apiName": "DA_IonicSpark19",
+"name": "离子火花",
+"type": "origin",
+"effects": [
+{
+"minUnits": 3
+},
+{
+"minUnits": 5
+},
+{
+"minUnits": 7
+},
+{
+"minUnits": 10
+}
+],
+"units": [
+{
+"unit": "DA_Annie19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Aurora19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Briar19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Elise19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Gwen19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Jinx19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Lux19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Shyvana19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Sona19",
+"unit_cost": 7
+},
+{
+"unit": "DA_Tibbers19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Yunara19",
+"unit_cost": 1
+}
+]
+},
+{
+"apiName": "DA_Jazz19",
+"name": "爵士乐",
+"type": null,
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 3
+},
+{
+"minUnits": 4
+}
+],
+"units": [
+{
+"unit": "DA_Bard19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Galio19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Lucian19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Smeech19",
+"unit_cost": 7
+}
+]
+},
+{
+"apiName": "DA_Juggernaut19",
+"name": "主宰",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 6
+}
+],
+"units": [
+{
+"unit": "DA_Annie19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Braum19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Ekko19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Gragas19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Olaf19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Taric19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Vi19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Yorick19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Zac19",
+"unit_cost": 4
+}
+]
+},
+{
+"apiName": "DA_KDA19",
+"name": "K/DA",
+"type": null,
+"effects": [
+{
+"minUnits": 3
+},
+{
+"minUnits": 5
+},
+{
+"minUnits": 7
+},
+{
+"minUnits": 10
+},
+{
+"minUnits": 13
+},
+{
+"minUnits": 15
+},
+{
+"minUnits": 21
+}
+],
+"units": [
+{
+"unit": "DA_19_Ahri",
+"unit_cost": 4
+},
+{
+"unit": "DA_AkaliKDA19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Evelynn19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Gragas19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Kaisa19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Leona19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Lillia19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Neeko19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Sona19",
+"unit_cost": 7
+}
+]
+},
+{
+"apiName": "DA_Mosher19",
+"name": "舞者",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 6
+}
+],
+"units": [
+{
+"unit": "DA_Briar19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Camille19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Katarina19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Kayn19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Smeech19",
+"unit_cost": 7
+},
+{
+"unit": "DA_Viego19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Yasuo19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Yone19",
+"unit_cost": 4
+}
+]
+},
+{
+"apiName": "DA_OceanSong19",
+"name": "海之歌",
+"type": null,
+"effects": [
+{
+"minUnits": 0
+}
+],
+"units": [
+{
+"unit": "DA_Ashe19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Graves19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Renekton19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Syndra19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Taliyah19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Taric19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Zac19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Zoe19",
+"unit_cost": 1
+}
+]
+},
+{
+"apiName": "DA_Pentakill19",
+"name": "五杀乐队",
+"type": null,
+"effects": [
+{
+"minUnits": 3
+},
+{
+"minUnits": 5
+},
+{
+"minUnits": 7
+},
+{
+"minUnits": 7
+}
+],
+"units": [
+{
+"unit": "DA_Gnar19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Karthus19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Kayle19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Mordekaiser19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Olaf19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Sona19",
+"unit_cost": 7
+},
+{
+"unit": "DA_Viego19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Yorick19",
+"unit_cost": 4
+}
+]
+},
+{
+"apiName": "DA_Prodigy19",
+"name": "天才",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 3
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 5
+}
+],
+"units": [
+{
+"unit": "DA_Alune19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Ekko19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Janna19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Lux19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Malzahar19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Neeko19",
+"unit_cost": 1
+}
+]
+},
+{
+"apiName": "DA_Renegade19",
+"name": "非主流",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 3
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 5
+}
+],
+"units": [
+{
+"unit": "DA_Aurora19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Evelynn19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Graves19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Pyke19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Qiyana19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Samira19",
+"unit_cost": 2
+}
+]
+},
+{
+"apiName": "DA_RnB19",
+"name": "R&B",
+"type": "unique",
+"effects": [
+{
+"minUnits": 1
+},
+{
+"minUnits": 2
+}
+],
+"units": [
+{
+"unit": "DA_Mel19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Rell19",
+"unit_cost": 5
+}
+]
+},
+{
+"apiName": "DA_Swiftstriker19",
+"name": "迅击鼓手",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 3
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 5
+}
+],
+"units": [
+{
+"unit": "DA_Ashe19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Bard19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Jax19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Kayle19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Locke19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Yunara19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Zeri19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Ziggs19",
+"unit_cost": 1
+}
+]
+},
+{
+"apiName": "DA_Trickshot19",
+"name": "花式射手",
+"type": "class",
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 3
+},
+{
+"minUnits": 4
+}
+],
+"units": [
+{
+"unit": "DA_Draven19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Gnar19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Kaisa19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Samira19",
+"unit_cost": 2
+},
+{
+"unit": "DA_TwistedFate19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Vayne19",
+"unit_cost": 4
+}
+]
+},
+{
+"apiName": "DA_TrueDamage19",
+"name": "真实伤害",
+"type": null,
+"effects": [
+{
+"minUnits": 3
+},
+{
+"minUnits": 3
+},
+{
+"minUnits": 5
+},
+{
+"minUnits": 5
+},
+{
+"minUnits": 5
+},
+{
+"minUnits": 5
+}
+],
+"units": [
+{
+"unit": "DA_Akali_TrueDamage19",
+"unit_cost": 5
+},
+{
+"unit": "DA_Ekko19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Kennen19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Qiyana19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Senna19",
+"unit_cost": 3
+},
+{
+"unit": "DA_Sona19",
+"unit_cost": 7
+},
+{
+"unit": "DA_Yasuo19",
+"unit_cost": 4
+}
+]
+},
+{
+"apiName": "DA_Virtuosos19",
+"name": "古典乐",
+"type": null,
+"effects": [
+{
+"minUnits": 2
+},
+{
+"minUnits": 4
+},
+{
+"minUnits": 6
+}
+],
+"units": [
+{
+"unit": "DA_Jhin19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Katarina19",
+"unit_cost": 1
+},
+{
+"unit": "DA_Nasus19",
+"unit_cost": 2
+},
+{
+"unit": "DA_RenataGlasc19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Samira19",
+"unit_cost": 2
+},
+{
+"unit": "DA_Thresh19",
+"unit_cost": 4
+},
+{
+"unit": "DA_Vladimir19",
+"unit_cost": 5
+}
+]
+}
+],
+"items": [
+{
+"apiName": "DA_AdaptiveHelm",
+"name": "适应性头盔",
+"composition": [
+"DA_Component_TearOfTheGoddess",
+"DA_Component_NegatronCloak"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Magic",
+"Item.Equippable.Category.Tank",
+"Item.Equippable.Provides.Resource.Mana"
+],
+"desc": "从所有来源中获得额外的<TFTCurveTable row=\"ManaMultiplierFromAllSources\" format=\"percent\"/>法力值。携带者获得基于其角色定位的一个额外加成：\r\n\r\n坦克和战士：获得<TFTCurveTable row=\"ArmorForTanksAndFighters\"/>护甲和魔法抗性。\r\n\r\n其它角色定位：获得<TFTCurveTable row=\"ADForOthers\" format=\"percent\"/>物理加成和法术加成。",
+"curveValues": {
+"ManaMultiplierFromAllSources": [
+[
+1,
+0.15
+]
+],
+"ArmorForTanksAndFighters": [
+[
+1,
+85
+]
+],
+"ADForOthers": [
+[
+1,
+0.1
+]
+],
+"MagicResistBase": [
+[
+1,
+20
+]
+],
+"ManaRegenBase": [
+[
+1,
+3
+]
+]
+}
+},
+{
+"apiName": "DA_ArchangelsStaff",
+"name": "大天使之杖",
+"composition": [
+"DA_Component_NeedlesslyLargeRod",
+"DA_Component_TearOfTheGoddess"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Stacking",
+"Item.Equippable.Category.Magic",
+"Item.Equippable.Provides.Resource.Mana"
+],
+"desc": "在战斗期间，每<TFTCurveTable row=\"Period\"/>秒获得<TFTCurveTable row=\"APStack\"/>%法术加成。",
+"curveValues": {
+"APStack": [
+[
+1,
+20
+]
+],
+"Period": [
+[
+1,
+5
+]
+],
+"Base_AP": [
+[
+1,
+0.3
+]
+],
+"Base_ManaPerSecond": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_Artifact_GamblersBlade",
+"name": "投机者之刃",
+"composition": [],
+"tags": [
+"Artifact",
+"Item.Equippable.Item.Artifact",
+"Item.Equippable.Item.GoldGenerating"
+],
+"desc": "获得<TFTCurveTable row=\"ScalingAttackSpeed\" format=\"percent\"/>x你金币存款的额外攻击速度（在<TFTCurveTable row=\"MaxCoinScaling\"/>金币时达到最大值）。\r\n\r\n每次攻击有<TFTCurveTable row=\"ChanceToDropCoin\" format=\"percent\"/>几率掉落1金币。\r\n\r\n本局游戏已生成金币：<TFTAttribute attributeId=\"TFTItemAttributes.Stack\" icon=\"Icon.Coin\"/>\r\n\r\n<rules>唯一 - 每位英雄仅可装备1件</>",
+"curveValues": {
+"ScalingAttackSpeed": [
+[
+1,
+0.01
+]
+],
+"MaxCoinScaling": [
+[
+1,
+30
+]
+],
+"ChanceToDropCoin": [
+[
+1,
+0.06
+]
+],
+"AttackSpeed": [
+[
+1,
+1.55
+]
+]
+}
+},
+{
+"apiName": "DA_Artifact_GoldCollector",
+"name": "金币收集者",
+"composition": [],
+"tags": [
+"Artifact",
+"Item.Equippable.Item.Artifact",
+"Item.Equippable.Item.GoldGenerating"
+],
+"desc": "攻击和技能会处决生命值低于最大生命值<TFTCurveTable row=\"ExecuteThreshold\" format=\"percent\"/>的目标。处决有<TFTCurveTable row=\"GoldDropChance\" format=\"percent\"/>几率掉落1金币。\r\n\r\n已收集的金币：<TFTAttribute attributeId=\"TFTItemAttributes.Stack\" icon=\"Icon.Coin\"/>\r\n\r\n<rules>唯一 - 每个弈子仅可装备1件</>",
+"curveValues": {
+"ExecuteThreshold": [
+[
+1,
+0.12
+]
+],
+"GoldDropChance": [
+[
+1,
+0.25
+]
+],
+"AttackDamage": [
+[
+1,
+0.35
+]
+],
+"CriticalStrikeChance": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_Artifact_MogulsMail",
+"name": "大亨之铠",
+"composition": [],
+"tags": [
+"Artifact",
+"Item.Equippable.Item.Artifact",
+"Item.Equippable.Item.Stacking",
+"Item.Equippable.Item.GoldGenerating"
+],
+"desc": "在承受伤害时提供<TFTCurveTable row=\"ArmorPerStack\"/>护甲、<TFTCurveTable row=\"MRPerStack\"/>魔抗和<TFTCurveTable row=\"HealthPerStack\"/>生命值，这个效果至多叠加至<TFTCurveTable row=\"MaxStacks\"/>次。\r\n\r\n在满层时，提供<img id=\"icon.Coin\"/>1金币并且每<TFTCurveTable row=\"GoldFrequency\"/>秒继续提供<img id=\"icon.Coin\"/>1金币。\r\n\r\n这局游戏已生成的金币：<TFTAttribute attributeId=\"TFTItemAttributes.Stack2\"/>\r\n\r\n<rules>唯一 - 每位弈子仅可装备1件</>",
+"curveValues": {
+"ArmorPerStack": [
+[
+1,
+1
+]
+],
+"MRPerStack": [
+[
+1,
+1
+]
+],
+"HealthPerStack": [
+[
+1,
+3
+]
+],
+"MaxStacks": [
+[
+1,
+35
+]
+],
+"GoldFrequency": [
+[
+1,
+11
+]
+],
+"Health": [
+[
+1,
+300
+]
+]
+}
+},
+{
+"apiName": "DA_Artifact_SilvermereDawn",
+"name": "密银黎明",
+"composition": [],
+"tags": [
+"Artifact",
+"Item.Equippable.Item.Artifact"
+],
+"desc": "为携带者提供免疫晕眩，并且携带者的攻击可以使目标晕眩<TFTCurveTable row=\"StunDuration\"/>秒。\r\n\r\n携带者的攻击速度被锁定在<TFTCurveTable row=\"AttackSpeedCap\"/>。",
+"curveValues": {
+"StunDuration": [
+[
+1,
+0.8
+]
+],
+"AttackSpeedCap": [
+[
+1,
+0.5
+]
+],
+"AttackDamage": [
+[
+1,
+1.5
+]
+],
+"Armor": [
+[
+1,
+30
+]
+],
+"MagicResist": [
+[
+1,
+30
+]
+],
+"Omnivamp": [
+[
+1,
+0.3
+]
+]
+}
+},
+{
+"apiName": "DA_Bloodthirster",
+"name": "饮血剑",
+"composition": [
+"DA_Component_BFSword",
+"DA_Component_NegatronCloak"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack"
+],
+"desc": "每场战斗仅触发1次：在<TFTCurveTable row=\"ThresholdMaxHealthRatio\" format=\"percent\"/>生命值时，获得相当于<TFTCurveTable row=\"ShieldMaxHealthRatio\" format=\"percent\"/>最大生命值的护盾值。在该效果触发后，获得<TFTCurveTable row=\"AdditionalOmnivamp\" format=\"percent\"/>全能吸血，持续至战斗结束。",
+"curveValues": {
+"ThresholdMaxHealthRatio": [
+[
+1,
+0.5
+]
+],
+"ShieldMaxHealthRatio": [
+[
+1,
+0.25
+]
+],
+"AdditionalOmnivamp": [
+[
+1,
+0.15
+]
+],
+"BaseAD": [
+[
+1,
+0.15
+]
+],
+"BaseAP": [
+[
+1,
+0.15
+]
+],
+"BaseMagicResist": [
+[
+1,
+20
+]
+],
+"BaseOmnivamp": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_BlueBuff",
+"name": "蓝霸符",
+"composition": [
+"DA_Component_TearOfTheGoddess",
+"DA_Component_TearOfTheGoddess"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Magic",
+"Item.Equippable.Provides.Resource.Mana"
+],
+"desc": "战斗开始时：获得<TFTCurveTable row=\"StartingMana\"/>法力值。",
+"curveValues": {
+"StartingMana": [
+[
+1,
+10
+]
+],
+"Base_AD": [
+[
+1,
+0.15
+]
+],
+"Base_AP": [
+[
+1,
+0.15
+]
+],
+"ManaRegen": [
+[
+1,
+6
+]
+]
+}
+},
+{
+"apiName": "DA_BrambleVest",
+"name": "棘刺背心",
+"composition": [
+"DA_Component_ChainVest",
+"DA_Component_ChainVest"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Tank"
+],
+"desc": "获得<TFTCurveTable row=\"MaxHealthMultiplier\" format=\"percentMinusOne\"/>最大生命值。\r\n\r\n减免来自攻击的<TFTCurveTable row=\"AADamageReduction\" format=\"invertedPercent\"/>伤害。在被任一攻击命中时，对邻格所有敌人造成<TFTCurveTable row=\"MagicDamageWhenHit\" style=\"colorMagic\"/><colorMagic>魔法伤害</>。\r\n\r\n<Rules>冷却时间：</><TFTCurveTable row=\"Cooldown\" style=\"Rules\"/><Rules>秒</>",
+"curveValues": {
+"MaxHealthMultiplier": [
+[
+1,
+1.06
+]
+],
+"AADamageReduction": [
+[
+1,
+0.95
+]
+],
+"MagicDamageWhenHit": [
+[
+1,
+100
+]
+],
+"Cooldown": [
+[
+1,
+2
+]
+],
+"ArmorBase": [
+[
+1,
+50
+]
+]
+}
+},
+{
+"apiName": "DA_Component_BFSword",
+"name": "暴风大剑",
+"composition": [],
+"tags": [
+"Component",
+"Item.Equippable.Item.Component"
+],
+"desc": "<img id=\"Icon.AD\"/> +<TFTCurveTable row=\"AD%\" format=\"percent\"/>物理加成",
+"curveValues": {
+"AD%": [
+[
+1,
+0.1
+]
+]
+}
+},
+{
+"apiName": "DA_Component_ChainVest",
+"name": "锁子甲",
+"composition": [],
+"tags": [
+"Component",
+"Item.Equippable.Item.Component"
+],
+"desc": "<img id=\"Icon.Armor\"/> +<TFTCurveTable row=\"Armor\"/>护甲",
+"curveValues": {
+"Armor": [
+[
+1,
+20
+]
+]
+}
+},
+{
+"apiName": "DA_Component_FryingPan",
+"name": "金锅锅",
+"composition": [],
+"tags": [
+"Component",
+"Item.Equippable.Item.Component.SpatOrPan",
+"Item.Equippable.Item.Component"
+],
+"desc": "<rules>.……不然它怎么会在这里？</>",
+"curveValues": {}
+},
+{
+"apiName": "DA_Component_GiantsBelt",
+"name": "巨人腰带",
+"composition": [],
+"tags": [
+"Component",
+"Item.Equippable.Item.Component"
+],
+"desc": "<img id=\"icon.Health\"/> +<TFTCurveTable row=\"Health\"/>生命值",
+"curveValues": {
+"Health": [
+[
+1,
+150
+]
+]
+}
+},
+{
+"apiName": "DA_Component_NeedlesslyLargeRod",
+"name": "无用大棒",
+"composition": [],
+"tags": [
+"Component",
+"Item.Equippable.Item.Component"
+],
+"desc": "<img id=\"icon.AP\"/> +<TFTCurveTable row=\"AP\" format=\"percent\"/>法术加成",
+"curveValues": {
+"AP": [
+[
+1,
+0.1
+]
+]
+}
+},
+{
+"apiName": "DA_Component_NegatronCloak",
+"name": "负极斗篷",
+"composition": [],
+"tags": [
+"Component",
+"Item.Equippable.Item.Component"
+],
+"desc": "<img id=\"icon.MR\"/> +<TFTCurveTable row=\"MR\"/>魔抗",
+"curveValues": {
+"MR": [
+[
+1,
+20
+]
+]
+}
+},
+{
+"apiName": "DA_Component_RecurveBow",
+"name": "反曲之弓",
+"composition": [],
+"tags": [
+"Component",
+"Item.Equippable.Item.Component"
+],
+"desc": "<img id=\"icon.AS\"/>+<TFTCurveTable row=\"AS\" format=\"percentMinusOne\"/>攻击速度",
+"curveValues": {
+"AS": [
+[
+1,
+1.1
+]
+]
+}
+},
+{
+"apiName": "DA_Component_SparringGloves",
+"name": "拳套",
+"composition": [],
+"tags": [
+"Component",
+"Item.Equippable.Item.Component"
+],
+"desc": "<img id=\"icon.CritChance\"/>+<TFTCurveTable row=\"CritChance\" format=\"percent\"/>暴击几率",
+"curveValues": {
+"CritChance": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_Component_Spatula",
+"name": "金铲铲",
+"composition": [],
+"tags": [
+"Component",
+"Item.Equippable.Item.Component.SpatOrPan",
+"Item.Equippable.Item.Component"
+],
+"desc": "<rules>它必须做点什么...</>",
+"curveValues": {}
+},
+{
+"apiName": "DA_Component_TearOfTheGoddess",
+"name": "女神之泪",
+"composition": [],
+"tags": [
+"Component",
+"Item.Equippable.Item.Component",
+"Item.Equippable.Provides.Resource.Mana"
+],
+"desc": "<img id=\"icon.ManaRegen\"/> +<TFTCurveTable row=\"ManaRegen\"/>法力回复",
+"curveValues": {
+"ManaRegen": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_Crownguard",
+"name": "冕卫",
+"composition": [
+"DA_Component_NeedlesslyLargeRod",
+"DA_Component_ChainVest"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Tank"
+],
+"desc": "战斗开始时：获得持续<TFTCurveTable row=\"ShieldDuration\"/>秒的相当于<TFTCurveTable row=\"MaxHealthShieldPercent\"/>%最大生命值的护盾值。\r\n\r\n携带者获得的所有治疗量和护盾值提升<TFTCurveTable row=\"HealingShieldingMultiplier\" format=\"percent\"/>。",
+"curveValues": {
+"MaxHealthShieldPercent": [
+[
+1,
+20
+]
+],
+"ShieldDuration": [
+[
+1,
+8
+]
+],
+"HealingShieldingMultiplier": [
+[
+1,
+0.25
+]
+],
+"Health": [
+[
+1,
+100
+]
+],
+"AbilityPower": [
+[
+1,
+0.1
+]
+],
+"Armor": [
+[
+1,
+20
+]
+]
+}
+},
+{
+"apiName": "DA_Deathblade",
+"name": "死亡之刃",
+"composition": [
+"DA_Component_BFSword",
+"DA_Component_BFSword"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack"
+],
+"desc": "从所有来源中获得<TFTCurveTable row=\"ADMultiplier\" format=\"percentMinusOne\"/>额外物理加成。{ItemTags.Deathblade.DeadlierBladeStacks}",
+"curveValues": {
+"ADMultiplier": [
+[
+1,
+1.15
+]
+],
+"AttackDamage": [
+[
+1,
+0.6
+]
+]
+}
+},
+{
+"apiName": "DA_DragonsClaw",
+"name": "巨龙之爪",
+"composition": [
+"DA_Component_NegatronCloak",
+"DA_Component_NegatronCloak"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Tank"
+],
+"desc": "获得<TFTCurveTable row=\"MaxHealthMultiplier\" format=\"percentMinusOne\"/>最大生命值。每2秒，回复<TFTCurveTable row=\"PercentHealthHeal\" format=\"percent\" precision=\"1\"/>最大生命值。",
+"curveValues": {
+"MaxHealthMultiplier": [
+[
+1,
+1.09
+]
+],
+"PercentHealthHeal": [
+[
+1,
+0.025
+]
+],
+"MagicResist": [
+[
+1,
+60
+]
+]
+}
+},
+{
+"apiName": "DA_EdgeOfNight",
+"name": "夜之锋刃",
+"composition": [
+"DA_Component_BFSword",
+"DA_Component_ChainVest"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack"
+],
+"desc": "在<TFTCurveTable row=\"HPPercentageToProcAt\" format=\"percent\"/>生命值时，短暂变为不可被选取状态、摆脱负面效果并回复<TFTCurveTable row=\"MissingHPHeal\" format=\"percent\"/>已损失生命值。",
+"curveValues": {
+"HPPercentageToProcAt": [
+[
+1,
+0.4
+]
+],
+"MissingHPHeal": [
+[
+1,
+0.15
+]
+],
+"AttackDamage": [
+[
+1,
+0.1
+]
+],
+"AbilityPower": [
+[
+1,
+0.1
+]
+],
+"Armor": [
+[
+1,
+20
+]
+],
+"AttackSpeed": [
+[
+1,
+1.15
+]
+]
+}
+},
+{
+"apiName": "DA_Evenshroud",
+"name": "薄暮法袍",
+"composition": [
+"DA_Component_NegatronCloak",
+"DA_Component_GiantsBelt"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Tank"
+],
+"desc": "<TFTCurveTable row=\"HexRange\"/>格内的敌人们会被施加<TFTCurveTable row=\"SunderPercent\"/>%<Keyword>护甲击碎</>。在战斗的最初<TFTCurveTable row=\"OnBattleStartEffectDuration\"/>秒获得<TFTCurveTable row=\"ArmorOnBattleStart\"/>护甲和魔抗。\r\n\r\n<Rules>护甲击碎：降低护甲值</>",
+"curveValues": {
+"SunderPercent": [
+[
+1,
+30
+]
+],
+"HexRange": [
+[
+1,
+2
+]
+],
+"ArmorOnBattleStart": [
+[
+1,
+15
+]
+],
+"OnBattleStartEffectDuration": [
+[
+1,
+15
+]
+],
+"MagicResist": [
+[
+1,
+20
+]
+],
+"HealthMax": [
+[
+1,
+250
+]
+]
+}
+},
+{
+"apiName": "DA_GargoyleStoneplate",
+"name": "石像鬼石板甲",
+"composition": [
+"DA_Component_ChainVest",
+"DA_Component_NegatronCloak"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Tank"
+],
+"desc": "每有一个敌人以携带者为目标，携带者就会获得<TFTCurveTable row=\"ArmorPerTargetingEnemy\"/>护甲和<TFTCurveTable row=\"MRPerTargetingEnemy\"/>魔抗。",
+"curveValues": {
+"ArmorPerTargetingEnemy": [
+[
+1,
+10
+]
+],
+"MRPerTargetingEnemy": [
+[
+1,
+10
+]
+],
+"HealthMax": [
+[
+1,
+100
+]
+],
+"Armor": [
+[
+1,
+25
+]
+],
+"MagicResist": [
+[
+1,
+25
+]
+]
+}
+},
+{
+"apiName": "DA_GiantSlayer",
+"name": "巨人杀手",
+"composition": [
+"DA_Component_RecurveBow",
+"DA_Component_BFSword"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack",
+"Item.Equippable.Category.Magic"
+],
+"desc": "对抗坦克时获得<TFTCurveTable row=\"AmpRatioAgainstTanks\" format=\"percent\"/>额外伤害增幅。",
+"curveValues": {
+"AmpRatioAgainstTanks": [
+[
+1,
+0.15
+]
+],
+"AttackDamage": [
+[
+1,
+0.15
+]
+],
+"AbilityPower": [
+[
+1,
+0.15
+]
+],
+"AttackSpeed": [
+[
+1,
+1.15
+]
+],
+"OutgoingDamageMultiplier": [
+[
+1,
+0.15
+]
+]
+}
+},
+{
+"apiName": "DA_GuinsoosRageblade",
+"name": "鬼索的狂暴之刃",
+"composition": [
+"DA_Component_RecurveBow",
+"DA_Component_NeedlesslyLargeRod"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Stacking",
+"Item.Equippable.Category.Attack"
+],
+"desc": "每秒获得<TFTCurveTable row=\"ASCounter\"/>%可叠加的攻击速度。",
+"curveValues": {
+"ASCounter": [
+[
+1,
+7
+]
+],
+"BaseAP": [
+[
+1,
+0.1
+]
+],
+"BaseAS": [
+[
+1,
+1.1
+]
+]
+}
+},
+{
+"apiName": "DA_HandOfJustice",
+"name": "正义之手",
+"composition": [
+"DA_Component_TearOfTheGoddess",
+"DA_Component_SparringGloves"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack",
+"Item.Equippable.Category.Magic",
+"Item.Equippable.Provides.Resource.Mana"
+],
+"desc": "获得2个效果：\r\n• <TFTCurveTable row=\"ADBase\" format=\"percent\"/>物理加成和<TFTCurveTable row=\"APBase\" format=\"percent\"/>法术加成。\r\n• <TFTCurveTable row=\"OmnivampBase\" format=\"percent\"/>全能吸血。\r\n\r\n生命值高于<TFTCurveTable row=\"HealthThreshold\" format=\"percent\"/>时，物理加成和法术加成翻倍。生命值低于<TFTCurveTable row=\"HealthThreshold\" format=\"percent\"/>时，全能吸血翻倍。",
+"curveValues": {
+"ADBase": [
+[
+1,
+0.18
+]
+],
+"APBase": [
+[
+1,
+0.18
+]
+],
+"OmnivampBase": [
+[
+1,
+0.12
+]
+],
+"HealthThreshold": [
+[
+1,
+0.5
+]
+],
+"CritChanceBase": [
+[
+1,
+0.2
+]
+],
+"ManaRegenBase": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_HandOfJusticeRadiant",
+"name": "光明版正义之手",
+"composition": [],
+"tags": [
+"Radiant",
+"Item.Equippable.Item.Radiant",
+"Item.Equippable.Category.Attack",
+"Item.Equippable.Category.Magic",
+"Item.Equippable.Provides.Resource.Mana"
+],
+"desc": "获得2个效果：\r\n• <TFTCurveTable row=\"ADBase\" format=\"percent\" style=\"colorRadiant\"/>物理加成和<TFTCurveTable row=\"APBase\" format=\"percent\" style=\"colorRadiant\"/>法术加成。\r\n• <TFTCurveTable row=\"OmnivampBase\" format=\"percent\" style=\"colorRadiant\"/>全能吸血。\r\n\r\n生命值高于<TFTCurveTable row=\"HealthThreshold\" format=\"percent\"/>时，物理加成和法术加成翻倍。生命值低于<TFTCurveTable row=\"HealthThreshold\" format=\"percent\"/>时，全能吸血翻倍。",
+"curveValues": {
+"ADBase": [
+[
+1,
+0.35
+]
+],
+"APBase": [
+[
+1,
+0.35
+]
+],
+"OmnivampBase": [
+[
+1,
+0.25
+]
+],
+"HealthThreshold": [
+[
+1,
+0.5
+]
+],
+"CritChanceBase": [
+[
+1,
+0.4
+]
+],
+"ManaRegenBase": [
+[
+1,
+2
+]
+]
+}
+},
+{
+"apiName": "DA_HextechGunblade",
+"name": "海克斯科技枪刃",
+"composition": [
+"DA_Component_BFSword",
+"DA_Component_NeedlesslyLargeRod"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Magic"
+],
+"desc": "为生命值百分比最低的友军提供相当于造成伤害值<TFTCurveTable row=\"DamageToHealRatio\" format=\"percent\"/>的治疗。\r\n\r\n友军治疗：<TFTAttribute attributeID=\"TFTCalculationAttributes.HealthCalc1\" precision=\"0\"/>",
+"curveValues": {
+"DamageToHealRatio": [
+[
+1,
+0.2
+]
+],
+"BaseAD": [
+[
+1,
+0.2
+]
+],
+"BaseAP": [
+[
+1,
+0.2
+]
+],
+"BaseOmnivamp": [
+[
+1,
+0.15
+]
+],
+"BaseManaRegen": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_InfinityEdge",
+"name": "无尽之刃",
+"composition": [
+"DA_Component_BFSword",
+"DA_Component_SparringGloves"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack"
+],
+"desc": "获得<Keyword>技能暴击</>。\r\n\r\n<Rules>【技能暴击】：技能伤害可以造成暴击。额外的【技能暴击】提供10%暴击伤害。</>",
+"curveValues": {
+"AttackDamage": [
+[
+1,
+0.35
+]
+],
+"CriticalStrikeChance": [
+[
+1,
+0.35
+]
+]
+}
+},
+{
+"apiName": "DA_IonicSpark",
+"name": "离子火花",
+"composition": [
+"DA_Component_NeedlesslyLargeRod",
+"DA_Component_NegatronCloak"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Tank"
+],
+"desc": "对<TFTCurveTable row=\"HexRange\"/>格内的敌人们施加<TFTCurveTable row=\"ShredPercent\" format=\"percent\"/><Keyword>魔抗击碎</>。在敌人施放一次技能时，对该敌人造成相当于其<TFTCurveTable row=\"EnemyCastManaAsDamagePercent\" format=\"percent\"/>法力值消耗的魔法伤害。\r\n\r\n<rules>魔抗击碎：降低魔法抗性</>",
+"curveValues": {
+"ShredPercent": [
+[
+1,
+0.3
+]
+],
+"HexRange": [
+[
+1,
+2
+]
+],
+"EnemyCastManaAsDamagePercent": [
+[
+1,
+1.5
+]
+],
+"Base_Health": [
+[
+1,
+350
+]
+],
+"Base_AP": [
+[
+1,
+0.15
+]
+],
+"Base_MR": [
+[
+1,
+35
+]
+]
+}
+},
+{
+"apiName": "DA_JeweledGauntlet",
+"name": "珠光护手",
+"composition": [
+"DA_Component_SparringGloves",
+"DA_Component_NeedlesslyLargeRod"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Magic"
+],
+"desc": "获得<Keyword>技能暴击</>。\r\n\r\n<Rules>【技能暴击】：技能伤害可以造成暴击。额外的【技能暴击】提供10%暴击伤害。</>",
+"curveValues": {
+"Base_AP": [
+[
+1,
+0.35
+]
+],
+"Base_CritChance": [
+[
+1,
+0.35
+]
+]
+}
+},
+{
+"apiName": "DA_KrakensFury",
+"name": "海妖之怒",
+"composition": [
+"DA_Component_RecurveBow",
+"DA_Component_NegatronCloak"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Stacking",
+"Item.Equippable.Category.Attack"
+],
+"desc": "每次攻击提供<TFTCurveTable row=\"ADCounter\"/>%可叠加物理加成，最多叠加15次。攻击<TFTCurveTable row=\"MaxStacks\"/>次后，获得<TFTCurveTable row=\"Bonus_AS\" format=\"percent\"/>攻击速度。",
+"curveValues": {
+"ADCounter": [
+[
+1,
+3.5
+]
+],
+"MaxStacks": [
+[
+1,
+15
+]
+],
+"Bonus_AS": [
+[
+1,
+0.15
+]
+],
+"Base_AD": [
+[
+1,
+0.1
+]
+],
+"Base_MR": [
+[
+1,
+20
+]
+],
+"Base_AS": [
+[
+1,
+1.1
+]
+]
+}
+},
+{
+"apiName": "DA_LastWhisper",
+"name": "最后的轻语",
+"composition": [
+"DA_Component_RecurveBow",
+"DA_Component_SparringGloves"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack"
+],
+"desc": "普攻和技能伤害都会对目标施加持续<TFTCurveTable row=\"SunderDuration\"/>秒的<TFTCurveTable row=\"SunderPercent\"/>%<Keyword>护甲击碎</>。这个效果不会叠加。\r\n\r\n<Rules>护甲击碎：降低护甲值</>",
+"curveValues": {
+"SunderPercent": [
+[
+1,
+30
+]
+],
+"SunderDuration": [
+[
+1,
+3
+]
+],
+"AttackDamage": [
+[
+1,
+0.15
+]
+],
+"AttackSpeed": [
+[
+1,
+1.2
+]
+],
+"CritChance": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_Morellonomicon",
+"name": "莫雷洛秘典",
+"composition": [
+"DA_Component_GiantsBelt",
+"DA_Component_NeedlesslyLargeRod"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Magic",
+"Item.Equippable.Item.Burn"
+],
+"desc": "攻击和技能的伤害对敌人们造成持续<TFTCurveTable row=\"BurnAndWoundDuration\"/>秒的<TFTCurveTable row=\"BurnPercent\"/>%<Keyword>灼烧</>效果和<TFTCurveTable row=\"WoundPercent\"/>%<Keyword>重伤</>效果。\r\n\r\n<rules>灼烧：每秒造成目标一部分最大生命值的真实伤害</>\r\n<rules>重伤：降低受到的治疗效果</>",
+"curveValues": {
+"BurnPercent": [
+[
+1,
+1
+]
+],
+"WoundPercent": [
+[
+1,
+33
+]
+],
+"BurnAndWoundDuration": [
+[
+1,
+10
+]
+],
+"BaseHealth": [
+[
+1,
+150
+]
+],
+"BaseAP": [
+[
+1,
+0.2
+]
+],
+"BaseManaRegen": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_NashorsTooth",
+"name": "纳什之牙",
+"composition": [
+"DA_Component_RecurveBow",
+"DA_Component_GiantsBelt"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Magic"
+],
+"desc": "每次普攻提供<TFTCurveTable row=\"ManaPerAttack\"/>额外法力值，如果暴击则提升至<TFTAttribute attributeID=\"TFTCalculationAttributes.GenericCalc1\"/>额外法力值。",
+"curveValues": {
+"ManaPerAttack": [
+[
+1,
+2
+]
+],
+"HealthBase": [
+[
+1,
+150
+]
+],
+"AbilityPowerBase": [
+[
+1,
+0.15
+]
+],
+"AttackSpeedBase": [
+[
+1,
+1.15
+]
+],
+"CritChance": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_ProtectorsVow",
+"name": "圣盾使的誓约",
+"composition": [
+"DA_Component_ChainVest",
+"DA_Component_TearOfTheGoddess"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Tank",
+"Item.Equippable.Provides.Resource.Mana"
+],
+"desc": "战斗开始时：获得<TFTCurveTable row=\"StartingMana\"/>法力值。\r\n\r\n生命值达到<TFTCurveTable row=\"Proc%HealthThreshold\" format=\"percent\"/>时，获得<TFTCurveTable row=\"ProcGainMana\"/>法力值和相当于<TFTCurveTable row=\"ProcShield%MaxHealth\" format=\"percent\"/>最大生命值的护盾值。",
+"curveValues": {
+"StartingMana": [
+[
+1,
+20
+]
+],
+"Proc%HealthThreshold": [
+[
+1,
+0.4
+]
+],
+"ProcGainMana": [
+[
+1,
+15
+]
+],
+"ProcShield%MaxHealth": [
+[
+1,
+0.2
+]
+],
+"Armor": [
+[
+1,
+25
+]
+],
+"MR": [
+[
+1,
+25
+]
+],
+"ManaRegen": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_Quicksilver",
+"name": "水银",
+"composition": [
+"DA_Component_NegatronCloak",
+"DA_Component_SparringGloves"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack"
+],
+"desc": "在战斗的最初<TFTCurveTable row=\"EffectDuration\"/>秒内获得不可阻挡效果。\r\n\r\n每秒获得<TFTCurveTable row=\"StacksToAtkSpd\" format=\"percentMinusOne\"/>可叠加的攻击速度。",
+"curveValues": {
+"EffectDuration": [
+[
+1,
+18
+]
+],
+"StacksToAtkSpd": [
+[
+1,
+1.03
+]
+],
+"Base_MagicResist": [
+[
+1,
+20
+]
+],
+"Base_AttackSpeed": [
+[
+1,
+1.15
+]
+],
+"Base_CritChance": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_RabadonsDeathcap",
+"name": "灭世者的死亡之帽",
+"composition": [
+"DA_Component_NeedlesslyLargeRod",
+"DA_Component_NeedlesslyLargeRod"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Magic"
+],
+"desc": "从所有来源中获得<TFTCurveTable row=\"APMultiplier\" format=\"percentMinusOne\"/>额外法术加成。{ItemTags.RabadonsDeathcap.DeadlierCapsStacks}",
+"curveValues": {
+"APMultiplier": [
+[
+1,
+1.15
+]
+],
+"AbilityPower": [
+[
+1,
+0.6
+]
+]
+}
+},
+{
+"apiName": "DA_RedBuff",
+"name": "红霸符",
+"composition": [
+"DA_Component_RecurveBow",
+"DA_Component_RecurveBow"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack",
+"Item.Equippable.Item.Burn"
+],
+"desc": "攻击和技能的伤害对敌人们造成持续<TFTCurveTable row=\"Duration\"/>秒的<TFTCurveTable row=\"Burn\"/>%<Keyword>灼烧</>效果和<TFTCurveTable row=\"Wound\"/>%<Keyword>重伤</>效果。\r\n\r\n<rules>灼烧：每秒造成目标一部分最大生命值的真实伤害</>\r\n<rules>重伤：降低受到的治疗效果</>",
+"curveValues": {
+"Burn": [
+[
+1,
+1
+]
+],
+"Wound": [
+[
+1,
+33
+]
+],
+"Duration": [
+[
+1,
+5
+]
+],
+"Base_AttackSpeed": [
+[
+1,
+1.45
+]
+],
+"Base_DamageAmp": [
+[
+1,
+0.03
+]
+]
+}
+},
+{
+"apiName": "DA_SpearOfShojin",
+"name": "朔极之矛",
+"composition": [
+"DA_Component_TearOfTheGoddess",
+"DA_Component_BFSword"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack",
+"Item.Equippable.Category.Magic",
+"Item.Equippable.Provides.Resource.Mana"
+],
+"desc": "每次普攻提供<TFTCurveTable row=\"ManaPerAttack\"/>额外法力值。",
+"curveValues": {
+"ManaPerAttack": [
+[
+1,
+5
+]
+],
+"AttackDamage": [
+[
+1,
+0.18
+]
+],
+"AbilityPower": [
+[
+1,
+0.18
+]
+],
+"ManaPerSecond": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_SpiritVisage",
+"name": "振奋盔甲",
+"composition": [
+"DA_Component_GiantsBelt",
+"DA_Component_TearOfTheGoddess"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.SpiritVisage",
+"Item.Equippable.Category.Tank",
+"Item.Equippable.Provides.Resource.Mana"
+],
+"desc": "每秒回复<TFTCurveTable row=\"MissingHealthRegen\"/>%已损失生命值。",
+"curveValues": {
+"MissingHealthRegen": [
+[
+1,
+2
+]
+],
+"BaseHealth": [
+[
+1,
+300
+]
+],
+"IncomingDmgMod": [
+[
+1,
+0.9
+]
+],
+"BaseManaRegen": [
+[
+1,
+2
+]
+]
+}
+},
+{
+"apiName": "DA_SteadfastHeart",
+"name": "坚定之心",
+"composition": [
+"DA_Component_ChainVest",
+"DA_Component_SparringGloves"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.SteadfastHeart",
+"Item.Equippable.Category.Tank"
+],
+"desc": "获得<TFTCurveTable row=\"LowHealthIncDmgMod\"/>%伤害减免。在高于<TFTCurveTable row=\"MaxHealthThreshold\" format=\"percent\"/>生命值时，转而获得<TFTCurveTable row=\"HighHealthIncomingDmgMod\"/>%伤害减免。{Augment.Variant.HeartofSteel.Tooltip}",
+"curveValues": {
+"LowHealthIncDmgMod": [
+[
+1,
+5
+]
+],
+"MaxHealthThreshold": [
+[
+1,
+0.5
+]
+],
+"HighHealthIncomingDmgMod": [
+[
+1,
+15
+]
+],
+"Base_Armor": [
+[
+1,
+20
+]
+],
+"Base_CritChance": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_SteraksGage",
+"name": "斯特拉克的挑战护手",
+"composition": [
+"DA_Component_BFSword",
+"DA_Component_GiantsBelt"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack"
+],
+"desc": "在<TFTCurveTable row=\"MaxHealthProcThreshold\" format=\"percent\"/>生命值时，获得相当于携带者<TFTCurveTable row=\"ShieldMaxHealthRatio\" format=\"percent\"/>最大生命值的护盾值，在<TFTCurveTable row=\"Duration\"/>秒内快速衰减。",
+"curveValues": {
+"MaxHealthProcThreshold": [
+[
+1,
+0.6
+]
+],
+"ShieldMaxHealthRatio": [
+[
+1,
+0.4
+]
+],
+"Duration": [
+[
+1,
+4
+]
+],
+"BaseHealth": [
+[
+1,
+300
+]
+],
+"BaseAD": [
+[
+1,
+0.45
+]
+]
+}
+},
+{
+"apiName": "DA_StrikersFlail",
+"name": "强袭者的链枷",
+"composition": [
+"DA_Component_GiantsBelt",
+"DA_Component_SparringGloves"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Attack",
+"Item.Equippable.Category.Magic"
+],
+"desc": "暴击提供持续<TFTCurveTable row=\"BuffDuration\"/>秒的<TFTCurveTable row=\"DABuff\" format=\"percent\"/>伤害增幅，可叠加至多<TFTCurveTable row=\"MaxStacks\"/>次。",
+"curveValues": {
+"DABuff": [
+[
+1,
+0.05
+]
+],
+"BuffDuration": [
+[
+1,
+5
+]
+],
+"MaxStacks": [
+[
+1,
+4
+]
+],
+"Base_Health": [
+[
+1,
+150
+]
+],
+"Base_AttackSpeed": [
+[
+1,
+1.1
+]
+],
+"Base_CritChance": [
+[
+1,
+0.2
+]
+],
+"Base_DamageAmp": [
+[
+1,
+0.1
+]
+]
+}
+},
+{
+"apiName": "DA_SunfireCape",
+"name": "日炎斗篷",
+"composition": [
+"DA_Component_ChainVest",
+"DA_Component_GiantsBelt"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Tank",
+"Item.Equippable.Item.Burn"
+],
+"desc": "获得<TFTCurveTable row=\"MaxHealthMultiplier\" format=\"percentMinusOne\"/>最大生命值。\r\n\r\n每过<TFTCurveTable row=\"BurnWoundFrequency\"/>秒，对2格内的一名敌人施加持续<TFTCurveTable row=\"BurnWoundDuration\"/>秒的<TFTCurveTable row=\"BurnPercent\"/>%<Keyword>灼烧</>效果和<TFTCurveTable row=\"WoundPercent\"/>%<Keyword>重伤</>效果。\r\n\r\n<Rules>灼烧：每秒造成目标一部分最大生命值的真实伤害</>\r\n<Rules>重伤：降低受到的治疗效果。</>",
+"curveValues": {
+"MaxHealthMultiplier": [
+[
+1,
+1.08
+]
+],
+"BurnWoundFrequency": [
+[
+1,
+2
+]
+],
+"BurnPercent": [
+[
+1,
+1
+]
+],
+"WoundPercent": [
+[
+1,
+33
+]
+],
+"BurnWoundDuration": [
+[
+1,
+10
+]
+],
+"MaxHealth": [
+[
+1,
+150
+]
+],
+"Armor": [
+[
+1,
+20
+]
+]
+}
+},
+{
+"apiName": "DA_TacticiansCape",
+"name": "金锅铲冠冕",
+"composition": [
+"DA_Component_Spatula",
+"DA_Component_FryingPan"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Tacticians"
+],
+"desc": "你的队伍获得最大队伍规模+1。\r\n\r\n在战斗<TFTCurveTable row=\"DelayToTrigger\"/>秒后，有<TFTCurveTable row=\"%ChanceToDropGold\" format=\"percent\"/>几率掉落1金币。\r\n\r\n<Rules>……外加几分运气。</>",
+"curveValues": {
+"%ChanceToDropGold": [
+[
+1,
+0.1
+]
+],
+"DelayToTrigger": [
+[
+1,
+10
+]
+]
+}
+},
+{
+"apiName": "DA_TacticiansCrown",
+"name": "金铲铲冠冕",
+"composition": [
+"DA_Component_Spatula",
+"DA_Component_Spatula"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Tacticians"
+],
+"desc": "你的队伍获得+<TFTCurveTable row=\"BonusTeamSize\"/>最大队伍规模。\r\n在你赢下战斗时，有<TFTCurveTable row=\"%ChanceToDropGold\" format=\"percent\"/>几率掉落1金币。\r\n\r\n<rules>“……英雄的心……”</>",
+"curveValues": {
+"BonusTeamSize": [
+[
+1,
+1
+]
+],
+"%ChanceToDropGold": [
+[
+1,
+0.1
+]
+]
+}
+},
+{
+"apiName": "DA_TacticiansShield",
+"name": "金锅锅冠冕",
+"composition": [
+"DA_Component_FryingPan",
+"DA_Component_FryingPan"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Tacticians"
+],
+"desc": "你的队伍获得+<TFTCurveTable row=\"BonusTeamSize\"/>最大队伍规模。\r\n\r\n在携带者阵亡时，有<TFTCurveTable row=\"%ChanceToDropGold\" format=\"percent\"/>几率掉落1金币。\r\n\r\n<rules>充满了某位哲学家的智慧……</>",
+"curveValues": {
+"BonusTeamSize": [
+[
+1,
+1
+]
+],
+"%ChanceToDropGold": [
+[
+1,
+0.1
+]
+]
+}
+},
+{
+"apiName": "DA_ThiefsGloves",
+"name": "窃贼手套",
+"composition": [
+"DA_Component_SparringGloves",
+"DA_Component_SparringGloves"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.ThiefsGloves"
+],
+"desc": "每回合：装备2件随机装备\r\n\r\n<Rules>[需要用掉3个装备格。]</>",
+"curveValues": {
+"Base_Health": [
+[
+1,
+150
+]
+],
+"Base_CritChance": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_TitansResolve",
+"name": "泰坦的坚决",
+"composition": [
+"DA_Component_RecurveBow",
+"DA_Component_ChainVest"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Stacking",
+"Item.Equippable.Category.Attack"
+],
+"desc": "在攻击或受到伤害时获得<TFTCurveTable row=\"ADAPPerStack\" format=\"percent\"/>物理加成和法术加成，至多可叠加<TFTCurveTable row=\"MaxStacks\"/>次。\r\n\r\n在叠满层数后，获得<TFTCurveTable row=\"MaxHPFullStacks\" format=\"percentMinusOne\"/>最大生命值，并获得不可阻挡效果。",
+"curveValues": {
+"ADAPPerStack": [
+[
+1,
+0.02
+]
+],
+"MaxStacks": [
+[
+1,
+25
+]
+],
+"MaxHPFullStacks": [
+[
+1,
+1.15
+]
+],
+"Base_Armor": [
+[
+1,
+20
+]
+],
+"Base_AttackSpeed": [
+[
+1,
+1.1
+]
+]
+}
+},
+{
+"apiName": "DA_VoidStaff",
+"name": "虚空之杖",
+"composition": [
+"DA_Component_RecurveBow",
+"DA_Component_TearOfTheGoddess"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Magic",
+"Item.Equippable.Provides.Resource.Mana"
+],
+"desc": "攻击和技能伤害都会对目标施加持续<TFTCurveTable row=\"ShredDuration\"/>秒的<TFTCurveTable row=\"ShredPercent\"/>%<Keyword>魔抗击碎</>。这个效果不会叠加。\r\n\r\n<rules>魔抗击碎：降低魔法抗性</>",
+"curveValues": {
+"ShredPercent": [
+[
+1,
+30
+]
+],
+"ShredDuration": [
+[
+1,
+5
+]
+],
+"Base_AP": [
+[
+1,
+0.35
+]
+],
+"Base_AttackSpeed": [
+[
+1,
+1.15
+]
+],
+"Base_ManaPerSecond": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_WarmogsArmor",
+"name": "狂徒铠甲",
+"composition": [
+"DA_Component_GiantsBelt",
+"DA_Component_GiantsBelt"
+],
+"tags": [
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Category.Tank"
+],
+"desc": "获得<TFTCurveTable row=\"HealthMaxMultiplier\" format=\"percentMinusOne\"/>最大生命值。",
+"curveValues": {
+"HealthMaxMultiplier": [
+[
+1,
+1.18
+]
+],
+"Base_Health": [
+[
+1,
+550
+]
+]
+}
+},
+{
+"apiName": "DA_Arcanist19_Emblem",
+"name": "法师纹章",
+"composition": [
+"DA_Component_FryingPan",
+"DA_Component_NeedlesslyLargeRod"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem"
+],
+"desc": "携带者获得【法师】羁绊。\r\n\r\n在击杀时获得<TFTCurveTable row=\"ManaOnKill\"/>法力值。",
+"curveValues": {
+"ManaOnKill": [
+[
+1,
+10
+]
+],
+"EmblemAP": [
+[
+1,
+0.25
+]
+]
+}
+},
+{
+"apiName": "DA_Bodyguard19_Emblem",
+"name": "护卫纹章",
+"composition": [
+"DA_Component_FryingPan",
+"DA_Component_ChainVest"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem",
+"Item.Equippable.WeStickTogetherBanned"
+],
+"desc": "携带者获得【护卫】羁绊。\r\n\r\n获得相当于<TFTCurveTable row=\"ResistConversionRatio\" format=\"percent\"/>总护甲的物理加成和相当于<TFTCurveTable row=\"ResistConversionRatio\" format=\"percent\"/>总魔法抗性的法术加成。",
+"curveValues": {
+"ResistConversionRatio": [
+[
+1,
+0.2
+]
+],
+"EmblemArmor": [
+[
+1,
+30
+]
+],
+"EmblemMR": [
+[
+1,
+30
+]
+]
+}
+},
+{
+"apiName": "DA_DemonVision19_Emblem",
+"name": "摇滚恶魔纹章",
+"composition": [
+"DA_Component_Spatula",
+"DA_Component_SparringGloves"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem"
+],
+"desc": "携带者获得【摇滚恶魔】羁绊。",
+"curveValues": {
+"EmblemHealth": [
+[
+1,
+250
+]
+],
+"EmblemAS": [
+[
+1,
+0.15
+]
+],
+"EmblemCritChance": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_Frontman19_Emblem",
+"name": "主唱纹章",
+"composition": [
+"DA_Component_FryingPan",
+"DA_Component_GiantsBelt"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem",
+"Item.Equippable.WeStickTogetherBanned"
+],
+"desc": "携带者获得【主唱】羁绊。\r\n\r\n每过<TFTCurveTable row=\"EmpoweredAttackCadence\"/>秒，携带者的下次攻击会造成相当于其<TFTCurveTable row=\"PercentHealthDamage\" format=\"percent\"/>最大生命值的魔法伤害。",
+"curveValues": {
+"EmpoweredAttackCadence": [
+[
+1,
+5
+]
+],
+"PercentHealthDamage": [
+[
+1,
+0.12
+]
+],
+"EmblemHealth": [
+[
+1,
+200
+]
+]
+}
+},
+{
+"apiName": "DA_Heartsteel19_Emblem",
+"name": "心之钢纹章",
+"composition": [
+"DA_Component_Spatula",
+"DA_Component_ChainVest"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem",
+"Item.Equippable.Item.Set19.HeartsteelEmblem"
+],
+"desc": "携带者获得【心之钢】羁绊。\r\n\r\n【本命】效果：获得每种【心之钢】加成的<TFTCurveTable row=\"BiasStatPercentage\" format=\"percent\"/>。",
+"curveValues": {
+"BiasStatPercentage": [
+[
+1,
+1.25
+]
+],
+"EmblemArmor": [
+[
+1,
+20
+]
+],
+"EmblemMR": [
+[
+1,
+20
+]
+],
+"EmblemAD": [
+[
+1,
+0.15
+]
+],
+"EmblemAP": [
+[
+1,
+0.15
+]
+]
+}
+},
+{
+"apiName": "DA_Hitmaker19_Emblem",
+"name": "音乐制作人纹章",
+"composition": [
+"DA_Component_FryingPan",
+"DA_Component_BFSword"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem"
+],
+"desc": "携带者获得【音乐制作人】羁绊。\r\n\r\n变为1个额外的【金曲制作人】。",
+"curveValues": {
+"EmblemAD": [
+[
+1,
+0.25
+]
+]
+}
+},
+{
+"apiName": "DA_IllBeats19_Emblem",
+"name": "大触打击乐纹章",
+"composition": [
+"DA_Component_Spatula",
+"DA_Component_GiantsBelt"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem"
+],
+"desc": "携带者获得【大触打击乐】羁绊。",
+"curveValues": {
+"EmblemHealth": [
+[
+1,
+300
+]
+],
+"EmblemAS": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_IonicSpark19_Emblem",
+"name": "离子火花纹章",
+"composition": [
+"DA_Component_Spatula",
+"DA_Component_NegatronCloak"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem",
+"Item.Equippable.Item.Set19.IonicSparkEmblem"
+],
+"desc": "携带者获得【离子火花】羁绊。",
+"curveValues": {
+"EmblemArmor": [
+[
+1,
+20
+]
+],
+"EmblemMR": [
+[
+1,
+20
+]
+],
+"EmblemAS": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_KDA19_Emblem",
+"name": "K/DA纹章",
+"composition": [
+"DA_Component_Spatula",
+"DA_Component_NeedlesslyLargeRod"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem",
+"Item.Equippable.Item.Set19.KDAEmblem"
+],
+"desc": "携带者获得【K/DA】羁绊。",
+"curveValues": {
+"EmblemHealth": [
+[
+1,
+100
+]
+],
+"EmblemAD": [
+[
+1,
+0.1
+]
+],
+"EmblemAP": [
+[
+1,
+0.1
+]
+]
+}
+},
+{
+"apiName": "DA_Mosher19_Emblem",
+"name": "舞者纹章",
+"composition": [
+"DA_Component_FryingPan",
+"DA_Component_NegatronCloak"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem"
+],
+"desc": "携带者获得【舞者】羁绊。\r\n\r\n基于敌人的已损失生命值，对其造成至多<TFTCurveTable row=\"EnemyHealthBasedDamageIncrease\" format=\"percent\"/>额外伤害。",
+"curveValues": {
+"EnemyHealthBasedDamageIncrease": [
+[
+1,
+0.4
+]
+],
+"EmblemArmor": [
+[
+1,
+20
+]
+],
+"EmblemMR": [
+[
+1,
+20
+]
+],
+"EmblemAS": [
+[
+1,
+0.15
+]
+]
+}
+},
+{
+"apiName": "DA_Oceansong19_Emblem",
+"name": "海之歌纹章",
+"composition": [
+"DA_Component_Spatula",
+"DA_Component_TearOfTheGoddess"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem"
+],
+"desc": "携带者获得【海之歌】羁绊。",
+"curveValues": {
+"EmblemHealth": [
+[
+1,
+250
+]
+],
+"EmblemManaRegen": [
+[
+1,
+2
+]
+]
+}
+},
+{
+"apiName": "DA_Pentakill19_Emblem",
+"name": "五杀乐队纹章",
+"composition": [
+"DA_Component_Spatula",
+"DA_Component_BFSword"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem",
+"Item.Equippable.Item.Set19.PentakillEmblem"
+],
+"desc": "携带者获得【五杀乐队】羁绊。",
+"curveValues": {
+"EmblemHealth": [
+[
+1,
+250
+]
+],
+"EmblemAD": [
+[
+1,
+0.15
+]
+],
+"EmblemAP": [
+[
+1,
+0.15
+]
+]
+}
+},
+{
+"apiName": "TFT_Emblem_CHANGEME",
+"name": "天才纹章",
+"composition": [
+"DA_Component_FryingPan",
+"DA_Component_TearOfTheGoddess"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem"
+],
+"desc": "携带者获得【天才】羁绊。\r\n\r\n施放技能时，每消耗<TFTCurveTable row=\"PerXManaSpent\"/>法力值，就会获得<TFTCurveTable row=\"HealthGainPercent\" format=\"percent\"/>最大生命值。",
+"curveValues": {
+"HealthGainPercent": [
+[
+1,
+0.01
+]
+],
+"PerXManaSpent": [
+[
+1,
+15
+]
+],
+"EmblemHealth": [
+[
+1,
+150
+]
+],
+"EmblemManaRegen": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_Renegade19_Emblem",
+"name": "非主流纹章",
+"composition": [
+"DA_Component_FryingPan",
+"DA_Component_SparringGloves"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem"
+],
+"desc": "携带者获得【非主流】羁绊。\r\n\r\n暴击有<TFTCurveTable row=\"EmpoweredCritDamageChance\" format=\"percent\"/>几率造成<TFTCurveTable row=\"EmpoweredAdditionalCritDamage\" format=\"percent\"/>额外暴击伤害。",
+"curveValues": {
+"EmpoweredCritDamageChance": [
+[
+1,
+0.5
+]
+],
+"EmpoweredAdditionalCritDamage": [
+[
+1,
+0.4
+]
+],
+"EmblemCritChance": [
+[
+1,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_Swiftstriker19_Emblem",
+"name": "迅击鼓手纹章",
+"composition": [
+"DA_Component_FryingPan",
+"DA_Component_RecurveBow"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem"
+],
+"desc": "携带者获得【迅击鼓手】羁绊。\r\n\r\n攻击造成<TFTAttribute attributeID=\"TFTCalculationAttributes.GenericCalc1\"/>额外真实伤害。\r\n\r\n<Rules>伤害基于阶段数提升。</>",
+"curveValues": {
+"EmblemAS": [
+[
+1,
+0.2
+],
+[
+6,
+0.2
+]
+]
+}
+},
+{
+"apiName": "DA_Virtuosos19_Emblem",
+"name": "古典乐纹章",
+"composition": [
+"DA_Component_Spatula",
+"DA_Component_RecurveBow"
+],
+"tags": [
+"Emblem",
+"Item.Equippable.Item.Craftable",
+"Item.Equippable.Item.Emblem"
+],
+"desc": "携带者获得【古典乐】羁绊。被其技能命中的敌人会陷入<keyword>沉醉</><TFTCurveTable row=\"CaptivateDuration\"/>秒。\r\n\r\n<Rules>陷入【沉醉】的敌人会为【古典乐】弈子提供加成。</>",
+"curveValues": {
+"CaptivateDuration": [
+[
+1,
+3
+]
+],
+"EmblemArmor": [
+[
+1,
+20
+]
+],
+"EmblemMR": [
+[
+1,
+20
+]
+],
+"EmblemAS": [
+[
+1,
+0.2
+]
+]
+}
+}
+],
+"augments": [
+{
+"apiName": "DA_AllThatShimmers",
+"name": "闪若金鳞",
+"rarity": "Gold",
+"desc": "选择一个生成金币的神器。获得1个【装备拆卸器】。",
+"curveValues": {}
+},
+{
+"apiName": "DA_AugmentedPower",
+"name": "强化之能量",
+"rarity": "Silver",
+"desc": "你的下一个强化符文级别提高一级。",
+"curveValues": {}
+},
+{
+"apiName": "DA_BoxingLessons",
+"name": "拳击课程",
+"rarity": "Silver",
+"desc": "战斗开始时，前排每有1个友军，你的队伍获得<TFTCurveTable row=\"HealthIncreasePerFrontLiner\"/>生命值。",
+"curveValues": {
+"HealthIncreasePerFrontLiner": [
+[
+1,
+30
+]
+]
+}
+},
+{
+"apiName": "DA_CalculatedLoss",
+"name": "存心失利",
+"rarity": "Gold",
+"desc": "在你输掉战斗之后，获得<TFTCurveTable row=\"Gold\"/>金币和1次免费的商店刷新。",
+"curveValues": {
+"Gold": [
+[
+1,
+2
+]
+]
+}
+},
+{
+"apiName": "DA_CapitalGainsI",
+"name": "资本利得",
+"rarity": "Silver",
+"desc": "储存相当于你获得利息的金币。在<TFTCurveTable row=\"Stage\"/>-<TFTCurveTable row=\"Round\"/>回合，获得相当于你<TFTCurveTable row=\"InterestRatio\" format=\"percent\"/>已储存金币的金币。立刻获得<TFTCurveTable row=\"StartingGold\"/>金币。",
+"curveValues": {
+"Stage": [
+[
+1,
+3
+]
+],
+"Round": [
+[
+1,
+3
+]
+],
+"InterestRatio": [
+[
+1,
+1
+]
+],
+"StartingGold": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_BeltSmith1",
+"name": "带之工匠",
+"rarity": "Silver",
+"desc": "获得<TFTCurveTable row=\"ItemQuantity\"/>件由【巨人腰带】合成的随机成装。",
+"curveValues": {
+"ItemQuantity": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_CelestialBlessingI",
+"name": "星界赐福",
+"rarity": "Silver",
+"desc": "你的队伍获得<TFTCurveTable row=\"OmnivampI\" format=\"percent\"/>全能吸血。溢出的治疗量会转化为护盾，最高可达到<TFTCurveTable row=\"ShieldMaxI\"/>护盾值。",
+"curveValues": {
+"OmnivampI": [
+[
+1,
+0.12
+]
+],
+"ShieldMaxI": [
+[
+1,
+200
+]
+]
+}
+},
+{
+"apiName": "DA_ClearMind",
+"name": "清晰头脑",
+"rarity": "Gold",
+"desc": "如果在一个玩家对战回合结束时你的备战席没有任何弈子，则获得<TFTCurveTable row=\"XPGain\"/>经验。",
+"curveValues": {
+"XPGain": [
+[
+1,
+3
+]
+]
+}
+},
+{
+"apiName": "DA_ClockworkAccelerator",
+"name": "发条增速器",
+"rarity": "Gold",
+"desc": "你的队伍在战斗中每过<TFTCurveTable row=\"FrequencySeconds\"/>秒就会获得<TFTCurveTable row=\"AttackSpeed\" format=\"percentMinusOne\"/>攻击速度。",
+"curveValues": {
+"AttackSpeed": [
+[
+0,
+1.12
+],
+[
+12,
+1.12
+]
+],
+"FrequencySeconds": [
+[
+0,
+3
+],
+[
+12,
+3
+]
+]
+}
+},
+{
+"apiName": "DA_Cloning",
+"name": "克隆",
+"rarity": "Prismatic",
+"desc": "每场玩家对战后，获得1个在你棋盘上随机弈子的复制体。\r\n\r\n<rules>如果你不同的弈子少于</><TFTCurveTable row=\"MinUniqueChampsToPrint\" style=\"rules\"/><rules>个，你会转而获得金币。</>",
+"curveValues": {
+"MinUniqueChampsToPrint": [
+[
+1,
+3
+]
+]
+}
+},
+{
+"apiName": "DA_Corrosion",
+"name": "腐蚀",
+"rarity": "Silver",
+"desc": "前两排的敌人每<TFTCurveTable row=\"Time\"/>秒损失<TFTCurveTable row=\"ResistLoss\"/>护甲和魔抗。",
+"curveValues": {
+"ResistLoss": [
+[
+1,
+3
+]
+],
+"Time": [
+[
+1,
+2
+]
+]
+}
+},
+{
+"apiName": "DA_EarlyLearnings",
+"name": "宝宝学院",
+"rarity": "Gold",
+"desc": "你的队伍获得<TFTCurveTable row=\"InitialStacks\"/>%物理加成和法术加成。在每场玩家对战回合结束后，该加成提升<TFTCurveTable row=\"StacksPerCombat\"/>%。1费弈子们获得双倍该加成。",
+"curveValues": {
+"InitialStacks": [
+[
+1,
+3
+]
+],
+"StacksPerCombat": [
+[
+1,
+1
+]
+]
+}
+},
+{
+"apiName": "DA_EpicRolldown",
+"name": "8级D干的传说",
+"rarity": "Gold",
+"desc": "在你到达<TFTCurveTable row=\"Level\"/>级时，获得<TFTCurveTable row=\"Rerolls\"/>次商店刷新。\r\n\r\n<Rules>2023【符文大陆传说】全球总决赛</>",
+"curveValues": {
+"Level": [
+[
+1,
+8
+]
+],
+"Rerolls": [
+[
+1,
+20
+]
+]
+}
+},
+{
+"apiName": "DA_FourFourTime",
+"name": "四分之四拍",
+"rarity": "Silver",
+"desc": "立刻获得<TFTCurveTable row=\"Gold\"/>金币、<TFTCurveTable row=\"Health\"/>玩家生命值和<TFTCurveTable row=\"Rerolls\"/>次刷新，并在<TFTCurveTable row=\"Delay\"/>个回合后获得1个随机<TFTCurveTable row=\"ChampionCost\"/>费弈子。",
+"curveValues": {
+"Gold": [
+[
+1,
+4
+]
+],
+"Health": [
+[
+1,
+4
+]
+],
+"Rerolls": [
+[
+1,
+4
+]
+],
+"ChampionCost": [
+[
+1,
+4
+]
+],
+"Delay": [
+[
+1,
+4
+]
+]
+}
+},
+{
+"apiName": "DA_NoScoutNoPivot",
+"name": "不侦察，不变阵",
+"rarity": "Gold",
+"desc": "在玩家对战回合登场参战后，弈子无法再回到备战席或出售。在玩家对战回合后，你的弈子们获得<TFTCurveTable format=\"percent\" row=\"PostCombatHealthBoost\"/>生命值、<TFTCurveTable format=\"percent\" row=\"PostCombatApBoost\"/>物理加成和法术加成。",
+"curveValues": {
+"PostCombatHealthBoost": [
+[
+1,
+0.01
+]
+],
+"PostCombatApBoost": [
+[
+1,
+0.01
+]
+]
+}
+},
+{
+"apiName": "DA_OneTwosThree",
+"name": "一二二三",
+"rarity": "Silver",
+"desc": "获得2个1费弈子、2个2费弈子和1个3费弈子。",
+"curveValues": {}
+},
+{
+"apiName": "DA_RollingForDays",
+"name": "D个痛快！",
+"rarity": "Silver",
+"desc": "获得<TFTCurveTable row=\"NumFreeRerolls\"/>次免费商店刷新。",
+"curveValues": {
+"NumFreeRerolls": [
+[
+1,
+10
+]
+]
+}
+},
+{
+"apiName": "DA_SliceOfLife",
+"name": "人生切片",
+"rarity": "Silver",
+"desc": "每个阶段两次，获得一个随机弈子。它的费用会在每个阶段提升。这个效果会在收到<TFTCurveTable row=\"NumOfMaxCosts\"/>个<TFTCurveTable row=\"MaxChampCost\"/>费弈子后结束。",
+"curveValues": {
+"NumOfMaxCosts": [
+[
+1,
+1
+]
+],
+"MaxChampCost": [
+[
+1,
+5
+]
+]
+}
+},
+{
+"apiName": "DA_TheDrop",
+"name": "Drop",
+"rarity": "Silver",
+"desc": "战斗开始<TFTCurveTable row=\"Delay\"/>秒后，你的队伍治疗<TFTCurveTable row=\"HealPercent\" format=\"percent\"/>最大生命值，并且敌人受到相当于<TFTCurveTable row=\"DamagePercent\" format=\"percent\"/>最大生命值的真实伤害。",
+"curveValues": {
+"Delay": [
+[
+1,
+12
+]
+],
+"HealPercent": [
+[
+1,
+0.12
+]
+],
+"DamagePercent": [
+[
+1,
+0.08
+]
+]
+}
+},
+{
+"apiName": "DA_TheTraitTree",
+"name": "羁绊树",
+"rarity": "Prismatic",
+"desc": "获得<TFTCurveTable row=\"EmblemAmount\"/>个随机纹章和<TFTCurveTable row=\"GoldAmount\"/>金币。",
+"curveValues": {
+"EmblemAmount": [
+[
+1,
+3
+]
+],
+"GoldAmount": [
+[
+1,
+2
+]
+]
+}
+},
+{
+"apiName": "DA_Expedition",
+"name": "远征",
+"rarity": "Silver",
+"desc": "每回合开始时，失去备战席最右侧栏位的弈子。当你通过这种方式失去的弈子总价值达到<TFTCurveTable row=\"CashoutCost\"/>金币时，获得1个强力奖励。立刻获得1个3费弈子。",
+"curveValues": {
+"CashoutCost": [
+[
+1,
+33
+]
+]
+}
+},
+{
+"apiName": "DA_HeartOfSteel",
+"name": "心之钢",
+"rarity": "Gold",
+"desc": "获得1个【坚定之心】。【坚定之心】的携带者每存活<TFTCurveTable row=\"SurvivePeriodInSeconds\"/>秒，【坚定之心】就会额外获得<TFTCurveTable row=\"MaxHealthGain\"/>永久最大生命值。",
+"curveValues": {
+"SurvivePeriodInSeconds": [
+[
+1,
+10
+]
+],
+"MaxHealthGain": [
+[
+1,
+18
+]
+]
+}
+},
+{
+"apiName": "DA_RadiantRelic",
+"name": "光明圣物",
+"rarity": "Prismatic",
+"desc": "从5件光明武器中选择1件。获得1个【装备拆卸器】。",
+"curveValues": {}
+},
+{
+"apiName": "DA_Heavenscale19_TheImmortalJourney",
+"name": "我欲成仙",
+"rarity": "Prismatic",
+"desc": "获得1个【霞】、1个【朔极之矛】和<TFTCurveTable row=\"GoldAmount\" precision=\"0\"/>金币。",
+"curveValues": {
+"GoldAmount": [
+[
+1,
+10
+]
+]
+}
+},
+{
+"apiName": "DA_19_IonicSparkPrismaticTour",
+"name": "棱彩巡演：离子火花",
+"rarity": "Prismatic",
+"desc": "获得【离子火花】棱彩任务、<TFTCurveTable row=\"ChampionsCount\" column=\"1\"/>个【离子火花】弈子、1个【幸运装备宝箱】和<TFTCurveTable row=\"GoldCount\" column=\"1\"/>金币。\r\n\r\n<rules>在激活【(7)离子火花】的情况下，在</><TFTCurveTable row=\"SignaturesReq\" column=\"1\" style=\"rules\"/><rules>个回合内收集专辑签名，然后登场【(</><TFTCurveTable row=\"FieldReq\" column=\"1\" style=\"rules\"/><rules>)离子火花】！</>",
+"curveValues": {
+"ChampionsCount": [
+[
+1,
+3
+]
+],
+"GoldCount": [
+[
+1,
+7
+]
+],
+"SignaturesReq": [
+[
+1,
+10
+]
+],
+"FieldReq": [
+[
+1,
+10
+]
+]
+}
+},
+{
+"apiName": "DA_19_PentakillPrismaticTour",
+"name": "棱彩巡演：五杀乐队",
+"rarity": "Prismatic",
+"desc": "获得【五杀乐队】棱彩任务、<TFTCurveTable row=\"ChampionsCount\" column=\"1\"/>个【五杀乐队】弈子、1个【幸运装备宝箱】和<TFTCurveTable row=\"GoldCount\" column=\"1\"/>金币。\r\n\r\n<rules>在激活【(7)五杀乐队】的情况下，让【光明使者】拿到多杀并到达10级！</>",
+"curveValues": {
+"ChampionsCount": [
+[
+1,
+3
+]
+],
+"GoldCount": [
+[
+1,
+7
+]
+]
+}
+},
+{
+"apiName": "DA_19_PentakillPrismaticTourPlus",
+"name": "棱彩巡演：五杀乐队+",
+"rarity": "Prismatic",
+"desc": "获得【五杀乐队】棱彩任务、<TFTCurveTable row=\"ChampionsCount\" column=\"1\"/>个【五杀乐队】弈子、<TFTCurveTable row=\"ComponentCount\" column=\"1\"/>件基础装备和<TFTCurveTable row=\"GoldCount\" column=\"1\"/>金币。\r\n\r\n<rules>在激活【(7)五杀乐队】的情况下，让【光明使者】拿到多杀并到达10级！</>",
+"curveValues": {
+"ChampionsCount": [
+[
+1,
+3
+]
+],
+"ComponentCount": [
+[
+1,
+2
+]
+],
+"GoldCount": [
+[
+1,
+6
+]
+]
+}
+},
+{
+"apiName": "DA_Renegade19_HighRolling",
+"name": "丶掷骰犭王人灬",
+"rarity": "Gold",
+"desc": "【非主流】击杀敌人时有几率掉落战利品，且该几率会基于暴击几率提升。战利品的价值也可以触发暴击，从而提供更多的奖励。获得1个【奇亚娜】。",
+"curveValues": {}
+}
+]
+}
