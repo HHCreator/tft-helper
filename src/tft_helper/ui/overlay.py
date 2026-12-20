@@ -11,8 +11,8 @@ from __future__ import annotations
 import time
 from typing import Callable
 
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QMouseEvent
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication, QIcon, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -25,7 +25,9 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizeGrip,
+    QSizePolicy,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -40,7 +42,7 @@ from tft_helper.ui.compview import CompView
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.store import DataStore
 from tft_helper.ui.theme import DIM, STYLE, WARN, dim, span
-from tft_helper.ui.widgets import CopyCodeButton, RankButton, UnitStrip
+from tft_helper.ui.widgets import CopyCodeButton, ItemStrip, ItemTile, RankButton, UnitStrip, item_tooltip
 
 WIDTH = 420
 HEIGHT = 680
@@ -125,19 +127,31 @@ class CompRow(ClickableRow):
         self.style().polish(self)
 
 
-class ComponentButton(QPushButton):
-    """散件按钮：左键 +1，右键 −1。"""
+class ComponentButton(QToolButton):
+    """散件按钮：图标 + 名字，左键 +1，右键 −1。"""
 
     changed = Signal(str, int)
+    ICON = 28
 
-    def __init__(self, item_id: str, name: str) -> None:
+    def __init__(self, icons: IconCache, snap: Snapshot, item_id: str) -> None:
         super().__init__()
+        self.icons = icons
         self.item_id = item_id
-        self.name = name
+        self.name = snap.name(item_id)
         self.count = 0
         self.setObjectName("component")
-        self.setToolTip(f"{name}：左键 +1，右键 −1")
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.setIconSize(QSize(self.ICON, self.ICON))
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setToolTip(item_tooltip(snap, item_id, ["左键 +1，右键 −1"]))
+        icons.changed.connect(self._refresh_icon)
+        self._refresh_icon()
         self._refresh()
+
+    def _refresh_icon(self) -> None:
+        pm = self.icons.item_pixmap(self.item_id)
+        if pm is not None and not pm.isNull() and self.icon().isNull():
+            self.setIcon(QIcon(pm))
 
     def set_count(self, count: int) -> None:
         self.count = max(0, min(count, 9))
@@ -145,7 +159,7 @@ class ComponentButton(QPushButton):
         self.changed.emit(self.item_id, self.count)
 
     def _refresh(self) -> None:
-        self.setText(f"{self.name}\n×{self.count}" if self.count else f"{self.name}\n ")
+        self.setText(f"{self.name} ×{self.count}" if self.count else self.name)
         self.setProperty("have", "true" if self.count else "false")
         self.style().unpolish(self)
         self.style().polish(self)
@@ -358,14 +372,48 @@ class CompsPage(QWidget):
 # 装备页
 # ---------------------------------------------------------------------------
 
+class CraftRow(QWidget):
+    """能合成的一件装备：图标（下面是合成用的散件）+ 名字、✓、谁用得好。"""
+
+    def __init__(self, icons: IconCache, snap: Snapshot, craft: advisor.Craft, wanted: set[str]) -> None:
+        super().__init__()
+        self.item_id = craft.item.id
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 2, 0, 2)
+        h.setSpacing(8)
+        self.tile = ItemTile(icons, snap, craft.item.id, size=30, recipe=True)
+        h.addWidget(self.tile, 0, Qt.AlignmentFlag.AlignTop)
+        self.text = rich_label(render.craft_row_html(snap, craft, wanted))
+        h.addWidget(self.text, 1)
+
+
+class MatchRow(QWidget):
+    """适合的阵容：档位 + 名字（点了打开详情）+ 用得上的装备图标。"""
+
+    def __init__(self, icons: IconCache, snap: Snapshot, match: advisor.CompMatch, on_link: Callable[[str], None]) -> None:
+        super().__init__()
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 1, 0, 1)
+        h.setSpacing(6)
+        self.text = rich_label(render.match_html(match), links=True)
+        self.text.setWordWrap(False)
+        self.text.linkActivated.connect(on_link)
+        h.addWidget(self.text, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.items = ItemStrip(spacing=2)
+        self.items.set_tiles([ItemTile(icons, snap, i, size=20) for i in match.hits])
+        h.addWidget(self.items, 1, Qt.AlignmentFlag.AlignVCenter)
+
+
 class ItemsPage(QWidget):
     open_comp = Signal(str)
 
-    def __init__(self) -> None:
+    def __init__(self, icons: IconCache) -> None:
         super().__init__()
+        self.icons = icons
         self.snap: Snapshot | None = None
         self.target: Comp | None = None
         self.buttons: dict[str, ComponentButton] = {}
+        self.rows: list[QWidget] = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
@@ -381,12 +429,12 @@ class ItemsPage(QWidget):
         self.grid.setSpacing(4)
         layout.addLayout(self.grid)
         body = QWidget()
-        bv = QVBoxLayout(body)
-        bv.setContentsMargins(0, 0, 6, 0)
-        self.result = rich_label(links=True)
-        self.result.linkActivated.connect(self._link)
-        bv.addWidget(self.result)
-        bv.addStretch(1)
+        self.body = QVBoxLayout(body)
+        self.body.setContentsMargins(0, 0, 6, 0)
+        self.body.setSpacing(2)
+        self.hint = rich_label()
+        self.body.addWidget(self.hint)
+        self.body.addStretch(1)
         layout.addWidget(scroll(body), 1)
         self.clear.clicked.connect(self._clear)
 
@@ -394,7 +442,7 @@ class ItemsPage(QWidget):
         self.snap = snap
         if not self.buttons:
             for i, item in enumerate(snap.components()):
-                button = ComponentButton(item.id, item.name)
+                button = ComponentButton(self.icons, snap, item.id)
                 button.changed.connect(lambda _id, _n: self.refresh())
                 self.buttons[item.id] = button
                 self.grid.addWidget(button, i // 5, i % 5)
@@ -408,8 +456,41 @@ class ItemsPage(QWidget):
         return {k: b.count for k, b in self.buttons.items() if b.count}
 
     def refresh(self) -> None:
-        if self.snap:
-            self.result.setText(render.craft_html(self.snap, self.have(), self.target))
+        for row in self.rows:
+            self.body.removeWidget(row)
+            row.hide()
+            row.setParent(None)
+            row.deleteLater()
+        self.rows = []
+        snap = self.snap
+        if snap is None:
+            return
+        have = self.have()
+        crafts = advisor.craftable(snap, have) if have else []
+        self.hint.setText(render.p(render.dim(render.CRAFT_EMPTY if not have else render.CRAFT_NONE)))
+        self.hint.setVisible(not crafts)
+        if not crafts:
+            return
+        wanted = set(self.target.wanted_items()) if self.target else set()
+        self._add(rich_label(render.craft_title_html(self.target)))
+        for craft in crafts:
+            self._add(CraftRow(self.icons, snap, craft, wanted))
+        matches = advisor.comps_for_items(snap, [c.item.id for c in crafts], top=5)
+        if matches:
+            self._add(rich_label(render.section(*render.MATCHES_TITLE)))
+            for match in matches:
+                self._add(MatchRow(self.icons, snap, match, self._link))
+
+    def _add(self, widget: QWidget) -> None:
+        self.body.insertWidget(self.body.count() - 1, widget)
+        self.rows.append(widget)
+
+    def text(self) -> str:
+        """这一页现在显示的文字（测试用）。"""
+        labels = [self.hint] if self.hint.isVisibleTo(self) else []
+        for row in self.rows:
+            labels += [row] if isinstance(row, QLabel) else row.findChildren(QLabel)
+        return "\n".join(label.text() for label in labels)
 
     def _clear(self) -> None:
         for b in self.buttons.values():
@@ -670,7 +751,7 @@ class Overlay(QWidget):
 
         self.pages = QStackedWidget()
         self.comps_page = CompsPage(store, self.icons)
-        self.items_page = ItemsPage()
+        self.items_page = ItemsPage(self.icons)
         self.augments_page = AugmentsPage()
         self.target_page = TargetPage(store, self.icons)
         for page in (self.comps_page, self.items_page, self.augments_page, self.target_page):
@@ -748,6 +829,12 @@ class Overlay(QWidget):
             page.set_snapshot(snap)
         self.icons.retry_failed()
         self.icons.prefetch(sorted({u for c in snap.visible_comps() for u in c.units}))
+        items = {i.id for i in snap.components()}
+        for comp in snap.visible_comps():
+            items.update(i for b in comp.builds for i in b.items)
+            items.update(i.item for i in comp.top_items)
+        items.update(c for i in list(items) if i in snap.items for c in snap.items[i].composition)
+        self.icons.prefetch_items(sorted(items))
         when = time.strftime("%H:%M", time.localtime(snap.fetched_at))
         text = f"数据：MetaTFT 排位 {rank_filter.label(snap.ranks)} 近 3 天 · {render.count_text(snap.total_boards)}盘 · {when} 更新"
         if snap.ranks_used:

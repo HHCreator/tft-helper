@@ -1,11 +1,11 @@
-"""建议逻辑：升级节奏说明、散件合成、装备找阵容、按名字找阵容。"""
+"""建议逻辑：升级节奏说明、散件合成、装备找阵容、按名字找阵容、站位、阵容代码、装备优先级。"""
 
 from __future__ import annotations
 
 import pytest
 
 from tft_helper import advisor
-from tft_fake import snap  # noqa: F401  （fixture）
+from tft_fake import load, snap  # noqa: F401  （snap 是 fixture）
 
 BF = "DA_Component_BFSword"
 BOW = "DA_Component_RecurveBow"
@@ -141,3 +141,31 @@ def test_unlockables_and_by_cost(snap):
     ordered = advisor.by_cost(snap, snap.comp("431004").units)
     costs = [snap.unit_cost(u) for u in ordered]
     assert costs == sorted(costs)
+
+
+def test_item_priority_uses_detail_when_available(snap):
+    from tft_helper.data.snapshot import parse_comp_detail
+
+    comp = snap.comp("431004")
+    before = advisor.item_priority(snap, comp)                     # 详情没到：阵容榜里的几件，没有“谁带”
+    assert [i.item for i in before][:2] == ["DA_GargoyleStoneplate", "DA_InfinityEdge"]
+    assert not any(i.holders for i in before)
+    d = parse_comp_detail(load("comp_details_431004"), "431004")
+    after = advisor.item_priority(snap, comp, d, top=8)
+    assert len(after) == 8 and after[0].holders[0].unit == "DA_Thresh19"
+    assert [i.count for i in after] == sorted((i.count for i in after), reverse=True)
+    assert all(snap.items[i.item].kind in ("craftable", "emblem") for i in after)
+
+
+def test_item_carriers_and_their_items(snap):
+    from tft_helper.data.snapshot import parse_comp_detail
+
+    d = parse_comp_detail(load("comp_details_431004"), "431004")
+    carriers = advisor.item_carriers(d)
+    assert all(c.priority >= 0.1 for c in carriers)
+    assert [c.unit for c in carriers][:2] == ["DA_Thresh19", "DA_Jhin19"]
+    assert "DA_KSante19" not in [c.unit for c in carriers]          # 前排挂件很少带满 3 件
+    items = advisor.carrier_items(snap, d, "DA_Jhin19")
+    assert items[0][0] == "DA_InfinityEdge" and 0.8 < items[0][1] <= 1
+    assert all(snap.items[i].kind in ("craftable", "emblem") for i, _ in items)
+    assert [r for _, r in items] == sorted((r for _, r in items), reverse=True)

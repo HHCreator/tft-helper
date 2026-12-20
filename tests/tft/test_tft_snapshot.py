@@ -118,6 +118,41 @@ def test_comp_detail():
     assert d.usual_star("DA_Thresh19") == 2
 
 
+def test_comp_detail_items_carriers_and_build_shares(snap):
+    raw = load("comp_details_431004")
+    d = parse_comp_detail(raw, "431004")
+    # 装备：出场多的在前；rate = 平均每局几件（MetaTFT 的 pcnt），“谁带”留着 item_pick / unit_pick
+    gargoyle = d.items[0]
+    assert gargoyle.item == "DA_GargoyleStoneplate" and gargoyle.rate == pytest.approx(1.077, abs=0.001)
+    assert [i.count for i in d.items] == sorted((i.count for i in d.items), reverse=True)
+    holder = gargoyle.holders[0]
+    assert holder.unit == "DA_Thresh19" and holder.share == pytest.approx(0.887, abs=0.001)
+    assert holder.unit_rate == pytest.approx(0.958, abs=0.001)
+    assert d.items_on("DA_Thresh19")[0] == ("DA_GargoyleStoneplate", holder.unit_rate)
+    # 带装备的英雄：按整个阵容里带满 3 件的比例排
+    carriers = [c.unit for c in d.carriers]
+    assert carriers[:5] == ["DA_Thresh19", "DA_Jhin19", "DA_Vladimir19", "DA_Mel19", "DA_Smeech19"]
+    thresh = d.carrier("DA_Thresh19")
+    assert thresh.full_rate == pytest.approx(0.949, abs=0.001)
+    assert thresh.priority == pytest.approx(thresh.rate * thresh.full_rate)
+    assert 2.8 < thresh.avg_items < 3.0
+    smeech = d.carrier("DA_Smeech19")
+    assert smeech.rate < 0.5 and smeech.priority < smeech.full_rate      # 只有一半的对局有史密奇
+    # 整套出装：带满 3 件最多的 5 个英雄，每人按盘数取前三；出场率 = 盘数 / 这个英雄带满 3 件的盘数
+    assert [b.unit for b in d.builds][::3] == carriers[:5]
+    for unit in carriers[:5]:
+        rows = d.builds_for(unit)
+        assert 1 <= len(rows) <= 3 and [b.count for b in rows] == sorted((b.count for b in rows), reverse=True)
+        for b in rows:
+            assert b.share == pytest.approx(b.count / d.carrier(unit).full_count, rel=1e-6)
+    assert d.builds_for("DA_Thresh19")[0].share == pytest.approx(0.2857, abs=0.001)
+
+
+def test_comp_top_items_have_rates(snap):
+    top = snap.comp("431004").top_items
+    assert top[0].item == "DA_GargoyleStoneplate" and top[0].rate > 1 and not top[0].holders
+
+
 def test_comp_detail_boards_top3_by_score_and_merged():
     raw = load("comp_details_431004")
     d = parse_comp_detail(raw, "431004")

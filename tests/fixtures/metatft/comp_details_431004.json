@@ -467,6 +467,230 @@
 "score": 0.4251,
 "adjusted_score": 0.4251,
 "place_change": -1.152
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Thresh19&DA_GargoyleStoneplate|DA_SpiritVisage|DA_WarmogsArmor",
+"count": 11056,
+"avg": 3.9496,
+"unit": "DA_Thresh19",
+"buildName": [
+"DA_GargoyleStoneplate",
+"DA_SpiritVisage",
+"DA_WarmogsArmor"
+],
+"build": [],
+"num_items": 3,
+"score": 0.3981,
+"place_change": -0.311
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Thresh19&DA_GargoyleStoneplate|DA_GargoyleStoneplate|DA_SpiritVisage",
+"count": 9548,
+"avg": 4.0501,
+"unit": "DA_Thresh19",
+"buildName": [
+"DA_GargoyleStoneplate",
+"DA_GargoyleStoneplate",
+"DA_SpiritVisage"
+],
+"build": [],
+"num_items": 3,
+"score": 0.3387,
+"place_change": -0.211
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Jhin19&DA_Deathblade|DA_InfinityEdge|DA_LastWhisper",
+"count": 39160,
+"avg": 4.1566,
+"unit": "DA_Jhin19",
+"buildName": [
+"DA_Deathblade",
+"DA_InfinityEdge",
+"DA_LastWhisper"
+],
+"build": [],
+"num_items": 3,
+"score": 0.3714,
+"place_change": -0.104
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Jhin19&DA_GiantSlayer|DA_InfinityEdge|DA_LastWhisper",
+"count": 10540,
+"avg": 4.474,
+"unit": "DA_Jhin19",
+"buildName": [
+"DA_GiantSlayer",
+"DA_InfinityEdge",
+"DA_LastWhisper"
+],
+"build": [],
+"num_items": 3,
+"score": 0.1355,
+"place_change": 0.213
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Jhin19&DA_InfinityEdge|DA_LastWhisper|DA_StrikersFlail",
+"count": 9700,
+"avg": 4.2616,
+"unit": "DA_Jhin19",
+"buildName": [
+"DA_InfinityEdge",
+"DA_LastWhisper",
+"DA_StrikersFlail"
+],
+"build": [],
+"num_items": 3,
+"score": 0.2321,
+"place_change": 0.001
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Vladimir19&DA_AdaptiveHelm|DA_BlueBuff|DA_Morellonomicon",
+"count": 4235,
+"avg": 3.4867,
+"unit": "DA_Vladimir19",
+"buildName": [
+"DA_AdaptiveHelm",
+"DA_BlueBuff",
+"DA_Morellonomicon"
+],
+"build": [],
+"num_items": 3,
+"score": 0.338,
+"place_change": -0.774
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Vladimir19&DA_BlueBuff|DA_Morellonomicon|DA_VoidStaff",
+"count": 2928,
+"avg": 3.5902,
+"unit": "DA_Vladimir19",
+"buildName": [
+"DA_BlueBuff",
+"DA_Morellonomicon",
+"DA_VoidStaff"
+],
+"build": [],
+"num_items": 3,
+"score": 0.2884,
+"place_change": -0.67
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Vladimir19&DA_BlueBuff|DA_JeweledGauntlet|DA_Morellonomicon",
+"count": 2668,
+"avg": 3.5693,
+"unit": "DA_Vladimir19",
+"buildName": [
+"DA_BlueBuff",
+"DA_JeweledGauntlet",
+"DA_Morellonomicon"
+],
+"build": [],
+"num_items": 3,
+"score": 0.2881,
+"place_change": -0.691
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Mel19&DA_Morellonomicon|DA_SpearOfShojin|DA_VoidStaff",
+"count": 1793,
+"avg": 3.8087,
+"unit": "DA_Mel19",
+"buildName": [
+"DA_Morellonomicon",
+"DA_SpearOfShojin",
+"DA_VoidStaff"
+],
+"build": [],
+"num_items": 3,
+"score": 0.0785,
+"place_change": -0.452
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Mel19&DA_BlueBuff|DA_Morellonomicon|DA_VoidStaff",
+"count": 906,
+"avg": 3.9547,
+"unit": "DA_Mel19",
+"buildName": [
+"DA_BlueBuff",
+"DA_Morellonomicon",
+"DA_VoidStaff"
+],
+"build": [],
+"num_items": 3,
+"score": 0.058,
+"place_change": -0.306
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Mel19&DA_AdaptiveHelm|DA_Morellonomicon|DA_VoidStaff",
+"count": 752,
+"avg": 3.7261,
+"unit": "DA_Mel19",
+"buildName": [
+"DA_AdaptiveHelm",
+"DA_Morellonomicon",
+"DA_VoidStaff"
+],
+"build": [],
+"num_items": 3,
+"score": 0.0717,
+"place_change": -0.534
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Smeech19&DA_Bloodthirster|DA_Hitmaker19_Emblem|DA_SteraksGage",
+"count": 452,
+"avg": 2.0265,
+"unit": "DA_Smeech19",
+"buildName": [
+"DA_Bloodthirster",
+"DA_Hitmaker19_Emblem",
+"DA_SteraksGage"
+],
+"build": [],
+"num_items": 3,
+"score": 0.1335,
+"place_change": -2.234
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Smeech19&DA_Bloodthirster|DA_SteraksGage|DA_TitansResolve",
+"count": 446,
+"avg": 2.0919,
+"unit": "DA_Smeech19",
+"buildName": [
+"DA_Bloodthirster",
+"DA_SteraksGage",
+"DA_TitansResolve"
+],
+"build": [],
+"num_items": 3,
+"score": 0.13,
+"place_change": -2.169
+},
+{
+"cluster": "431004",
+"unit_buildNames": "DA_Smeech19&DA_Bloodthirster|DA_EdgeOfNight|DA_Hitmaker19_Emblem",
+"count": 384,
+"avg": 1.9557,
+"unit": "DA_Smeech19",
+"buildName": [
+"DA_Bloodthirster",
+"DA_EdgeOfNight",
+"DA_Hitmaker19_Emblem"
+],
+"build": [],
+"num_items": 3,
+"score": 0.1326,
+"place_change": -2.305
 }
 ],
 "unit_stats": [
@@ -491,7 +715,36 @@
 "count": 579,
 "pcnt": 0.00331
 }
-]
+],
+"num_items": [
+{
+"num_items": 0,
+"avg": 5.279,
+"count": 2888,
+"pcnt": 0.01611
+},
+{
+"num_items": 1,
+"avg": 5.006,
+"count": 1564,
+"pcnt": 0.00873
+},
+{
+"num_items": 2,
+"avg": 6.392,
+"count": 4633,
+"pcnt": 0.02585
+},
+{
+"num_items": 3,
+"avg": 4.166,
+"count": 170167,
+"pcnt": 0.94932
+}
+],
+"count": 179252,
+"avg": 4.249,
+"pcnt": 0.99741
 },
 {
 "unit": "DA_Jhin19",
@@ -514,7 +767,36 @@
 "count": 1719,
 "pcnt": 0.00993
 }
-]
+],
+"num_items": [
+{
+"num_items": 0,
+"avg": 4.563,
+"count": 2116,
+"pcnt": 0.01191
+},
+{
+"num_items": 1,
+"avg": 5.272,
+"count": 1986,
+"pcnt": 0.01118
+},
+{
+"num_items": 2,
+"avg": 6.109,
+"count": 8034,
+"pcnt": 0.04523
+},
+{
+"num_items": 3,
+"avg": 4.132,
+"count": 165505,
+"pcnt": 0.93168
+}
+],
+"count": 177641,
+"avg": 4.239,
+"pcnt": 0.98845
 },
 {
 "unit": "DA_Vladimir19",
@@ -537,7 +819,36 @@
 "count": 11,
 "pcnt": 6e-05
 }
-]
+],
+"num_items": [
+{
+"num_items": 0,
+"avg": 5.336,
+"count": 22096,
+"pcnt": 0.12611
+},
+{
+"num_items": 1,
+"avg": 4.877,
+"count": 21201,
+"pcnt": 0.121
+},
+{
+"num_items": 2,
+"avg": 5.265,
+"count": 20487,
+"pcnt": 0.11693
+},
+{
+"num_items": 3,
+"avg": 3.679,
+"count": 111426,
+"pcnt": 0.63596
+}
+],
+"count": 175210,
+"avg": 4.218,
+"pcnt": 0.97492
 },
 {
 "unit": "DA_Galio19",
@@ -560,7 +871,36 @@
 "count": 94,
 "pcnt": 0.00056
 }
-]
+],
+"num_items": [
+{
+"num_items": 0,
+"avg": 4.328,
+"count": 125231,
+"pcnt": 0.72807
+},
+{
+"num_items": 1,
+"avg": 4.106,
+"count": 30008,
+"pcnt": 0.17446
+},
+{
+"num_items": 2,
+"avg": 3.969,
+"count": 10081,
+"pcnt": 0.05861
+},
+{
+"num_items": 3,
+"avg": 3.69,
+"count": 6683,
+"pcnt": 0.03885
+}
+],
+"count": 172003,
+"avg": 4.244,
+"pcnt": 0.95708
 },
 {
 "unit": "DA_Nasus19",
@@ -589,7 +929,36 @@
 "count": 162,
 "pcnt": 0.00097
 }
-]
+],
+"num_items": [
+{
+"num_items": 0,
+"avg": 4.269,
+"count": 146746,
+"pcnt": 0.85935
+},
+{
+"num_items": 1,
+"avg": 4.135,
+"count": 15873,
+"pcnt": 0.09295
+},
+{
+"num_items": 2,
+"avg": 4.129,
+"count": 4645,
+"pcnt": 0.0272
+},
+{
+"num_items": 3,
+"avg": 3.826,
+"count": 3500,
+"pcnt": 0.0205
+}
+],
+"count": 170764,
+"avg": 4.244,
+"pcnt": 0.95018
 },
 {
 "unit": "DA_Lucian19",
@@ -612,7 +981,36 @@
 "count": 205,
 "pcnt": 0.00124
 }
-]
+],
+"num_items": [
+{
+"num_items": 0,
+"avg": 4.251,
+"count": 149308,
+"pcnt": 0.87784
+},
+{
+"num_items": 1,
+"avg": 4.049,
+"count": 16642,
+"pcnt": 0.09785
+},
+{
+"num_items": 2,
+"avg": 4.295,
+"count": 2910,
+"pcnt": 0.01711
+},
+{
+"num_items": 3,
+"avg": 4.634,
+"count": 1225,
+"pcnt": 0.0072
+}
+],
+"count": 170085,
+"avg": 4.235,
+"pcnt": 0.9464
 },
 {
 "unit": "DA_Mel19",
@@ -635,7 +1033,36 @@
 "count": 250,
 "pcnt": 0.00158
 }
-]
+],
+"num_items": [
+{
+"num_items": 0,
+"avg": 4.506,
+"count": 59109,
+"pcnt": 0.36283
+},
+{
+"num_items": 1,
+"avg": 4.049,
+"count": 37972,
+"pcnt": 0.23308
+},
+{
+"num_items": 2,
+"avg": 4.138,
+"count": 24714,
+"pcnt": 0.1517
+},
+{
+"num_items": 3,
+"avg": 3.914,
+"count": 41117,
+"pcnt": 0.25239
+}
+],
+"count": 162912,
+"avg": 4.194,
+"pcnt": 0.90649
 },
 {
 "unit": "DA_KSante19",
@@ -658,7 +1085,82 @@
 "count": 74,
 "pcnt": 0.00047
 }
-]
+],
+"num_items": [
+{
+"num_items": 0,
+"avg": 4.344,
+"count": 109151,
+"pcnt": 0.67488
+},
+{
+"num_items": 1,
+"avg": 4,
+"count": 32847,
+"pcnt": 0.20309
+},
+{
+"num_items": 2,
+"avg": 3.941,
+"count": 11796,
+"pcnt": 0.07293
+},
+{
+"num_items": 3,
+"avg": 3.571,
+"count": 7940,
+"pcnt": 0.04909
+}
+],
+"count": 161734,
+"avg": 4.207,
+"pcnt": 0.89994
+},
+{
+"unit": "DA_Smeech19",
+"tiers": [
+{
+"tier": 1,
+"avg": 3.368,
+"count": 50546,
+"pcnt": 0.58607
+},
+{
+"tier": 2,
+"avg": 2.059,
+"count": 35700,
+"pcnt": 0.41393
+}
+],
+"num_items": [
+{
+"num_items": 0,
+"avg": 3.751,
+"count": 15920,
+"pcnt": 0.18459
+},
+{
+"num_items": 1,
+"avg": 3.02,
+"count": 23237,
+"pcnt": 0.26943
+},
+{
+"num_items": 2,
+"avg": 2.829,
+"count": 14995,
+"pcnt": 0.17386
+},
+{
+"num_items": 3,
+"avg": 2.226,
+"count": 32094,
+"pcnt": 0.37212
+}
+],
+"count": 86246,
+"avg": 2.827,
+"pcnt": 0.4799
 }
 ],
 "rerolls": {
@@ -1156,6 +1658,744 @@
 ]
 }
 }
+},
+"itemNames": [
+{
+"itemNames": "DA_GargoyleStoneplate",
+"count": 193523,
+"avg": 4.1876,
+"pcnt": 1.07682,
+"units": [
+{
+"count": 171724,
+"avg": 4.1913,
+"units": "DA_Thresh19",
+"place_change": -0.058,
+"unit_pick": 0.958,
+"item_pick": 0.8874
+},
+{
+"count": 7312,
+"avg": 4.0749,
+"units": "DA_KSante19",
+"place_change": -0.132,
+"unit_pick": 0.0452,
+"item_pick": 0.0378
+},
+{
+"count": 5910,
+"avg": 4.2205,
+"units": "DA_Galio19",
+"place_change": -0.023,
+"unit_pick": 0.0344,
+"item_pick": 0.0305
 }
+]
+},
+{
+"itemNames": "DA_InfinityEdge",
+"count": 160679,
+"avg": 4.1454,
+"pcnt": 0.89407,
+"units": [
+{
+"count": 150327,
+"avg": 4.1841,
+"units": "DA_Jhin19",
+"place_change": -0.055,
+"unit_pick": 0.8462,
+"item_pick": 0.9356
+},
+{
+"count": 5045,
+"avg": 2.3629,
+"units": "DA_Smeech19",
+"place_change": -0.464,
+"unit_pick": 0.0585,
+"item_pick": 0.0314
+},
+{
+"count": 1437,
+"avg": 3.6082,
+"units": "DA_MissFortune19",
+"place_change": -0.182,
+"unit_pick": 0.1359,
+"item_pick": 0.0089
+}
+]
+},
+{
+"itemNames": "DA_SpiritVisage",
+"count": 142893,
+"avg": 4.0957,
+"pcnt": 0.7951,
+"units": [
+{
+"count": 129099,
+"avg": 4.1222,
+"units": "DA_Thresh19",
+"place_change": -0.127,
+"unit_pick": 0.7202,
+"item_pick": 0.9035
+},
+{
+"count": 4051,
+"avg": 3.7302,
+"units": "DA_KSante19",
+"place_change": -0.477,
+"unit_pick": 0.025,
+"item_pick": 0.0283
+},
+{
+"count": 3781,
+"avg": 3.9006,
+"units": "DA_Galio19",
+"place_change": -0.343,
+"unit_pick": 0.022,
+"item_pick": 0.0265
+}
+]
+},
+{
+"itemNames": "DA_LastWhisper",
+"count": 139241,
+"avg": 4.1628,
+"pcnt": 0.77478,
+"units": [
+{
+"count": 124006,
+"avg": 4.2358,
+"units": "DA_Jhin19",
+"place_change": -0.003,
+"unit_pick": 0.6981,
+"item_pick": 0.8906
+},
+{
+"count": 4264,
+"avg": 2.5192,
+"units": "DA_Smeech19",
+"place_change": -0.308,
+"unit_pick": 0.0494,
+"item_pick": 0.0306
+},
+{
+"count": 4262,
+"avg": 3.5066,
+"units": "DA_Mel19",
+"place_change": -0.687,
+"unit_pick": 0.0262,
+"item_pick": 0.0306
+}
+]
+},
+{
+"itemNames": "DA_Crownguard",
+"count": 102652,
+"avg": 4.1831,
+"pcnt": 0.57119,
+"units": [
+{
+"count": 90819,
+"avg": 4.2198,
+"units": "DA_Thresh19",
+"place_change": -0.029,
+"unit_pick": 0.5067,
+"item_pick": 0.8847
+},
+{
+"count": 2833,
+"avg": 3.7914,
+"units": "DA_KSante19",
+"place_change": -0.416,
+"unit_pick": 0.0175,
+"item_pick": 0.0276
+},
+{
+"count": 2699,
+"avg": 3.8922,
+"units": "DA_Galio19",
+"place_change": -0.352,
+"unit_pick": 0.0157,
+"item_pick": 0.0263
+}
+]
+},
+{
+"itemNames": "DA_Morellonomicon",
+"count": 100219,
+"avg": 3.9957,
+"pcnt": 0.55765,
+"units": [
+{
+"count": 62340,
+"avg": 3.9543,
+"units": "DA_Vladimir19",
+"place_change": -0.264,
+"unit_pick": 0.3558,
+"item_pick": 0.622
+},
+{
+"count": 32929,
+"avg": 4.1243,
+"units": "DA_Mel19",
+"place_change": -0.07,
+"unit_pick": 0.2021,
+"item_pick": 0.3286
+},
+{
+"count": 1245,
+"avg": 2.1357,
+"units": "DA_Rakan19",
+"place_change": -0.085,
+"unit_pick": 0.1583,
+"item_pick": 0.0124
+}
+]
+},
+{
+"itemNames": "DA_Deathblade",
+"count": 92190,
+"avg": 4.0973,
+"pcnt": 0.51297,
+"units": [
+{
+"count": 83233,
+"avg": 4.2096,
+"units": "DA_Jhin19",
+"place_change": -0.029,
+"unit_pick": 0.4685,
+"item_pick": 0.9028
+},
+{
+"count": 6046,
+"avg": 2.3012,
+"units": "DA_Smeech19",
+"place_change": -0.526,
+"unit_pick": 0.0701,
+"item_pick": 0.0656
+},
+{
+"count": 1070,
+"avg": 4.8869,
+"units": "DA_Lucian19",
+"place_change": 0.652,
+"unit_pick": 0.0063,
+"item_pick": 0.0116
+}
+]
+},
+{
+"itemNames": "DA_BlueBuff",
+"count": 68253,
+"avg": 3.839,
+"pcnt": 0.37978,
+"units": [
+{
+"count": 53946,
+"avg": 3.796,
+"units": "DA_Vladimir19",
+"place_change": -0.422,
+"unit_pick": 0.3079,
+"item_pick": 0.7904
+},
+{
+"count": 10612,
+"avg": 4.2429,
+"units": "DA_Mel19",
+"place_change": 0.049,
+"unit_pick": 0.0651,
+"item_pick": 0.1555
+},
+{
+"count": 1087,
+"avg": 1.8583,
+"units": "DA_Sona19",
+"place_change": -0.224,
+"unit_pick": 0.3525,
+"item_pick": 0.0159
+}
+]
+},
+{
+"itemNames": "DA_AdaptiveHelm",
+"count": 59671,
+"avg": 3.8321,
+"pcnt": 0.33203,
+"units": [
+{
+"count": 37872,
+"avg": 3.7928,
+"units": "DA_Vladimir19",
+"place_change": -0.425,
+"unit_pick": 0.2162,
+"item_pick": 0.6347
+},
+{
+"count": 9293,
+"avg": 4.0171,
+"units": "DA_Mel19",
+"place_change": -0.177,
+"unit_pick": 0.057,
+"item_pick": 0.1557
+},
+{
+"count": 4831,
+"avg": 4.888,
+"units": "DA_Thresh19",
+"place_change": 0.639,
+"unit_pick": 0.027,
+"item_pick": 0.081
+}
+]
+},
+{
+"itemNames": "DA_SpearOfShojin",
+"count": 59621,
+"avg": 3.8613,
+"pcnt": 0.33175,
+"units": [
+{
+"count": 36671,
+"avg": 3.739,
+"units": "DA_Vladimir19",
+"place_change": -0.479,
+"unit_pick": 0.2093,
+"item_pick": 0.6151
+},
+{
+"count": 17202,
+"avg": 4.0717,
+"units": "DA_Mel19",
+"place_change": -0.122,
+"unit_pick": 0.1056,
+"item_pick": 0.2885
+},
+{
+"count": 1273,
+"avg": 3.4627,
+"units": "DA_MissFortune19",
+"place_change": -0.327,
+"unit_pick": 0.1204,
+"item_pick": 0.0214
+}
+]
+},
+{
+"itemNames": "DA_WarmogsArmor",
+"count": 56636,
+"avg": 4.0651,
+"pcnt": 0.31514,
+"units": [
+{
+"count": 41433,
+"avg": 4.1818,
+"units": "DA_Thresh19",
+"place_change": -0.067,
+"unit_pick": 0.2311,
+"item_pick": 0.7316
+},
+{
+"count": 4959,
+"avg": 3.7185,
+"units": "DA_KSante19",
+"place_change": -0.488,
+"unit_pick": 0.0307,
+"item_pick": 0.0876
+},
+{
+"count": 4285,
+"avg": 3.8383,
+"units": "DA_Galio19",
+"place_change": -0.406,
+"unit_pick": 0.0249,
+"item_pick": 0.0757
+}
+]
+},
+{
+"itemNames": "DA_ThiefsGloves",
+"count": 50026,
+"avg": 3.6555,
+"pcnt": 0.27836,
+"units": [
+{
+"count": 9605,
+"avg": 2.7085,
+"units": "DA_Smeech19",
+"place_change": -0.119,
+"unit_pick": 0.1114,
+"item_pick": 0.192
+},
+{
+"count": 8137,
+"avg": 3.852,
+"units": "DA_KSante19",
+"place_change": -0.355,
+"unit_pick": 0.0503,
+"item_pick": 0.1627
+},
+{
+"count": 7572,
+"avg": 4.2435,
+"units": "DA_Vladimir19",
+"place_change": 0.026,
+"unit_pick": 0.0432,
+"item_pick": 0.1514
+}
+]
+},
+{
+"itemNames": "DA_VoidStaff",
+"count": 48898,
+"avg": 3.8173,
+"pcnt": 0.27208,
+"units": [
+{
+"count": 23827,
+"avg": 3.7791,
+"units": "DA_Mel19",
+"place_change": -0.415,
+"unit_pick": 0.1463,
+"item_pick": 0.4873
+},
+{
+"count": 22091,
+"avg": 3.908,
+"units": "DA_Vladimir19",
+"place_change": -0.31,
+"unit_pick": 0.1261,
+"item_pick": 0.4518
+},
+{
+"count": 659,
+"avg": 2.1487,
+"units": "DA_Rakan19",
+"place_change": -0.072,
+"unit_pick": 0.0838,
+"item_pick": 0.0135
+}
+]
+},
+{
+"itemNames": "DA_GiantSlayer",
+"count": 47705,
+"avg": 4.0094,
+"pcnt": 0.26545,
+"units": [
+{
+"count": 26137,
+"avg": 4.4756,
+"units": "DA_Jhin19",
+"place_change": 0.237,
+"unit_pick": 0.1471,
+"item_pick": 0.5479
+},
+{
+"count": 6810,
+"avg": 2.3532,
+"units": "DA_Smeech19",
+"place_change": -0.474,
+"unit_pick": 0.079,
+"item_pick": 0.1428
+},
+{
+"count": 6621,
+"avg": 4.006,
+"units": "DA_Vladimir19",
+"place_change": -0.212,
+"unit_pick": 0.0378,
+"item_pick": 0.1388
+}
+]
+},
+{
+"itemNames": "DA_JeweledGauntlet",
+"count": 45363,
+"avg": 3.912,
+"pcnt": 0.25241,
+"units": [
+{
+"count": 30540,
+"avg": 3.8035,
+"units": "DA_Vladimir19",
+"place_change": -0.414,
+"unit_pick": 0.1743,
+"item_pick": 0.6732
+},
+{
+"count": 11716,
+"avg": 4.2619,
+"units": "DA_Mel19",
+"place_change": 0.068,
+"unit_pick": 0.0719,
+"item_pick": 0.2583
+},
+{
+"count": 633,
+"avg": 4.3886,
+"units": "DA_Yuumi19",
+"place_change": 0.052,
+"unit_pick": 0.1817,
+"item_pick": 0.014
+}
+]
+},
+{
+"itemNames": "DA_Hitmaker19_Emblem",
+"count": 37161,
+"avg": 3.0189,
+"pcnt": 0.20678,
+"units": [
+{
+"count": 18943,
+"avg": 3.5571,
+"units": "DA_Jhin19",
+"place_change": -0.682,
+"unit_pick": 0.1066,
+"item_pick": 0.5098
+},
+{
+"count": 14381,
+"avg": 2.2528,
+"units": "DA_Smeech19",
+"place_change": -0.574,
+"unit_pick": 0.1667,
+"item_pick": 0.387
+},
+{
+"count": 1458,
+"avg": 3.0672,
+"units": "DA_Mel19",
+"place_change": -1.127,
+"unit_pick": 0.0089,
+"item_pick": 0.0392
+}
+]
+},
+{
+"itemNames": "DA_Mosher19_Emblem",
+"count": 36531,
+"avg": 2.8186,
+"pcnt": 0.20327,
+"units": [
+{
+"count": 15683,
+"avg": 2.9938,
+"units": "DA_Jhin19",
+"place_change": -1.245,
+"unit_pick": 0.0883,
+"item_pick": 0.4293
+},
+{
+"count": 13334,
+"avg": 2.7463,
+"units": "DA_Vladimir19",
+"place_change": -1.472,
+"unit_pick": 0.0761,
+"item_pick": 0.365
+},
+{
+"count": 3694,
+"avg": 2.5715,
+"units": "DA_Mel19",
+"place_change": -1.623,
+"unit_pick": 0.0227,
+"item_pick": 0.1011
+}
+]
+},
+{
+"itemNames": "DA_StrikersFlail",
+"count": 32070,
+"avg": 3.9848,
+"pcnt": 0.17845,
+"units": [
+{
+"count": 21558,
+"avg": 4.2498,
+"units": "DA_Jhin19",
+"place_change": 0.011,
+"unit_pick": 0.1214,
+"item_pick": 0.6722
+},
+{
+"count": 3519,
+"avg": 3.8119,
+"units": "DA_Vladimir19",
+"place_change": -0.406,
+"unit_pick": 0.0201,
+"item_pick": 0.1097
+},
+{
+"count": 2981,
+"avg": 2.472,
+"units": "DA_Smeech19",
+"place_change": -0.355,
+"unit_pick": 0.0346,
+"item_pick": 0.093
+}
+]
+},
+{
+"itemNames": "DA_GuinsoosRageblade",
+"count": 31525,
+"avg": 4.0722,
+"pcnt": 0.17541,
+"units": [
+{
+"count": 20643,
+"avg": 4.2562,
+"units": "DA_Jhin19",
+"place_change": 0.017,
+"unit_pick": 0.1162,
+"item_pick": 0.6548
+},
+{
+"count": 3363,
+"avg": 2.6292,
+"units": "DA_Smeech19",
+"place_change": -0.198,
+"unit_pick": 0.039,
+"item_pick": 0.1067
+},
+{
+"count": 2486,
+"avg": 4.0302,
+"units": "DA_Mel19",
+"place_change": -0.164,
+"unit_pick": 0.0153,
+"item_pick": 0.0789
+}
+]
+},
+{
+"itemNames": "DA_SteraksGage",
+"count": 21694,
+"avg": 3.1598,
+"pcnt": 0.12071,
+"units": [
+{
+"count": 13841,
+"avg": 2.3696,
+"units": "DA_Smeech19",
+"place_change": -0.457,
+"unit_pick": 0.1605,
+"item_pick": 0.638
+},
+{
+"count": 1910,
+"avg": 4.4267,
+"units": "DA_KSante19",
+"place_change": 0.22,
+"unit_pick": 0.0118,
+"item_pick": 0.088
+},
+{
+"count": 1733,
+"avg": 4.8552,
+"units": "DA_Thresh19",
+"place_change": 0.606,
+"unit_pick": 0.0097,
+"item_pick": 0.0799
+}
+]
+},
+{
+"itemNames": "DA_Bloodthirster",
+"count": 21396,
+"avg": 3.2159,
+"pcnt": 0.11905,
+"units": [
+{
+"count": 14001,
+"avg": 2.444,
+"units": "DA_Smeech19",
+"place_change": -0.383,
+"unit_pick": 0.1623,
+"item_pick": 0.6544
+},
+{
+"count": 3434,
+"avg": 4.8864,
+"units": "DA_Vladimir19",
+"place_change": 0.668,
+"unit_pick": 0.0196,
+"item_pick": 0.1605
+},
+{
+"count": 871,
+"avg": 4.7268,
+"units": "DA_KSante19",
+"place_change": 0.52,
+"unit_pick": 0.0054,
+"item_pick": 0.0407
+}
+]
+},
+{
+"itemNames": "DA_EdgeOfNight",
+"count": 17601,
+"avg": 3.0834,
+"pcnt": 0.09794,
+"units": [
+{
+"count": 11235,
+"avg": 2.4162,
+"units": "DA_Smeech19",
+"place_change": -0.411,
+"unit_pick": 0.1303,
+"item_pick": 0.6383
+},
+{
+"count": 3451,
+"avg": 4.417,
+"units": "DA_Vladimir19",
+"place_change": 0.199,
+"unit_pick": 0.0197,
+"item_pick": 0.1961
+},
+{
+"count": 693,
+"avg": 4.5224,
+"units": "DA_Jhin19",
+"place_change": 0.283,
+"unit_pick": 0.0039,
+"item_pick": 0.0394
+}
+]
+},
+{
+"itemNames": "DA_TitansResolve",
+"count": 17328,
+"avg": 3.2527,
+"pcnt": 0.09642,
+"units": [
+{
+"count": 10062,
+"avg": 2.4284,
+"units": "DA_Smeech19",
+"place_change": -0.399,
+"unit_pick": 0.1167,
+"item_pick": 0.5807
+},
+{
+"count": 1868,
+"avg": 4.6022,
+"units": "DA_Vladimir19",
+"place_change": 0.384,
+"unit_pick": 0.0107,
+"item_pick": 0.1078
+},
+{
+"count": 1811,
+"avg": 4.2706,
+"units": "DA_Thresh19",
+"place_change": 0.022,
+"unit_pick": 0.0101,
+"item_pick": 0.1045
+}
+]
+}
+]
 }
 }

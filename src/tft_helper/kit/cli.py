@@ -100,6 +100,14 @@ def build_label(s: Snapshot, items: Sequence[str]) -> str:
     return " + ".join(s.name(i) for i in items)
 
 
+def item_label(s: Snapshot, item_id: str) -> str:
+    """装备名字，后面括号写合成用的两个散件。"""
+    item = s.items.get(item_id)
+    if item and len(item.composition) == 2:
+        return f"{s.name(item_id)}（{'+'.join(s.name(c) for c in item.composition)}）"
+    return s.name(item_id)
+
+
 def pick_one(kit: Kit, text: str, kinds: Sequence[str]) -> tuple[str, str] | None:
     hits = advisor.find(kit.snap, text, kinds)
     if not hits:
@@ -199,10 +207,22 @@ def print_detail(s: Snapshot, comp: Comp, d: CompDetail) -> None:
         for row in range(advisor.ROWS):
             names = [label for _col, label in sorted(rows.get(row, []))]
             print(f"  第{row + 1}排{'（最前）' if row == 0 else '（最后）' if row == advisor.ROWS - 1 else ''}：" + ("、".join(names) or "-"))
-    if d.builds:
-        print("出装（每人最常见的两套）：")
-        for b in d.builds:
-            print(f"  {s.name(b.unit)}: {build_label(s, b.items)}  avg {b.avg:.2f} n={b.count:,}")
+    priority = advisor.item_priority(s, comp, d)
+    if priority:
+        print("装备优先级（按出场率=平均每局几件，100%=每局一件；—— 后面是谁带、这件装备有多少在他身上）：")
+        for n, i in enumerate(priority, 1):
+            holders = "、".join(f"{s.name(h.unit)} {pct(h.share, 0)}%" for h in i.holders[:3])
+            print(f"  {n}. {item_label(s, i.item)} {pct(i.rate, 0)}% avg {i.avg:.2f}" + (f" —— {holders}" if holders else ""))
+    carriers = advisor.item_carriers(d)
+    if carriers:
+        print("优先给谁带装备（按整个阵容里带满 3 件的比例；常带=上场时带这件的比例；整套出场=带满 3 件时用这一套的比例）：")
+        for c in carriers:
+            print(f"  {s.name(c.unit)}：带满 3 件 {pct(c.priority, 0)}%（上场时 {pct(c.full_rate, 0)}%，平均 {c.avg_items:.1f} 件）")
+            common = advisor.carrier_items(s, d, c.unit)
+            if common:
+                print("    常带：" + "、".join(f"{s.name(i)} {pct(r, 0)}%" for i, r in common))
+            for b in d.builds_for(c.unit):
+                print(f"    整套：{build_label(s, b.items)}  出场 {pct(b.share)}% avg {b.avg:.2f}（比阵容平均 {b.place_change:+.2f}）n={b.count:,}")
     stars = sorted(((u, p) for u, p in d.three_star_rates.items() if p >= 0.1), key=lambda x: -x[1])
     if stars:
         print("三星率：" + "  ".join(f"{s.name(u)} {pct(p, 0)}%" for u, p in stars))
@@ -231,9 +251,9 @@ def cmd_comp(kit: Kit, a: argparse.Namespace) -> int:
     if comp.builds:
         print("推荐出装：")
         for b in comp.builds:
-            print(f"  {s.name(b.unit)}: {build_label(s, b.items)}  avg {b.avg:.2f}（比这个英雄平均 {b.place_change:+.2f}）")
+            print(f"  {s.name(b.unit)}: {build_label(s, b.items)}  avg {b.avg:.2f}（比阵容平均 {b.place_change:+.2f}）")
     if comp.top_items:
-        print("阵容里最常出：" + "、".join(f"{s.name(i)}" for i, _n, _avg in comp.top_items[:8]))
+        print("阵容里最常出：" + "、".join(f"{s.name(i.item)}" for i in comp.top_items[:8]))
     if comp.augments:
         print("推荐海克斯：" + "、".join(f"{s.name(x.id)}({x.tier})" for x in comp.augments))
     else:
@@ -241,7 +261,7 @@ def cmd_comp(kit: Kit, a: argparse.Namespace) -> int:
     if detail:
         print_detail(s, comp, detail)
     elif not a.json:
-        print("（加 --detail 看升级节奏、每级搜牌、前期过渡、各等级阵容、站位，要多下载约 300 KB）")
+        print("（加 --detail 看升级节奏、每级搜牌、前期过渡、各等级阵容、站位、装备优先级、优先给谁带装备，要多下载约 300 KB）")
     return 0
 
 

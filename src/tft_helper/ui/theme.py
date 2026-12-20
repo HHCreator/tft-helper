@@ -33,8 +33,10 @@ QPushButton#tab {{ padding: 4px 0; font-size: 12px; }}
 QLabel#chip {{ background: rgba(17, 21, 31, 235); border: 1px solid rgba(255, 138, 61, 160); border-radius: 6px;
     padding: 4px 10px; font-weight: bold; }}
 QPushButton#icon {{ padding: 0; min-width: 22px; max-width: 22px; min-height: 20px; max-height: 20px; }}
-QPushButton#component {{ padding: 4px 2px; font-size: 11px; }}
-QPushButton#component[have="true"] {{ background: rgba(63, 192, 114, 60); border-color: rgba(63, 192, 114, 150); }}
+QToolButton#component {{ background: rgba(255, 255, 255, 18); border: 1px solid rgba(255, 255, 255, 26);
+    border-radius: 5px; padding: 3px 1px 2px 1px; font-size: 11px; }}
+QToolButton#component:hover {{ background: rgba(255, 255, 255, 34); }}
+QToolButton#component[have="true"] {{ background: rgba(63, 192, 114, 60); border-color: rgba(63, 192, 114, 150); }}
 QLineEdit {{ background: rgba(0, 0, 0, 90); border: 1px solid rgba(255, 255, 255, 40); border-radius: 5px;
     padding: 4px 6px; selection-background-color: #ff8a3d; }}
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}

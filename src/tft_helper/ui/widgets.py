@@ -1,4 +1,4 @@
-"""自己画的小部件：英雄头像格子、一排头像、站位棋盘、复制阵容代码按钮、段位选择。"""
+"""自己画的小部件：英雄头像格子、装备小图标、一排头像、站位棋盘、复制阵容代码按钮、段位选择。"""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from tft_helper import advisor
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.ui.icons import IconCache
-from tft_helper.ui.theme import FONT_FAMILIES, STAR, TEXT, cost_color
+from tft_helper.ui.theme import DIM, FONT_FAMILIES, STAR, TEXT, cost_color, e
 
 LOCK_FILL = QColor("#2c3170")
 LOCK_RING = QColor("#9aa6ff")
@@ -157,6 +157,128 @@ class UnitTile(QWidget):
         p.end()
 
 
+# ---------------------------------------------------------------------------
+# 一件装备：小图标；可选：下面两个合成用的散件、一行小字（前面可以带一个英雄小头像）
+# ---------------------------------------------------------------------------
+
+ITEM_BORDER = QColor("#6b7389")
+
+
+def item_tooltip(snap: Snapshot, item_id: str, extra: Sequence[str] = ()) -> str:
+    """装备的鼠标提示：名字、合成、说明，再加调用方给的几行（已经是 HTML）。"""
+    item = snap.items.get(item_id)
+    head = f"<b>{e(snap.name(item_id))}</b>"
+    if item and len(item.composition) == 2:
+        head += "　" + e(" + ".join(snap.name(c) for c in item.composition))
+    lines = [head]
+    if item and item.desc:
+        desc = " ".join(item.desc.split())
+        lines.append(f"<span style='color:{DIM}'>{e(desc[:119] + '…' if len(desc) > 120 else desc)}</span>")
+    return "<br>".join(lines + list(extra))
+
+
+def draw_item(p: QPainter, rect: QRectF, icons: IconCache, snap: Snapshot, item_id: str, *, radius: float = 4) -> None:
+    """圆角方块里画装备图标；没下载到时画深色底 + 名字首字。"""
+    pm = icons.item_pixmap(item_id)
+    path = QPainterPath()
+    path.addRoundedRect(rect, radius, radius)
+    p.save()
+    p.setClipPath(path)
+    if pm is not None and not pm.isNull():
+        p.drawPixmap(rect.toAlignedRect(), pm)
+    else:
+        p.fillPath(path, QColor(40, 46, 62))
+        p.setPen(QColor(TEXT))
+        p.setFont(_font(rect.height() * 0.45, bold=True))
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, snap.name(item_id)[:1])
+    p.restore()
+    p.save()
+    p.setPen(QPen(ITEM_BORDER, 1))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+    p.restore()
+
+
+class ItemTile(QWidget):
+    """装备小图标。recipe=True 时下面画合成用的两个散件；caption 是图标下面的一行小字，
+    holder 是放在这行小字前面的英雄小头像（如“最常带它的英雄”）。鼠标停上去看名字、合成和 tooltip_lines。"""
+
+    CAPTION_PX = 10
+
+    def __init__(
+        self,
+        icons: IconCache,
+        snap: Snapshot,
+        item_id: str,
+        *,
+        size: int = 26,
+        recipe: bool = False,
+        caption: str = "",
+        caption_color: str = TEXT,
+        holder: str = "",
+        tooltip_lines: Sequence[str] = (),
+        min_width: int = 0,
+    ) -> None:
+        super().__init__()
+        self.icons = icons
+        self.snap = snap
+        self.item_id = item_id
+        self.size = size
+        item = snap.items.get(item_id)
+        self.recipe = tuple(item.composition) if recipe and item and len(item.composition) == 2 else ()
+        self.caption = caption
+        self.caption_color = caption_color
+        self.holder = holder
+        self.part = round(size * 0.48)            # 散件图标的边长
+        self.holder_size = self.CAPTION_PX + 6     # 小字前的英雄头像
+        fm = QFontMetrics(_font(self.CAPTION_PX))
+        text_w = fm.horizontalAdvance(caption) + (self.holder_size + 2 if holder else 0) if caption or holder else 0
+        width = max(size + 2, 2 * self.part + 4 if self.recipe else 0, text_w + 2, min_width)
+        height = size + (2 + self.part if self.recipe else 0) + (2 + self.holder_size if caption or holder else 0) + 1
+        self.setFixedSize(width, height)
+        self.setToolTip(item_tooltip(snap, item_id, tooltip_lines))
+        icons.changed.connect(self._icons_changed)
+
+    def _icons_changed(self) -> None:
+        self.update()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        w = self.width()
+        rect = QRectF((w - self.size) / 2, 0, self.size, self.size)
+        draw_item(p, rect, self.icons, self.snap, self.item_id)
+        y = rect.bottom()
+        if self.recipe:
+            y += 2
+            left = (w - 2 * self.part - 2) / 2
+            for i, part in enumerate(self.recipe):
+                draw_item(p, QRectF(left + i * (self.part + 2), y, self.part, self.part), self.icons, self.snap, part, radius=2)
+            y += self.part
+        if self.caption or self.holder:
+            y += 2
+            p.setFont(_font(self.CAPTION_PX))
+            fm = QFontMetrics(p.font())
+            text_w = fm.horizontalAdvance(self.caption)
+            total = text_w + (self.holder_size + 2 if self.holder else 0)
+            x = (w - total) / 2
+            if self.holder:
+                hs = self.holder_size
+                box = QRectF(x, y, hs, hs)
+                path = QPainterPath()
+                path.addEllipse(box)
+                draw_portrait(p, path, box, self.icons, self.snap, self.holder)
+                p.setPen(QPen(QColor(cost_color(self.snap.unit_cost(self.holder))), 1.2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(box.adjusted(0.5, 0.5, -0.5, -0.5))
+                x += hs + 2
+            if self.caption:
+                p.setPen(QColor(self.caption_color))
+                p.drawText(QRectF(x, y, text_w + 1, self.holder_size), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.caption)
+        p.end()
+
+
 class FlowLayout(QLayout):
     """从左往右排，放不下就换行（Qt 文档里的 Flow Layout 例子）。"""
 
@@ -251,6 +373,33 @@ class UnitStrip(QWidget):
 # ---------------------------------------------------------------------------
 # 站位棋盘：4 排 × 7 格六边形，上面是第一排（靠近对手），和 MetaTFT 网页的站位图一样
 # ---------------------------------------------------------------------------
+
+class ItemStrip(QWidget):
+    """一排装备小图标（放不下自动换行）。tiles 由调用方建好传进来。"""
+
+    def __init__(self, spacing: int = 3) -> None:
+        super().__init__()
+        self.tiles: list[ItemTile] = []
+        self.flow = FlowLayout(self, spacing=spacing, line_spacing=4)
+        policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def set_tiles(self, tiles: Sequence[ItemTile]) -> None:
+        for tile in self.tiles:
+            self.flow.removeWidget(tile)
+            tile.hide()
+            tile.setParent(None)
+            tile.deleteLater()
+        self.tiles = list(tiles)
+        for tile in self.tiles:
+            self.flow.addWidget(tile)
+        self.flow.invalidate()
+        self.updateGeometry()
+
+    def items(self) -> list[str]:
+        return [t.item_id for t in self.tiles]
+
 
 class HexBoard(QWidget):
     MAX_RADIUS = 30.0
