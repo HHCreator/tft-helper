@@ -1,10 +1,12 @@
-"""python -m tft_helper            打开小窗
-python -m tft_helper kit ...    MetaTFT 数据查询（同 tools/mtft.py）
-python -m tft_helper data       试一下能不能连上 MetaTFT
+"""python -m tft_helper              打开小窗（打包后的 TftHelper.exe 双击就是这个）
+python -m tft_helper kit ...      MetaTFT 数据查询（同 tools/mtft.py）
+python -m tft_helper data         试一下能不能连上 MetaTFT
+python -m tft_helper --self-test  检查界面能不能正常加载（打包后在 CI 里跑）
 """
 
 from __future__ import annotations
 
+import os
 import sys
 
 
@@ -25,6 +27,15 @@ def check_data() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    for stream in ("stdout", "stderr"):
+        if getattr(sys, stream) is None:  # 打包成窗口程序时没有控制台，第三方库 print 时不能崩
+            setattr(sys, stream, open(os.devnull, "w", encoding="utf-8"))
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    if "--self-test" in args:
+        from tft_helper.selftest import run as self_test
+
+        return self_test()
     if args and args[0] == "kit":
         from tft_helper.kit.cli import main as kit_main
 
