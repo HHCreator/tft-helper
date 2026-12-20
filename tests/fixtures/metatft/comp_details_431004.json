@@ -151,87 +151,118 @@
 {
 "units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Nasus19&DA_Thresh19&DA_Vladimir19",
 "traits_list": "DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Jazz19_1&DA_Virtuosos19_2",
-"score": 25.07,
-"avg": 6.5679,
-"count": 81
+"score": 24.886,
+"avg": 6.5316,
+"count": 79
 },
 {
 "units_list": "DA_Galio19&DA_Jhin19&DA_Lucian19&DA_Mel19&DA_Nasus19&DA_Thresh19&DA_Vladimir19",
 "traits_list": "DA_Arcanist19_1&DA_Encore19_1&DA_Frontman19_1&DA_Jazz19_1&DA_RnB19_1&DA_Virtuosos19_2",
-"score": 21.314,
-"avg": 6.0851,
-"count": 47
+"score": 21.179,
+"avg": 6.0435,
+"count": 46
+},
+{
+"units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Mel19&DA_Nasus19&DA_Thresh19&DA_Vladimir19",
+"traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_RnB19_1&DA_Virtuosos19_2",
+"score": 21.032,
+"avg": 6.3696,
+"count": 46
 }
 ],
 "8": [
 {
 "units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Mel19&DA_Nasus19&DA_Thresh19&DA_Vladimir19",
 "traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Jazz19_1&DA_RnB19_1&DA_Virtuosos19_2",
-"score": 180.355,
-"avg": 5.9369,
-"count": 38182,
-"star_trait_extra_count": 72
+"score": 180.573,
+"avg": 5.9377,
+"count": 38320,
+"star_trait_extra_count": 73
 },
 {
 "units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Mel19&DA_Nasus19&DA_Thresh19&DA_Vladimir19",
 "traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Hitmaker19_1&DA_Jazz19_1&DA_RnB19_1&DA_Virtuosos19_2",
-"score": 80.326,
-"avg": 5.9744,
-"count": 2576,
+"score": 80.438,
+"avg": 5.9729,
+"count": 2587,
 "star_trait_extra_count": 30
+},
+{
+"units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Mel19&DA_Nasus19&DA_Thresh19&DA_Vladimir19",
+"traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Jazz19_2&DA_RnB19_1&DA_Virtuosos19_2",
+"score": 56.417,
+"avg": 5.7503,
+"count": 793,
+"star_trait_extra_count": 10
 }
 ],
 "9": [
 {
 "units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Mel19&DA_Nasus19&DA_Smeech19&DA_Thresh19&DA_Vladimir19",
 "traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Jazz19_2&DA_RnB19_1&DA_Virtuosos19_2",
-"score": 150.805,
-"avg": 4.0978,
-"count": 17178,
-"star_trait_extra_count": 32
+"score": 151.121,
+"avg": 4.1029,
+"count": 17285,
+"star_trait_extra_count": 33
+},
+{
+"units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Mel19&DA_Nasus19&DA_Smeech19&DA_Thresh19&DA_Vladimir19",
+"traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Jazz19_2&DA_Mosher19_1&DA_RnB19_1&DA_Virtuosos19_2",
+"score": 147.687,
+"avg": 2.5858,
+"count": 16010,
+"star_trait_extra_count": 269
 },
 {
 "units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Mel19&DA_Nasus19&DA_Smeech19&DA_Thresh19&DA_Vladimir19",
 "traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Hitmaker19_1&DA_Jazz19_2&DA_RnB19_1&DA_Virtuosos19_2",
-"score": 147.495,
-"avg": 2.6957,
-"count": 15953,
-"star_trait_extra_count": 202
+"score": 147.664,
+"avg": 2.6937,
+"count": 16002,
+"star_trait_extra_count": 197
 }
 ],
 "10": [
 {
 "units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Mel19&DA_Nasus19&DA_Rell19&DA_Smeech19&DA_Thresh19&DA_Vladimir19",
 "traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Hitmaker19_1&DA_Jazz19_2&DA_Rell19_UniqueTrait_1&DA_RnB19_2&DA_Virtuosos19_2",
-"score": 74.648,
-"avg": 1.802,
-"count": 1596,
+"score": 74.705,
+"avg": 1.8005,
+"count": 1599,
 "star_trait_extra_count": 28
 },
 {
 "units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Mel19&DA_Nasus19&DA_Rell19&DA_Smeech19&DA_Thresh19&DA_Vladimir19",
 "traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Jazz19_2&DA_Mosher19_1&DA_Rell19_UniqueTrait_1&DA_RnB19_2&DA_Virtuosos19_2",
-"score": 73.257,
-"avg": 1.7585,
-"count": 1499,
-"star_trait_extra_count": 35
+"score": 73.433,
+"avg": 1.7656,
+"count": 1510,
+"star_trait_extra_count": 36
+},
+{
+"units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Mel19&DA_MissFortune19&DA_Nasus19&DA_Smeech19&DA_Thresh19&DA_Vladimir19",
+"traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Hitmaker19_1&DA_Jazz19_2&DA_MissFortune19_UniqueTrait_1&DA_Mosher19_1&DA_RnB19_1&DA_Virtuosos19_2",
+"score": 71.679,
+"avg": 1.6852,
+"count": 1404,
+"star_trait_extra_count": 57
 }
 ],
 "11": [
 {
 "units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Mel19&DA_MissFortune19&DA_Nasus19&DA_Rell19&DA_Smeech19&DA_Thresh19&DA_Vladimir19",
 "traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Hitmaker19_1&DA_Jazz19_2&DA_MissFortune19_UniqueTrait_1&DA_Rell19_UniqueTrait_1&DA_RnB19_2&DA_Virtuosos19_2",
-"score": 28.238,
-"avg": 1.6066,
-"count": 61,
+"score": 28.382,
+"avg": 1.629,
+"count": 62,
 "star_trait_extra_count": 7
 },
 {
 "units_list": "DA_Galio19&DA_Jhin19&DA_KSante19&DA_Lucian19&DA_Mel19&DA_MissFortune19&DA_Nasus19&DA_Rell19&DA_Smeech19&DA_Thresh19&DA_Vladimir19",
 "traits_list": "DA_Arcanist19_1&DA_Bodyguard19_1&DA_Encore19_1&DA_Frontman19_1&DA_Heartsteel19_1&DA_Hitmaker19_1&DA_Jazz19_2&DA_MissFortune19_UniqueTrait_1&DA_Mosher19_1&DA_Rell19_UniqueTrait_1&DA_RnB19_2&DA_Virtuosos19_2",
-"score": 24.88,
-"avg": 1.475,
-"count": 40
+"score": 24.697,
+"avg": 1.4872,
+"count": 39
 }
 ]
 },
@@ -629,6 +660,502 @@
 }
 ]
 }
+],
+"rerolls": {
+"1": {
+"rerolls": -17786,
+"matches": 18684,
+"count": 17797
+},
+"2": {
+"rerolls": -4,
+"matches": 368,
+"count": 372
+},
+"3": {
+"rerolls": -102,
+"matches": 10537,
+"count": 16252
+},
+"4": {
+"rerolls": 1315,
+"matches": 18824,
+"count": 54080
+},
+"5": {
+"rerolls": 2308,
+"matches": 18362,
+"count": 55327
+},
+"6": {
+"rerolls": 4824,
+"matches": 19045,
+"count": 51338
+},
+"7": {
+"rerolls": 6658,
+"matches": 19042,
+"count": 50499
+},
+"8": {
+"rerolls": 368178,
+"matches": 19085,
+"count": 128031
+},
+"9": {
+"rerolls": 175334,
+"matches": 13087,
+"count": 60048
+},
+"10": {
+"rerolls": 20910,
+"matches": 2389,
+"count": 6941
+},
+"-1": {
+"rerolls": -130,
+"matches": 148,
+"count": 150
+}
+},
+"positioning": {
+"units": {
+"DA_Thresh19": {
+"unit": "DA_Thresh19",
+"positions": [
+{
+"cell": "cell_25",
+"count": 259930
+},
+{
+"cell": "cell_26",
+"count": 110712
+},
+{
+"cell": "cell_24",
+"count": 27958
+},
+{
+"cell": "cell_27",
+"count": 18078
+},
+{
+"cell": "cell_23",
+"count": 4385
+},
+{
+"cell": "cell_11",
+"count": 3176
+}
 ]
+},
+"DA_Jhin19": {
+"unit": "DA_Jhin19",
+"positions": [
+{
+"cell": "cell_7",
+"count": 222693
+},
+{
+"cell": "cell_1",
+"count": 169562
+},
+{
+"cell": "cell_6",
+"count": 3586
+},
+{
+"cell": "cell_2",
+"count": 3017
+},
+{
+"cell": "cell_3",
+"count": 1108
+},
+{
+"cell": "cell_5",
+"count": 998
+}
+]
+},
+"DA_Vladimir19": {
+"unit": "DA_Vladimir19",
+"positions": [
+{
+"cell": "cell_11",
+"count": 141206
+},
+{
+"cell": "cell_12",
+"count": 54466
+},
+{
+"cell": "cell_18",
+"count": 28828
+},
+{
+"cell": "cell_10",
+"count": 25791
+},
+{
+"cell": "cell_17",
+"count": 22907
+},
+{
+"cell": "cell_13",
+"count": 16635
+}
+]
+},
+"DA_Lucian19": {
+"unit": "DA_Lucian19",
+"positions": [
+{
+"cell": "cell_1",
+"count": 130810
+},
+{
+"cell": "cell_7",
+"count": 80325
+},
+{
+"cell": "cell_3",
+"count": 47370
+},
+{
+"cell": "cell_5",
+"count": 43138
+},
+{
+"cell": "cell_2",
+"count": 32782
+},
+{
+"cell": "cell_4",
+"count": 29424
+}
+]
+},
+"DA_Mel19": {
+"unit": "DA_Mel19",
+"positions": [
+{
+"cell": "cell_5",
+"count": 70304
+},
+{
+"cell": "cell_2",
+"count": 66693
+},
+{
+"cell": "cell_6",
+"count": 63371
+},
+{
+"cell": "cell_3",
+"count": 54108
+},
+{
+"cell": "cell_4",
+"count": 49343
+},
+{
+"cell": "cell_1",
+"count": 30600
+}
+]
+},
+"DA_Galio19": {
+"unit": "DA_Galio19",
+"positions": [
+{
+"cell": "cell_12",
+"count": 60003
+},
+{
+"cell": "cell_10",
+"count": 44162
+},
+{
+"cell": "cell_24",
+"count": 33112
+},
+{
+"cell": "cell_11",
+"count": 26911
+},
+{
+"cell": "cell_26",
+"count": 26167
+},
+{
+"cell": "cell_13",
+"count": 25956
+}
+]
+},
+"DA_Nasus19": {
+"unit": "DA_Nasus19",
+"positions": [
+{
+"cell": "cell_24",
+"count": 53286
+},
+{
+"cell": "cell_10",
+"count": 50191
+},
+{
+"cell": "cell_12",
+"count": 39717
+},
+{
+"cell": "cell_25",
+"count": 37198
+},
+{
+"cell": "cell_26",
+"count": 33863
+},
+{
+"cell": "cell_11",
+"count": 30765
+}
+]
+},
+"DA_KSante19": {
+"unit": "DA_KSante19",
+"positions": [
+{
+"cell": "cell_10",
+"count": 48114
+},
+{
+"cell": "cell_12",
+"count": 36184
+},
+{
+"cell": "cell_24",
+"count": 34784
+},
+{
+"cell": "cell_26",
+"count": 29468
+},
+{
+"cell": "cell_25",
+"count": 29331
+},
+{
+"cell": "cell_9",
+"count": 25920
+}
+]
+},
+"DA_Smeech19": {
+"unit": "DA_Smeech19",
+"positions": [
+{
+"cell": "cell_6",
+"count": 19437
+},
+{
+"cell": "cell_14",
+"count": 11693
+},
+{
+"cell": "cell_2",
+"count": 6818
+},
+{
+"cell": "cell_8",
+"count": 6101
+},
+{
+"cell": "cell_5",
+"count": 5418
+},
+{
+"cell": "cell_13",
+"count": 4391
+}
+]
+},
+"DA_Samira19": {
+"unit": "DA_Samira19",
+"positions": [
+{
+"cell": "cell_1",
+"count": 18007
+},
+{
+"cell": "cell_7",
+"count": 14115
+},
+{
+"cell": "cell_2",
+"count": 8265
+},
+{
+"cell": "cell_6",
+"count": 6182
+},
+{
+"cell": "cell_3",
+"count": 5134
+},
+{
+"cell": "cell_5",
+"count": 4136
+}
+]
+},
+"DA_RenataGlasc19": {
+"unit": "DA_RenataGlasc19",
+"positions": [
+{
+"cell": "cell_2",
+"count": 17376
+},
+{
+"cell": "cell_6",
+"count": 12129
+},
+{
+"cell": "cell_1",
+"count": 11693
+},
+{
+"cell": "cell_3",
+"count": 8278
+},
+{
+"cell": "cell_7",
+"count": 8265
+},
+{
+"cell": "cell_5",
+"count": 7227
+}
+]
+},
+"DA_Katarina19": {
+"unit": "DA_Katarina19",
+"positions": [
+{
+"cell": "cell_10",
+"count": 4476
+},
+{
+"cell": "cell_9",
+"count": 4186
+},
+{
+"cell": "cell_11",
+"count": 3547
+},
+{
+"cell": "cell_12",
+"count": 3034
+},
+{
+"cell": "cell_13",
+"count": 2897
+},
+{
+"cell": "cell_14",
+"count": 2824
+}
+]
+},
+"DA_MissFortune19": {
+"unit": "DA_MissFortune19",
+"positions": [
+{
+"cell": "cell_1",
+"count": 3859
+},
+{
+"cell": "cell_7",
+"count": 3257
+},
+{
+"cell": "cell_6",
+"count": 3062
+},
+{
+"cell": "cell_2",
+"count": 3021
+},
+{
+"cell": "cell_3",
+"count": 2920
+},
+{
+"cell": "cell_5",
+"count": 2492
+}
+]
+},
+"DA_Rell19": {
+"unit": "DA_Rell19",
+"positions": [
+{
+"cell": "cell_25",
+"count": 1567
+},
+{
+"cell": "cell_26",
+"count": 1492
+},
+{
+"cell": "cell_24",
+"count": 1356
+},
+{
+"cell": "cell_13",
+"count": 1311
+},
+{
+"cell": "cell_9",
+"count": 1167
+},
+{
+"cell": "cell_23",
+"count": 1155
+}
+]
+},
+"DA_Kennen19": {
+"unit": "DA_Kennen19",
+"positions": [
+{
+"cell": "cell_10",
+"count": 637
+},
+{
+"cell": "cell_11",
+"count": 629
+},
+{
+"cell": "cell_12",
+"count": 603
+},
+{
+"cell": "cell_24",
+"count": 575
+},
+{
+"cell": "cell_25",
+"count": 547
+},
+{
+"cell": "cell_26",
+"count": 462
+}
+]
+}
+}
+}
 }
 }

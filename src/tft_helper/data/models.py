@@ -35,6 +35,19 @@ class Unit:
     cost: int
     traits: tuple[str, ...] = ()   # 羁绊 id
     role: str = ""                 # 定位，如“魔法坦克”
+    code: str = ""                 # 阵容代码里的编号（3 位十六进制，如 "432"）
+    unlock: str = ""               # 要解锁才会出现在商店的英雄：解锁条件；普通英雄是空
+    unlock_level: int = 0          # 解锁条件要求的等级（没有要求是 0）
+    range: int = 0                 # 攻击距离（格），近战是 1
+
+    @property
+    def unlockable(self) -> bool:
+        return bool(self.unlock)
+
+    @property
+    def short_name(self) -> str:
+        """头像下面放得下的名字：烈娜塔·戈拉斯克 → 烈娜塔。"""
+        return self.name.split("·")[0].strip() or self.name
 
 
 @dataclass(frozen=True)
@@ -164,7 +177,9 @@ class Board:
     level: int
     units: tuple[str, ...]
     count: int
-    avg: float
+    avg: float                   # 用这套时的平均名次
+    win: float | None = None     # 前期过渡：用这套时的回合胜率（MetaTFT 的 Round Win Rate）
+    early: bool = False          # True = 前期过渡（4~7 级时场上的），False = 最终停在这一级时的阵容
 
 
 @dataclass
@@ -173,8 +188,34 @@ class CompDetail:
 
     comp_id: str
     level_timings: tuple[tuple[int, str], ...] = ()   # (等级, 阶段)，如 (8, "4-2")
-    early_boards: tuple[Board, ...] = ()               # 前期过渡（4~6 级）
-    boards: tuple[Board, ...] = ()                     # 7 级以后每个等级最好的一套
+    early_boards: tuple[Board, ...] = ()               # 前期过渡：4~7 级时最常见的阵容，每级两套
+    boards: tuple[Board, ...] = ()                     # 最终停在 7~11 级时的阵容，每级三套（和网页一样）
     builds: tuple[UnitBuild, ...] = ()
-    three_star_rates: dict[str, float] = field(default_factory=dict)   # 英雄 → 三星的比例
-    final_levels: tuple[tuple[int, float], ...] = ()   # (最终等级, 比例)
+    star_rates: dict[str, dict[int, float]] = field(default_factory=dict)   # 英雄 → {星级: 比例}
+    final_levels: tuple[tuple[int, float], ...] = ()   # (最终等级, 比例)，比例大的在前
+    rolls: tuple[tuple[int, float], ...] = ()          # (等级, 在这一级平均搜几次牌)
+    positions: dict[str, tuple[tuple[int, float], ...]] = field(default_factory=dict)   # 英雄 → ((格子, 比例), …)
+
+    @property
+    def three_star_rates(self) -> dict[str, float]:
+        return {u: r.get(3, 0.0) for u, r in self.star_rates.items()}
+
+    def usual_star(self, unit: str) -> int:
+        """这个英雄在这个阵容里最常见是几星（没有数据时 0）。"""
+        rates = self.star_rates.get(unit)
+        return max(rates, key=lambda k: rates[k]) if rates else 0
+
+    def rolls_at(self, level: int) -> float:
+        return dict(self.rolls).get(level, 0.0)
+
+    def roll_level(self) -> int | None:
+        """搜牌最多的等级（速 8 是 8，6 级赌狗是 6）。"""
+        best = max(self.rolls, key=lambda x: x[1], default=None)
+        return best[0] if best and best[1] >= 1 else None
+
+    def boards_at(self, level: int) -> list[Board]:
+        """这一级的阵容：前期过渡在前，然后是最终停在这一级的。"""
+        return [b for b in self.early_boards if b.level == level] + [b for b in self.boards if b.level == level]
+
+    def levels(self, min_count: int = 0) -> list[int]:
+        return sorted({b.level for b in self.early_boards + self.boards if b.count >= min_count})

@@ -3,6 +3,7 @@
 - 升级节奏的中文说明（Fast 8 / lvl 6 / Standard）
 - 手里的散件能合成什么、合成后适合哪些阵容
 - 按英雄 / 羁绊名字找阵容（“我已经有锤石和烬了，玩什么？”）
+- 站位（每个英雄放哪一格）、阵容代码（复制进游戏的阵容规划器）
 """
 
 from __future__ import annotations
@@ -10,9 +11,9 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass
-from typing import Iterable, Mapping
+from typing import Iterable, Mapping, Sequence
 
-from tft_helper.data.models import Comp, Item, ItemStat
+from tft_helper.data.models import Comp, CompDetail, Item, ItemStat
 from tft_helper.data.snapshot import Snapshot
 
 
@@ -155,3 +156,97 @@ def search_comps(snapshot: Snapshot, query: str, comps: list[Comp] | None = None
             out.append(CompMatch(comp, score, tuple(hits)))
     out.sort(key=lambda m: (-m.score, m.comp.avg))
     return out
+
+
+# ---------------------------------------------------------------------------
+# 站位
+# ---------------------------------------------------------------------------
+
+# 棋盘 4 排 × 7 格。格子编号和 MetaTFT 一样：1~7 是最后一排（离对手最远），22~28 是第一排，每排从左往右
+ROWS, COLS = 4, 7
+# 没有站位数据时：近战从第一排中间往两边放，远程从最后一排两个角往中间放
+_FRONT_ORDER = (25, 24, 26, 23, 27, 22, 28)
+_BACK_ORDER = (1, 7, 2, 6, 3, 5, 4)
+
+
+def cell_row_col(cell: int) -> tuple[int, int]:
+    """格子 → (第几排, 第几格)，都从 0 数；第 0 排是第一排（最靠前）。"""
+    return ROWS - 1 - (cell - 1) // COLS, (cell - 1) % COLS
+
+
+def place_units(units: Sequence[str], positions: Mapping[str, Sequence[tuple[int, float]]],
+                ranges: Mapping[str, int] | None = None) -> dict[str, int]:
+    """给一套阵容排站位：每个英雄放到它在这个阵容里最常站的空格子。
+
+    和 MetaTFT 网页的站位图一致：站位最固定的英雄先挑（比例越高越先），被占了就挑下一个常站的格子。
+    没有数据的英雄按攻击距离放：近战第一排、远程最后一排。
+    """
+    ranges = ranges or {}
+    taken: dict[int, str] = {}
+    out: dict[str, int] = {}
+    known = [u for u in dict.fromkeys(units) if positions.get(u)]
+    known.sort(key=lambda u: -positions[u][0][1])
+    for unit in known:
+        for cell, _share in positions[unit]:
+            if cell not in taken:
+                taken[cell] = unit
+                out[unit] = cell
+                break
+    for unit in dict.fromkeys(units):
+        if unit in out:
+            continue
+        order = _BACK_ORDER if ranges.get(unit, 1) >= 3 else _FRONT_ORDER
+        free = [c for c in order if c not in taken] or [c for c in range(1, ROWS * COLS + 1) if c not in taken]
+        if free:
+            taken[free[0]] = unit
+            out[unit] = free[0]
+    return out
+
+
+def by_cost(snapshot: Snapshot, units: Iterable[str]) -> list[str]:
+    """按费用从低到高（同费用按名字），MetaTFT 网页各等级阵容的排法。"""
+    return sorted(dict.fromkeys(units), key=lambda u: (snapshot.unit_cost(u), snapshot.name(u)))
+
+
+def board_positions(snapshot: Snapshot, detail: CompDetail, units: Sequence[str]) -> dict[str, int]:
+    ranges = {u: snapshot.units[u].range for u in units if u in snapshot.units}
+    return place_units(units, detail.positions, ranges)
+
+
+# ---------------------------------------------------------------------------
+# 阵容代码
+# ---------------------------------------------------------------------------
+
+TEAM_CODE_SLOTS = 10
+
+
+def team_code(snapshot: Snapshot, units: Iterable[str]) -> str | None:
+    """游戏阵容规划器（Team Planner）认的阵容代码，和 MetaTFT 网页“复制阵容代码”的格式一样：
+    "02" + 10 个英雄各 3 位十六进制编号（不够的用 000 补）+ 赛季，如 0243240843a…000TFTSet19。
+    一个能编码的英雄都没有时返回 None。"""
+    codes = []
+    for unit in dict.fromkeys(units):
+        info = snapshot.units.get(unit)
+        if info and info.code:
+            codes.append(info.code)
+    if not codes or not snapshot.tft_set:
+        return None
+    codes = codes[:TEAM_CODE_SLOTS]
+    return "02" + "".join(codes) + "000" * (TEAM_CODE_SLOTS - len(codes)) + snapshot.tft_set
+
+
+# ---------------------------------------------------------------------------
+# 要解锁的英雄
+# ---------------------------------------------------------------------------
+
+def unlock_text(snapshot: Snapshot, unit_id: str) -> str:
+    """要解锁的英雄的解锁条件（带等级要求）；普通英雄返回空。"""
+    unit = snapshot.units.get(unit_id)
+    if unit is None or not unit.unlock:
+        return ""
+    return unit.unlock + (f"（{unit.unlock_level} 级起才算）" if unit.unlock_level else "")
+
+
+def unlockables(snapshot: Snapshot, units: Iterable[str]) -> list[tuple[str, str]]:
+    """一套阵容里要解锁的英雄和条件。"""
+    return [(u, unlock_text(snapshot, u)) for u in dict.fromkeys(units) if unlock_text(snapshot, u)]

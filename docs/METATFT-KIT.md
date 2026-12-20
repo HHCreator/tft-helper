@@ -5,11 +5,11 @@
 
 ```
 $ python tools/mtft.py comps --top 3
-MetaTFT Set 19 19.2b（排位，白金以上，近 3 天，4,225,408 个阵容样本）
+MetaTFT Set 19 19.2b（排位，铂金以上，近 3 天，4,346,960 个阵容样本）
 #  T  avg top4  win pick 节奏 名字 | 最终阵容
-1  S 4.17 55.8 15.8  7.3 速8   古典乐 锤石 [431004] | 锤石4 烬4 弗拉基米尔5 梅尔4 史密奇7 加里奥3 奎桑提3 内瑟斯2 卢锡安2
-2  S 4.17 57.9  9.4  3.2 6级D  主宰 艾希 [431000] | 艾希2★ 安妮2★ 璐璐2★ 塔里克1★ 扎克4 约里克4 辛德拉3 吉格斯1★
-3  S 4.20 56.3 13.4  5.0 6级D  非主流 奇亚娜 [431010] | 奇亚娜2★ 伊芙琳3★ 古拉加斯2★ 艾克3★ 格雷福斯4 奎桑提3 凯南1
+1  S 4.17 55.8 15.8  7.3 速8   古典乐 锤石 [431004] | 锤石4🔒 烬4 弗拉基米尔5🔒 梅尔4 史密奇7🔒 加里奥3 奎桑提3 内瑟斯2 卢锡安2
+2  S 4.17 58.0  9.4  3.2 6级D  主宰 艾希 [431000] | 艾希2★🔒 安妮2★ 璐璐2★🔒 塔里克1★ 扎克4🔒 约里克4 辛德拉3 吉格斯1★
+3  S 4.20 56.3 13.4  5.0 6级D  非主流 奇亚娜 [431010] | 奇亚娜2★ 伊芙琳3★🔒 古拉加斯2★ 艾克3★ 格雷福斯4 奎桑提3 凯南1
 ```
 
 ## 在哪里运行
@@ -38,11 +38,11 @@ Windows `%LOCALAPPDATA%\tft-helper\kit-cache`）。加 `--fresh` 重新下载。
 
 | 命令 | 内容 |
 | --- | --- |
-| `comps [--top 10] [--tier SA] [--all]` | 阵容榜：档位、平均名次、前四率、吃鸡率、选取率、升级节奏、最终阵容（数字=费用，★=常追三星）。`--all` 包括选取率 < 0.2% 的冷门阵容 |
+| `comps [--top 10] [--tier SA] [--all]` | 阵容榜：档位、平均名次、前四率、吃鸡率、选取率、升级节奏、最终阵容（数字=费用，★=常追三星，🔒=要先解锁）。`--all` 包括选取率 < 0.2% 的冷门阵容 |
 | `comps -q 锤石 烬` | 含这些英雄 / 羁绊的阵容，命中多的在前 |
-| `comp 锤石` / `comp 431004` / `comp #2` | 一个阵容：数据、升级节奏说明、阵容、羁绊（数字=这一档要几个人）、主 C 出装、常出装备、推荐海克斯 |
-| `comp 锤石 --detail` | 再下载详情：每级在哪个阶段升、最后停在几级、前期过渡、各等级成型阵容、每人最常见的两套出装、三星率 |
-| `unit 烬` | 英雄：费用、羁绊、定位、上场平均名次、常出装备、出现在哪些阵容 |
+| `comp 锤石` / `comp 431004` / `comp #2` | 一个阵容：数据、升级节奏说明、阵容、羁绊（数字=这一档要几个人）、**阵容代码**、要解锁的英雄和条件、主 C 出装、常出装备、推荐海克斯 |
+| `comp 锤石 --detail` | 再下载详情：每级在哪个阶段升、**每级平均搜牌次数**、最后停在几级、前期过渡（带回合胜率）、各等级成型阵容（每级前三套，带阵容代码）、**站位**（每排谁站第几格）、每人最常见的两套出装、三星率 |
+| `unit 烬` | 英雄：费用、羁绊、定位、要不要解锁（条件）、上场平均名次、常出装备、出现在哪些阵容 |
 | `item 无尽之刃` / `item 暴风大剑` | 装备：合成、说明、平均名次、谁带、哪些阵容要；散件列出能合成什么 |
 | `craft 暴风大剑 拳套 拳套` | 这些散件能合成什么、适合哪些阵容（小窗“装备”页同样的算法） |
 | `augs [--tier S] [--rarity 金] [-q 金币]` | 海克斯强度榜（MetaTFT 人工整理） |
@@ -50,7 +50,9 @@ Windows `%LOCALAPPDATA%\tft-helper\kit-cache`）。加 `--fresh` 重新下载。
 | `find 纹章 [--type item]` | 按名字找 id |
 | `raw <接口> [--pick a.b.0] [--full]` | 原始接口；默认只列结构和每个键的大小，`--pick` 往下走 |
 
-通用参数：`--json` 输出 JSON，`--top N`，`--lang en_us` 英文名字，`--fresh`。
+通用参数：`--json` 输出 JSON，`--top N`，`--lang en_us` 英文名字，`--fresh`，
+`--rank` 段位（默认 `铂金+`，和网页默认一样；也可以写 `钻石+`、`大师以上`、`全部`、`王者,宗师`、`MASTER,GRANDMASTER`）。
+段位只影响阵容统计（平均名次、前四、选取率、档位），见下面“段位”。
 
 ## 数据接口
 
@@ -62,14 +64,36 @@ Windows `%LOCALAPPDATA%\tft-helper\kit-cache`）。加 `--fresh` 重新下载。
 | `api-hc.metatft.com/tft-comps-api/comps_data?queue=1100`（`comps_data`） | `results.data`：`tft_set`（TFTSet19）、`cluster_id`（这一版聚类的编号，如 431）、`cluster_details`（阵容 id → `units_string` 最终阵容、`traits_string` 羁绊和档位 `DA_Jazz19_2`、`name` 名字（羁绊+英雄，网页上的“Classical Thresh”）、`stars` 常追三星、`builds` 主 C 出装、`top_itemNames`、`levelling`） |
 | `.../comps_stats?queue=1100&patch=current&days=3&rank=…&permit_filter_adjustment=true`（`comps_stats`） | 每个阵容的名次分布 `places`：前 8 个是第 1~8 名的盘数，第 9 个是总数；`cluster: ""` 那行的 `places[0]` 是全部样本数。平均名次、前四率、吃鸡率、选取率都从这里算（网页上的 Pick Rate 0.58 = 选取率 7.3% × 8 人） |
 | `.../comp_augment_tiers?cluster_id=431`（`comp_augment_tiers`） | 每个阵容推荐的海克斯（S/A），MetaTFT 人工整理，不是每个阵容都有 |
-| `.../comp_details?comp=431004&cluster_id=431`（`comp_details`） | 单个阵容约 300 KB：`levels` 每级在哪个阶段升、`final_levels`、`early_options`（4~7 级过渡阵容）、`options`（各等级成型阵容）、`builds`、`unit_stats`（星级分布）、`positioning`（站位）、`counters`、`itemNames` 等 |
+| `.../comp_details?comp=431004&cluster_id=431`（`comp_details`） | 单个阵容约 300 KB：`levels` 每级在哪个阶段升、`final_levels`、`early_options`（4~7 级过渡阵容，`win` 回合胜率）、`options`（各等级成型阵容，网页每级显示 `score` 前三套）、`builds`、`unit_stats`（星级分布）、`rerolls`（见下）、`positioning`（站位，见下）、`counters`、`itemNames` 等 |
 | `.../unit_items_processed`（`unit_items`） | `units`：每个英雄的平均名次、选取率、常出装备；`itemNames`：每件装备的平均名次和最常带它的英雄 |
 | `api-hc.metatft.com/tft-stat-api/augments_tiers`（`augment_tiers`） | 海克斯强度榜 `content.content.tierList`（label + id 列表）。原始数据里还有整理者的账号信息，程序不保留 |
 | `.../tft-stat-api/patch`（`patch`） | 当前版本 `19.2` + `b` |
-| `data.metatft.com/lookups/TFTSet19_latest_zh_cn.json`（`lookup`） | 英雄（费用、羁绊、定位）、羁绊（各档人数 `effects[].minUnits`）、装备（`composition` 合成用的散件）、海克斯（品质 `rarity`、说明）的中文名字。说明里的数值是 `<TFTCurveTable row="…"/>`，按同一条目的 `curveValues` 换成数字（`tft_helper/data/text.py`）。也有 `en_us` |
+| `data.metatft.com/lookups/TFTSet19_latest_zh_cn.json`（`lookup`） | 英雄（费用、羁绊、定位、`stats.range` 射程、`code` 阵容代码里的编号、`unlock` 解锁条件）、羁绊（各档人数 `effects[].minUnits`）、装备（`composition` 合成用的散件）、海克斯（品质 `rarity`、说明）的中文名字。说明里的数值是 `<TFTCurveTable row="…"/>`，按同一条目的 `curveValues` 换成数字（`tft_helper/data/text.py`）。也有 `en_us` |
+| `cdn.metatft.com/cdn-cgi/image/width=64,height=64,format=png/https://cdn.metatft.com/file/metatft/champions/da_thresh19.png` | 英雄头像（apiName 小写；64×64 约 4 KB，去掉前面的 `cdn-cgi/image/...` 是 128×128 原图约 23 KB）。网页用的是 `width=48` |
 
 id 都是 MetaTFT 的 apiName：英雄 `DA_Thresh19`，羁绊 `DA_Virtuosos19`，装备 `DA_InfinityEdge`，散件 `DA_Component_BFSword`，海克斯 `DA_Expedition`。
 换赛季时 `tft_set`、`cluster_id` 和 id 的写法都会变，程序都是从 `comps_data` 读出来的，不写死。
 
 网页上能切换的筛选（分段、天数、版本、匹配/排位）对应 `comps_stats` 的 `rank`、`days`、`patch` 和 `queue`（1100 排位，1090 匹配，1130 狂暴，1160 双人）；
 `MetaTftClient(ranks=…, days=…, queue=…)` 可以改。
+
+### 段位
+
+网页的段位筛选是一排勾选框（Unknown、Iron … Challenger），默认勾铂金以上，请求里是按字母排的
+`rank=CHALLENGER,DIAMOND,EMERALD,GRANDMASTER,MASTER,PLATINUM`。2026-12-20 试过：**只有 `comps_stats` 认 `rank`**，
+`comps_data`、`comp_details`、`comp_augment_tiers`、`unit_items_processed`、`augments_tiers` 带不带 `rank` 返回的都一样，
+网页展开阵容时也只请求 `comp_details?comp=…&cluster_id=…`。所以换段位只用重新下载 `comps_stats`（几 KB）。
+选的段位样本太少时服务器会自动放宽（`permit_filter_adjustment=true`），返回里的 `filter_adjustment.override_applied`、`new_rank_filter` 说明实际用了哪些段位。
+
+### 每级搜牌、站位
+
+- `rerolls`：`{等级: {rerolls, matches, count}}`，**平均搜牌次数 = rerolls / matches**（网页 Levelling 里每级下面的数字，只显示 ≥ 1 的，最多的加粗）。
+- `positioning.units[英雄].positions`：`[{cell: "cell_N", count}]`。格子编号 1~28，4 排 × 7 格：1~7 是最后一排、22~28 是第一排（靠近对手），
+  同一排从左到右是 `(N-1) % 7`。网页把第一排画在最上面，从上往下第 2、4 排往右错半格。
+  网页的摆法（对照两个阵容完全一致）：每个英雄放在它最常站、还空着的格子，最常站格子占比越高的英雄越先挑（`advisor.place_units`）。
+
+### 阵容代码
+
+网页每个阵容和每一级的阵容都有 Copy Team Code，复制的是 `"02" + 10 个英雄的 code（3 位十六进制，不足补 "000"）+ tft_set`，
+例如古典乐锤石 `0243240843a41942a40041141544a000TFTSet19`。游戏里打开阵容规划器粘贴就能导入（14.22 版本更新说明里加的功能）。
+`advisor.team_code()` 按同样的格式拼。

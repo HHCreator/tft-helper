@@ -67,3 +67,77 @@ def test_find_exact_first(snap):
     assert hits[0] == ("unit", "DA_Thresh19", "锤石")
     assert advisor.find(snap, "无尽", ("item",))[0][2] == "无尽之刃"
     assert advisor.find(snap, "") == []
+
+
+# ---------------------------------------------------------------------------
+# 站位、阵容代码、要解锁的英雄
+# ---------------------------------------------------------------------------
+
+def _detail(name):
+    from tft_fake import load
+    from tft_helper.data.snapshot import parse_comp_detail
+
+    return parse_comp_detail(load(f"comp_details_{name}"), name)
+
+
+def _layout(snap, cells):
+    """{英雄名字: (第几排, 第几格)}，第 0 排是第一排。"""
+    return {snap.name(u): advisor.cell_row_col(c) for u, c in cells.items()}
+
+
+def test_positions_match_metatft_board_for_fast8(snap):
+    # 2026-12-20 网页“古典乐 锤石”的站位图：第一排 内瑟斯 锤石；第三排 奎桑提 弗拉基米尔 加里奥；
+    # 最后一排 卢锡安（最左）梅尔 史密奇 烬（最右）
+    cells = advisor.board_positions(snap, _detail("431004"), snap.comp("431004").units)
+    assert _layout(snap, cells) == {
+        "内瑟斯": (0, 2), "锤石": (0, 3),
+        "奎桑提": (2, 2), "弗拉基米尔": (2, 3), "加里奥": (2, 4),
+        "卢锡安": (3, 0), "梅尔": (3, 4), "史密奇": (3, 5), "烬": (3, 6),
+    }
+    assert len(set(cells.values())) == len(cells)
+
+
+def test_positions_match_metatft_board_for_reroll(snap):
+    # 网页“主宰 艾希”：扎克最常站的两格被约里克、塔里克先占了（他们站位更固定），扎克去第三常站的格子
+    cells = advisor.board_positions(snap, _detail("431000"), snap.comp("431000").units)
+    assert _layout(snap, cells) == {
+        "安妮": (0, 3),
+        "约里克": (1, 0), "塔里克": (1, 1),
+        "辛德拉": (2, 0), "扎克": (2, 2),
+        "艾希": (3, 0), "璐璐": (3, 1), "吉格斯": (3, 6),
+    }
+
+
+def test_place_units_without_data_uses_range():
+    cells = advisor.place_units(["melee", "ranged", "melee2"], {}, {"melee": 1, "ranged": 5, "melee2": 2})
+    assert cells == {"melee": 25, "ranged": 1, "melee2": 24}
+    # 有数据的先挑，没数据的避开已经占了的格子
+    cells = advisor.place_units(["a", "b"], {"a": ((25, 0.9),)}, {"b": 1})
+    assert cells == {"a": 25, "b": 24}
+
+
+def test_team_code_matches_metatft_format(snap):
+    comp = snap.comp("431004")
+    code = advisor.team_code(snap, comp.units)
+    # 网页“复制阵容代码”给的是 0243240843a41942a40041141544a000TFTSet19（同一套英雄，顺序不影响游戏里粘贴）
+    assert code.startswith("02") and code.endswith("TFTSet19")
+    body = code[2:-len("TFTSet19")]
+    assert len(body) == 30
+    slots = [body[i:i + 3] for i in range(0, 30, 3)]
+    assert sorted(slots) == sorted(["432", "408", "43a", "419", "42a", "400", "411", "415", "44a", "000"])
+    assert slots[0] == snap.units[comp.units[0]].code
+    assert advisor.team_code(snap, ["DA_Thresh19"]) == "02432" + "000" * 9 + "TFTSet19"
+    assert advisor.team_code(snap, ["不存在"]) is None
+    # 超过 10 个只取前 10 个
+    many = [u for u in snap.units if snap.units[u].code][:12]
+    assert len(advisor.team_code(snap, many)) == 2 + 30 + len("TFTSet19")
+
+
+def test_unlockables_and_by_cost(snap):
+    notes = dict(advisor.unlockables(snap, snap.comp("431004").units))
+    assert set(notes) == {"DA_Thresh19", "DA_Vladimir19", "DA_Smeech19"}
+    assert notes["DA_Vladimir19"].endswith("（8 级起才算）")
+    assert advisor.unlock_text(snap, "DA_Jhin19") == ""
+    ordered = advisor.by_cost(snap, snap.comp("431004").units)
+    costs = [snap.unit_cost(u) for u in ordered]
+    assert costs == sorted(costs)

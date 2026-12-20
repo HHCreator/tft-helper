@@ -5,8 +5,9 @@ from __future__ import annotations
 import pytest
 
 from tft_fake import load, raw_data, snap  # noqa: F401  （snap 是 fixture）
+from tft_helper.data import ranks
 from tft_helper.data.models import comp_tier, pretty_id
-from tft_helper.data.snapshot import build_snapshot, parse_comp_detail
+from tft_helper.data.snapshot import build_snapshot, parse_comp_detail, restat
 from tft_helper.data.text import plain_text
 
 
@@ -108,11 +109,80 @@ def test_comp_detail():
     assert d.level_timings == ((5, "2-5"), (6, "3-2"), (7, "3-6"), (8, "4-2"), (9, "5-5"), (10, "7-1"))
     assert d.final_levels[0][0] == 9 and d.final_levels[0][1] == pytest.approx(0.52, abs=0.01)
     assert [b.level for b in d.early_boards] == [4, 4, 5, 5, 6, 6, 7, 7]
+    assert all(b.early and b.win is not None for b in d.early_boards)
     assert d.early_boards[0].count >= d.early_boards[1].count          # 每个等级最常见的在前
-    assert [b.level for b in d.boards] == [7, 8, 9, 10, 11]
+    assert d.early_boards[0].win == pytest.approx(0.4538)               # 回合胜率（网页 Lvl 4 写 45.3%）
     assert d.builds[0].unit == "DA_Thresh19" and d.builds[0].count == 48489
     assert all(len(b.items) == 3 for b in d.builds)
     assert d.three_star_rates["DA_Jhin19"] == pytest.approx(0.01, abs=0.005)
+    assert d.usual_star("DA_Thresh19") == 2
+
+
+def test_comp_detail_boards_top3_by_score_and_merged():
+    raw = load("comp_details_431004")
+    d = parse_comp_detail(raw, "431004")
+    assert {b.level for b in d.boards} == {7, 8, 9, 10, 11}
+    for level in (7, 8, 9, 10, 11):
+        boards = [b for b in d.boards if b.level == level]
+        assert 1 <= len(boards) <= 3
+        assert [b.avg for b in boards] == sorted(b.avg for b in boards)            # 和网页一样按平均名次排
+        assert len({frozenset(b.units) for b in boards}) == len(boards)          # 英雄一样的合成一套
+        top3 = sorted(raw["results"]["options"][str(level)], key=lambda r: -r["score"])[:3]
+        assert sum(b.count for b in boards) == sum(r["count"] for r in top3)
+    # 9 级前三套英雄完全一样（只差纹章），合成一套，名次按盘数加权
+    nine = [b for b in d.boards if b.level == 9]
+    rows = raw["results"]["options"]["9"]
+    assert len(nine) == 1
+    assert nine[0].avg == pytest.approx(sum(r["avg"] * r["count"] for r in rows) / sum(r["count"] for r in rows))
+    assert not nine[0].early and nine[0].win is None
+    assert [b.level for b in d.boards_at(7)] == [7, 7, 7, 7, 7]   # 前期过渡两套 + 停在 7 级的三套
+    assert d.boards_at(7)[0].early
+
+
+def test_comp_detail_rolls_and_positions():
+    d = parse_comp_detail(load("comp_details_431004"), "431004")
+    # 网页 Levelling：Lvl 8 ↻19.3、Lvl 9 ↻13.4、Lvl 10 ↻8.8
+    assert round(d.rolls_at(8), 1) == 19.3 and round(d.rolls_at(9), 1) == 13.4 and round(d.rolls_at(10), 1) == 8.8
+    assert d.rolls_at(1) == 0.0                 # 原始数据是负数，按 0 算
+    assert d.roll_level() == 8
+    assert d.positions["DA_Thresh19"][0][0] == 25
+    assert d.positions["DA_Thresh19"][0][1] == pytest.approx(0.61, abs=0.01)
+    assert sum(share for _cell, share in d.positions["DA_Jhin19"]) == pytest.approx(1.0)
+
+    reroll = parse_comp_detail(load("comp_details_431000"), "431000")
+    assert reroll.roll_level() == 6 and round(reroll.rolls_at(6), 1) == 57.1
+    assert reroll.levels(200)[0] == 4
+
+
+def test_units_have_planner_code_unlock_and_range(snap):
+    thresh = snap.units["DA_Thresh19"]
+    assert thresh.code == "432" and thresh.range == 1
+    assert thresh.unlockable and "古典乐" in thresh.unlock and thresh.unlock_level == 0
+    vlad = snap.units["DA_Vladimir19"]
+    assert vlad.unlock_level == 8 and "前两排" in vlad.unlock
+    jhin = snap.units["DA_Jhin19"]
+    assert not jhin.unlockable and jhin.unlock == "" and jhin.range >= 4
+    assert snap.short_name("DA_RenataGlasc19") == "烈娜塔"
+
+
+def test_restat_with_other_ranks(snap):
+    raw = raw_data()
+    stats = raw["comps_stats"]
+    # 让 431000 在新段位里名次差很多
+    for row in stats["results"]:
+        if row["cluster"] == "431000":
+            n = row["places"][8]
+            row["places"] = [0, 0, 0, 0, 0, 0, 0, n, n]
+    stats["filter_adjustment"] = {"override_applied": True, "original_rank_filter": "CHALLENGER",
+                                  "new_rank_filter": "CHALLENGER,GRANDMASTER"}
+    new = restat(snap, raw["comps_data"], stats, raw["comp_augment_tiers"], "CHALLENGER")
+    assert new.ranks == "CHALLENGER" and new.ranks_used == "CHALLENGER,GRANDMASTER"
+    ashe = new.comp("431000")
+    assert ashe.avg == pytest.approx(8.0) and ashe.tier == "D"
+    assert new.comps[-1].id == "431000"
+    assert new.units is snap.units and new.items is snap.items      # 其余数据照旧
+    assert snap.comp("431000").tier == "S"                          # 原来的不动
+    assert snap.ranks == ranks.DEFAULT_RANKS and snap.ranks_used == ""
 
 
 @pytest.mark.parametrize("avg, tier", [(4.17, "S"), (4.25, "A"), (4.49, "A"), (4.6, "B"), (4.8, "C"), (5.0, "D"), (6.2, "D")])

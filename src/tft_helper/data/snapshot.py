@@ -6,6 +6,7 @@ load_snapshot() 负责并行下载再调用 build_snapshot()。
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import time
 from collections import defaultdict
@@ -30,6 +31,7 @@ from tft_helper.data.models import (
     comp_tier,
     pretty_id,
 )
+from tft_helper.data.ranks import DEFAULT_RANKS
 from tft_helper.data.text import plain_text, strip_markup
 
 # 选取率低于这个的阵容默认不列（MetaTFT 网页默认也藏起冷门阵容；0.2% 时数量和网页差不多）
@@ -67,6 +69,8 @@ class Snapshot:
     item_stats: dict[str, ItemStat] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)               # 可选数据没下载到时的说明
     fetched_at: float = 0.0
+    ranks: str = DEFAULT_RANKS       # 名次统计用的段位（请求的）
+    ranks_used: str = ""             # 样本太少时 MetaTFT 会自动放宽，这是实际用的；和 ranks 一样时为空
 
     def name(self, api_name: str) -> str:
         for table in (self.units, self.traits, self.items, self.augments):
@@ -91,6 +95,10 @@ class Snapshot:
         unit = self.units.get(unit_id)
         return unit.cost if unit else 0
 
+    def short_name(self, unit_id: str) -> str:
+        unit = self.units.get(unit_id)
+        return unit.short_name if unit else pretty_id(unit_id)
+
 
 # ---------------------------------------------------------------------------
 # lookup：名字、费用、羁绊、合成
@@ -112,6 +120,12 @@ def _item_kind(raw: dict[str, Any]) -> str:
     return "other"
 
 
+def _planner_code(code: Any) -> str:
+    """阵容代码里每个英雄占 3 位十六进制；格式不对的当作没有。"""
+    text = str(code or "").strip().lower()
+    return text if re.fullmatch(r"[0-9a-f]{3}", text) and text != "000" else ""
+
+
 def parse_lookup(lookup: dict[str, Any]) -> tuple[dict[str, Unit], dict[str, Trait], dict[str, Item], dict[str, Augment]]:
     roles = lookup.get("roles") or {}
 
@@ -129,12 +143,17 @@ def parse_lookup(lookup: dict[str, Any]) -> tuple[dict[str, Unit], dict[str, Tra
         api = raw.get("apiName")
         if not api:
             continue
+        unlock = raw.get("unlock") or {}
         units[api] = Unit(
             api,
             strip_markup(raw.get("name")) or pretty_id(api),
             int(raw.get("cost") or 0),
             tuple(raw.get("traitApiNames") or ()),
             roles.get(raw.get("role") or "", ""),
+            code=_planner_code(raw.get("code")),
+            unlock=strip_markup(unlock.get("manual_conditions")) if unlock else "",
+            unlock_level=int(unlock.get("levelRequired") or 0) if unlock else 0,
+            range=int((raw.get("stats") or {}).get("range") or 0),
         )
 
     items: dict[str, Item] = {}
@@ -325,13 +344,29 @@ def _patch_label(patch: dict[str, Any] | None) -> str:
     return f"{patch.get('patch', '')}{patch.get('b_patch_version', '') or ''}"
 
 
+def _names(*tables: dict[str, Any]) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for table in tables:   # 后面的覆盖前面的：同名时优先英雄、羁绊
+        names.update({k: v.name for k, v in table.items()})
+    return names
+
+
+def ranks_used(comps_stats: dict[str, Any], requested: str) -> str:
+    """样本太少时 MetaTFT 自动放宽段位（filter_adjustment.override_applied），返回实际用的；没放宽返回空。"""
+    adjust = comps_stats.get("filter_adjustment") or {}
+    if adjust.get("override_applied") and adjust.get("new_rank_filter"):
+        used = str(adjust["new_rank_filter"])
+        return "" if set(used.split(",")) == set(requested.split(",")) else used
+    return ""
+
+
 def build_snapshot(raw: dict[str, Any], lang: str = "zh_cn") -> Snapshot:
-    """raw 的键：lookup、comps_data、comps_stats（必需）；comp_augment_tiers、augment_tiers、unit_items、patch（可选）。"""
+    """raw 的键：lookup、comps_data、comps_stats（必需）；comp_augment_tiers、augment_tiers、unit_items、patch、
+    ranks（可选，名次统计用的段位，默认铂金及以上）。"""
     lookup = raw["lookup"]
     units, traits, items, augments = parse_lookup(lookup)
-    names: dict[str, str] = {}
-    for table in (augments, items, units, traits):   # 后面的覆盖前面的：同名时优先英雄、羁绊
-        names.update({k: v.name for k, v in table.items()})
+    names = _names(augments, items, units, traits)
+    ranks = str(raw.get("ranks") or DEFAULT_RANKS)
 
     comps, total = parse_comps(raw["comps_data"], raw["comps_stats"], raw.get("comp_augment_tiers"), units, traits, names)
     tiers = parse_augment_tiers(raw.get("augment_tiers"))
@@ -359,11 +394,29 @@ def build_snapshot(raw: dict[str, Any], lang: str = "zh_cn") -> Snapshot:
         item_stats=item_stats,
         warnings=list(raw.get("warnings") or []),
         fetched_at=time.time(),
+        ranks=ranks,
+        ranks_used=ranks_used(raw["comps_stats"], ranks),
+    )
+
+
+def restat(snap: Snapshot, comps_data: dict[str, Any], comps_stats: dict[str, Any],
+           comp_augments: dict[str, Any] | None, ranks: str) -> Snapshot:
+    """换了段位：只用新的名次统计重算阵容（档位、平均名次、选取率），其余数据照旧。"""
+    names = _names(snap.augments, snap.items, snap.units, snap.traits)
+    comps, total = parse_comps(comps_data, comps_stats, comp_augments, snap.units, snap.traits, names)
+    return dataclasses.replace(
+        snap, comps=comps, total_boards=total, ranks=ranks, ranks_used=ranks_used(comps_stats, ranks),
+        fetched_at=time.time(),
     )
 
 
 def load_snapshot(client: MetaTftClient, lang: str = "zh_cn") -> Snapshot:
     """并行下载所有需要的数据（约 2 MB），整理成 Snapshot。必需的数据下载失败时抛 MetaTftError。"""
+    return build_snapshot(load_raw(client, lang), lang)
+
+
+def load_raw(client: MetaTftClient, lang: str = "zh_cn") -> dict[str, Any]:
+    """并行下载 build_snapshot() 要的原始数据。名次统计按 client.ranks 的段位。"""
     warnings: list[str] = []
     with ThreadPoolExecutor(max_workers=5) as pool:
         f_data = pool.submit(client.comps_data)
@@ -389,7 +442,8 @@ def load_snapshot(client: MetaTftClient, lang: str = "zh_cn") -> Snapshot:
             except MetaTftError as exc:
                 warnings.append(f"{key}：{exc}")
     raw["warnings"] = warnings
-    return build_snapshot(raw, lang)
+    raw["ranks"] = client.ranks
+    return raw
 
 
 # ---------------------------------------------------------------------------
@@ -398,6 +452,11 @@ def load_snapshot(client: MetaTftClient, lang: str = "zh_cn") -> Snapshot:
 
 def _units_of(text: str | None) -> tuple[str, ...]:
     return tuple(_split(text, "&"))
+
+
+def _cell(name: Any) -> int:
+    m = re.fullmatch(r"cell_(\d+)", str(name or ""))
+    return int(m.group(1)) if m else 0
 
 
 def parse_comp_detail(raw: dict[str, Any], comp_id: str) -> CompDetail:
@@ -410,17 +469,30 @@ def parse_comp_detail(raw: dict[str, Any], comp_id: str) -> CompDetail:
             timings.append((int(level), f"{stage}-{rnd}"))
     timings.sort()
 
+    # 前期过渡（网页的 Early）：每级按次数取前两套，带回合胜率
     early: list[Board] = []
     for level, rows in sorted((res.get("early_options") or {}).items(), key=lambda kv: int(kv[0])):
         for row in sorted(rows, key=lambda r: -int(r.get("count") or 0))[:2]:
-            early.append(Board(int(level), _units_of(row.get("unit_list")), int(row.get("count") or 0), float(row.get("avg") or 0)))
+            win = row.get("win")
+            early.append(Board(
+                int(level), _units_of(row.get("unit_list")), int(row.get("count") or 0), float(row.get("avg") or 0),
+                float(win) if win is not None else None, early=True,
+            ))
 
+    # 最终停在这一级的阵容（网页的 Lvl 7 / 8 / 9 / 10）：和网页一样按 score 取前三，再按平均名次排。
+    # 前三里英雄完全一样、只是羁绊不同（多了纹章）的合成一套，盘数相加、名次按盘数加权
     boards: list[Board] = []
     for level, rows in sorted((res.get("options") or {}).items(), key=lambda kv: int(kv[0])):
-        if not rows:
-            continue
-        best = max(rows, key=lambda r: float(r.get("score") or 0))
-        boards.append(Board(int(level), _units_of(best.get("units_list")), int(best.get("count") or 0), float(best.get("avg") or 0)))
+        merged: dict[frozenset[str], list[Any]] = {}
+        for row in sorted(rows, key=lambda r: -float(r.get("score") or 0))[:3]:
+            units = _units_of(row.get("units_list"))
+            count, avg = int(row.get("count") or 0), float(row.get("avg") or 0)
+            slot = merged.setdefault(frozenset(units), [units, 0, 0.0])
+            slot[1] += count
+            slot[2] += avg * count
+        for units, count, total_place in merged.values():
+            boards.append(Board(int(level), units, count, total_place / count if count else 0.0))
+    boards.sort(key=lambda b: (b.level, b.avg))
 
     by_unit: dict[str, list[UnitBuild]] = defaultdict(list)
     unit_total: dict[str, int] = {}
@@ -434,14 +506,34 @@ def parse_comp_detail(raw: dict[str, Any], comp_id: str) -> CompDetail:
         # 每个英雄最常见的两套（按次数，不按名次：名次最好的往往只有几十盘，带着神器、光明装备）
         builds.extend(sorted(by_unit[unit], key=lambda b: -b.count)[:2])
 
-    stars: dict[str, float] = {}
+    stars: dict[str, dict[int, float]] = {}
     for row in res.get("unit_stats") or []:
-        for tier in row.get("tiers") or []:
-            if tier.get("tier") == 3 and row.get("unit"):
-                stars[row["unit"]] = float(tier.get("pcnt") or 0)
+        if row.get("unit"):
+            stars[row["unit"]] = {
+                int(t["tier"]): float(t.get("pcnt") or 0) for t in row.get("tiers") or [] if t.get("tier") in (1, 2, 3, 4)
+            }
 
     finals = [(int(r["level"]), int(r.get("count") or 0)) for r in res.get("final_levels") or [] if str(r.get("level", "")).isdigit()]
     total = sum(c for _, c in finals) or 1
     final_levels = tuple(sorted(((lvl, c / total) for lvl, c in finals), key=lambda x: -x[1]))
 
-    return CompDetail(comp_id, tuple(timings), tuple(early), tuple(boards), tuple(builds), stars, final_levels)
+    # 每级平均搜牌次数 = 这一级的搜牌总数 / 局数（和网页的数字一致）。1~3 级的数是负的（算法副作用），按 0 算
+    rolls: list[tuple[int, float]] = []
+    for level, row in (res.get("rerolls") or {}).items():
+        if str(level).isdigit() and int(level) > 0 and int(row.get("matches") or 0) > 0:
+            rolls.append((int(level), max(0.0, float(row.get("rerolls") or 0) / int(row["matches"]))))
+    rolls.sort()
+
+    # 站位：每个英雄最常站的格子。格子 1~28：1~7 是最后一排（离对手最远），22~28 是第一排；每排从左往右
+    positions: dict[str, tuple[tuple[int, float], ...]] = {}
+    for unit, row in ((res.get("positioning") or {}).get("units") or {}).items():
+        cells = [(_cell(p.get("cell")), int(p.get("count") or 0)) for p in row.get("positions") or []]
+        cells = [(c, n) for c, n in cells if 1 <= c <= 28 and n > 0]
+        n_total = sum(n for _, n in cells)
+        if n_total:
+            positions[unit] = tuple((c, n / n_total) for c, n in sorted(cells, key=lambda x: -x[1])[:6])
+
+    return CompDetail(
+        comp_id, tuple(timings), tuple(early), tuple(boards), tuple(builds), stars, final_levels,
+        tuple(rolls), positions,
+    )
