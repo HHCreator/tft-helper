@@ -215,3 +215,5 @@ if ($failures.Count -gt 0) {
 }
 Write-Host ""
 Write-Host '卸载测试全部通过'
+# 明确用 0 退出：不然 Actions 会拿最后一个外部命令的退出码（上面故意让卸载脚本拒绝时的 2）当结果
+exit 0
