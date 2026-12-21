@@ -1,13 +1,13 @@
 """启动小窗：建 QApplication、开始下载数据、显示窗口。
 
-只运行一个：已经开着一个时，再打开（双击 TftHelper.exe、从大乱斗助手的托盘菜单打开）只会把开着的那个
-展开、放到最前面，不会多出一个小窗。
+只运行一个：已经开着一个时，再打开（双击 TftHelper.exe）只会把开着的那个展开、放到最前面，不会多出一个小窗。
 """
 
 from __future__ import annotations
 
 import getpass
 import hashlib
+import os
 import sys
 from importlib import resources
 
@@ -16,7 +16,9 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
 from tft_helper.data import ranks as rank_filter
+from tft_helper.priority import yield_to_game
 from tft_helper.settings import Settings, data_dir
+from tft_helper.ui.controller import Controller
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.overlay import Overlay
 from tft_helper.ui.store import DataStore
@@ -59,8 +61,21 @@ def bring_to_front(window: Overlay) -> None:
     window.raise_()
 
 
+def load_dev(argv: list[str]) -> object | None:
+    """开发者功能（认装备推荐阵容）：只有从源码运行、加了 --dev 或者设置了环境变量 TFT_HELPER_DEV=1 才打开。
+    公开发布的 exe 里没有 tft_helper.dev 这个包（见 packaging/TftHelper.spec），这里返回 None。"""
+    if "--dev" not in argv and os.environ.get("TFT_HELPER_DEV") != "1":
+        return None
+    try:
+        from tft_helper.dev import DevFeatures
+    except ImportError:
+        return None
+    return DevFeatures
+
+
 def run(argv: list[str] | None = None) -> int:
-    app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
+    argv = list(argv if argv is not None else sys.argv)
+    app = QApplication.instance() or QApplication(argv)
     app.setApplicationName(APP_NAME)
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(True)
@@ -78,6 +93,10 @@ def run(argv: list[str] | None = None) -> int:
     app.aboutToQuit.connect(icons.shutdown)
     window = Overlay(store, icons=icons, settings=settings)
     window.setWindowIcon(app_icon())
+    dev_class = load_dev(argv[1:])
+    controller = Controller(window, dev=dev_class(window) if dev_class else None)
+    app.aboutToQuit.connect(controller.shutdown)
+    yield_to_game()   # 低优先级 + 效率模式：游戏要用 CPU 时先让游戏跑
 
     def on_connection() -> None:
         while server.hasPendingConnections():
@@ -88,6 +107,7 @@ def run(argv: list[str] | None = None) -> int:
     window.place_default()
     window.show()
     store.refresh()
+    controller.start()
     code = app.exec()
     server.close()
     return code

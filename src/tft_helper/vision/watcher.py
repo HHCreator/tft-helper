@@ -1,0 +1,351 @@
+"""对局中：截屏认出海克斯三选一界面上的卡，配上 MetaTFT 的强度档。不依赖 Qt，方便测试。
+
+只显示强度档（S / A / B …），不显示胜率、平均名次：Riot 对第三方软件的规定
+（https://support-developer.riotgames.com/hc/en-us/articles/22698732381587-Teamfight-Tactics）
+不允许在局内给海克斯显示胜率、平均名次。
+
+文字识别一次要零点一到零点几秒，比较耗 CPU，所以控制节奏：
+- 没找到游戏窗口、游戏不在前台（切出去了）时不截图；
+- 没看到卡片时，最多每 IDLE_OCR_S 秒识别一次；
+- 卡片在屏幕上时，每次只截横带、对比几张卡标题那一小块（很便宜），变了（刷新了一张、选完关掉）
+  才重新识别，没变就沿用上次的结果，最多 REFRESH_S 秒强制重新识别一次；
+- 一张卡都认不出时，上一次的结果再显示 HOLD_S 秒（偶尔一帧没认出来时强度档不闪）。
+不是云顶之弈的对局（大乱斗、匹配……同一个游戏窗口）不识别：每隔 MODE_CHECK_S 秒问一下游戏自己的
+只读接口（Live Client Data API）现在是什么模式；问不到时照常识别。
+游戏窗口关掉 RELEASE_S 秒后，放掉文字识别引擎和截图用的内存，下一局再加载。
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+from PIL import Image
+
+from tft_helper.data.models import Augment
+from tft_helper.vision.augments import (
+    AugmentIndex,
+    DetectedCard,
+    Slot,
+    detect_cards,
+    missing_slots,
+    ocr_scale,
+    title_band,
+    unscale_lines,
+)
+from tft_helper.vision.ocr import OcrEngine, OcrLine, OcrUnavailable, create_engine, release_engine
+from tft_helper.vision.screen import GameWindow, Rect, ScreenGrabber, find_game_window, make_grabber
+
+logger = logging.getLogger(__name__)
+
+IDLE_OCR_S = 2.0
+REFRESH_S = 3.0
+HOLD_S = 0.6
+# 卡片在刷新时，两次识别至少隔这么久
+MIN_OCR_GAP_S = 0.3
+MODE_CHECK_S = 20.0
+RELEASE_S = 30.0
+# 标题那一小块缩成多大来比较、平均每个像素差多少算变了（0~255）
+THUMB = (48, 12)
+TITLE_CHANGE = 8.0
+
+LIVE_CLIENT_URL = "https://127.0.0.1:2999"
+TFT_MODE = "TFT"
+
+NOTE_NO_WINDOW = "没找到游戏窗口（对局里才会识别；游戏要用无边框或窗口模式）"
+NOTE_BACKGROUND = "游戏不在前台，暂停识别"
+NOTE_NOT_TFT = "现在不是云顶之弈的对局，不识别"
+NOTE_NO_DATA = "还没下载到海克斯数据"
+NOTE_LOOKING = "对局中：海克斯三选一出现时会自动认出来"
+
+
+def live_game_mode() -> str | None:
+    """问游戏自己的只读接口现在是什么模式（云顶之弈是 TFT）。问不到（接口没开、不在对局里）返回 None。"""
+    import httpx
+
+    try:
+        with httpx.Client(base_url=LIVE_CLIENT_URL, verify=False, timeout=httpx.Timeout(1.5)) as http:
+            response = http.get("/liveclientdata/gamestats")   # Riot 自签名证书，只连本机
+    except httpx.HTTPError:
+        return None
+    if response.status_code != 200:
+        return None
+    try:
+        data = response.json()
+    except ValueError:
+        return None
+    mode = data.get("gameMode") if isinstance(data, dict) else None
+    return mode if isinstance(mode, str) and mode else None
+
+
+@dataclass(frozen=True)
+class SeenCard:
+    augment: Augment
+    title: Rect     # 卡片标题在屏幕上的位置（物理像素）
+    score: float    # 名称的相似度，1.0 是完全一致
+    text: str       # 文字识别读到的原文
+
+
+@dataclass(frozen=True)
+class AugmentView:
+    game: Rect | None = None
+    cards: tuple[SeenCard, ...] = ()
+    missing: tuple[Rect, ...] = ()   # 推算出有卡、但没认出来的标题位置（屏幕物理像素）
+    note: str = ""
+
+    @property
+    def visible(self) -> bool:
+        return bool(self.cards) and self.game is not None
+
+
+def thumbnail(image: Image.Image, box: tuple[int, int, int, int]) -> np.ndarray:
+    x0, y0, x1, y1 = box
+    if x1 <= x0 or y1 <= y0:
+        return np.zeros((THUMB[1], THUMB[0]), dtype=np.float32)
+    small = image.crop(box).convert("L").resize(THUMB, Image.BILINEAR)
+    return np.asarray(small, dtype=np.float32)
+
+
+def title_box(cx: float, line_y: float, line_h: float, half_width: float, size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """标题周围的一块（横带里的像素），左右放宽一些：刷新后名字变长也在里面。"""
+    width, height = size
+    x0, x1 = max(0, round(cx - half_width)), min(width, round(cx + half_width))
+    y0, y1 = max(0, round(line_y - line_h * 0.3)), min(height, round(line_y + line_h * 1.3))
+    return x0, y0, x1, y1
+
+
+class AugmentWatcher:
+    def __init__(
+        self,
+        index: Callable[[], AugmentIndex | None],
+        *,
+        find_window: Callable[[], GameWindow | None] = find_game_window,
+        make_grabber: Callable[[], ScreenGrabber] = make_grabber,
+        make_engine: Callable[[], OcrEngine] = create_engine,
+        game_mode: Callable[[], str | None] = live_game_mode,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._index = index
+        self._find_window = find_window
+        self._make_grabber = make_grabber
+        self._make_engine = make_engine
+        self._game_mode = game_mode
+        self._clock = clock
+        self._grabber: ScreenGrabber | None = None
+        self._engine: OcrEngine | None = None
+        self._engine_error = ""
+        self._mode: str | None = None
+        self._mode_at = float("-inf")
+        self._gone_at: float | None = None
+        self._last: AugmentView | None = None   # 正在显示的卡片
+        self._last_at = float("-inf")             # 上次确认卡片还在的时间
+        self._last_ocr_at = float("-inf")
+        self._idle: AugmentView | None = None   # 上次没认出卡片时的结果
+        self._prints: list[tuple[tuple[int, int, int, int], np.ndarray]] = []
+        self.ocr_count = 0                        # 一共识别了几次（测试和诊断用）
+        self.last_lines: tuple[OcrLine, ...] = ()  # 最近一次识别读到的文字（坐标相对横带），诊断用
+        self.last_band: Rect | None = None         # 最近一次识别的横带在屏幕上的位置
+
+    # ---- 准备 -----------------------------------------------------------
+
+    def _ensure_engine(self) -> OcrEngine | None:
+        if self._engine is None and not self._engine_error:
+            started = time.monotonic()
+            try:
+                self._engine = self._make_engine()
+            except OcrUnavailable as exc:
+                self._engine_error = str(exc)
+                logger.warning("文字识别不可用：%s", exc)
+            else:
+                logger.info("文字识别已加载（%.1f 秒）", time.monotonic() - started)
+        return self._engine
+
+    @property
+    def engine_error(self) -> str:
+        return self._engine_error
+
+    def _ensure_grabber(self) -> ScreenGrabber:
+        if self._grabber is None:
+            self._grabber = self._make_grabber()
+        return self._grabber
+
+    def _is_tft(self, now: float) -> bool:
+        if now - self._mode_at >= MODE_CHECK_S:
+            self._mode = self._game_mode()
+            self._mode_at = now
+        return self._mode is None or self._mode == TFT_MODE
+
+    # ---- 每次轮询 -------------------------------------------------------
+
+    def poll(self) -> AugmentView:
+        now = self._clock()
+        window = self._find_window()
+        if window is None:
+            if self._gone_at is None:
+                self._gone_at = now
+            elif now - self._gone_at >= RELEASE_S:
+                self._release()
+            self._forget()
+            self._mode_at = float("-inf")   # 下一局重新问模式
+            return AugmentView(note=NOTE_NO_WINDOW)
+        self._gone_at = None
+        game = window.rect
+        if not window.foreground:
+            self._forget()
+            return AugmentView(game=game, note=NOTE_BACKGROUND)
+        if not self._is_tft(now):
+            self._forget()
+            return AugmentView(game=game, note=NOTE_NOT_TFT)
+        index = self._index()
+        if index is None or not len(index):
+            return AugmentView(game=game, note=NOTE_NO_DATA)
+        engine = self._ensure_engine()
+        if engine is None:
+            return AugmentView(game=game, note=f"文字识别不可用：{self._engine_error}")
+
+        showing = self._last is not None and self._last.game == game
+        if not showing and now - self._last_ocr_at < IDLE_OCR_S:
+            return self._idle if (self._idle and self._idle.game == game) else AugmentView(game=game, note=NOTE_LOOKING)
+        band = title_band(game.width, game.height)
+        rect = Rect(game.left + band.left, game.top + band.top, band.width, band.height)
+        try:
+            image = self._ensure_grabber().grab(rect)
+        except Exception as exc:  # noqa: BLE001 — 截图失败（比如锁屏）不能让轮询停下
+            self._close_grabber()
+            self._forget()
+            return AugmentView(game=game, note=f"截图失败：{exc}")
+        if showing:
+            changed = self._titles_changed(image)
+            if not changed and now - self._last_ocr_at < REFRESH_S:
+                self._last_at = now
+                return self._last
+            if now - self._last_ocr_at < MIN_OCR_GAP_S:
+                return self._last
+
+        scale = ocr_scale(game.height)
+        big = image if scale == 1.0 else image.resize((round(image.width * scale), round(image.height * scale)),
+                                                      Image.BICUBIC)
+        try:
+            lines = unscale_lines(engine.recognize(big), scale)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("文字识别出错：%s", exc)
+            lines = []
+        self._last_ocr_at = now
+        self.ocr_count += 1
+        self.last_lines = tuple(lines)
+        self.last_band = rect
+        cards = detect_cards(lines, index, game.height)
+        if cards:
+            slots = missing_slots(cards, band.width, game.height)
+            view = self._view(game, rect, cards, slots)
+            self._remember(image, cards, slots, view, now)
+            return view
+        if self._last is not None and self._last.game == game and now - self._last_at < HOLD_S:
+            return self._last
+        self._forget()
+        self._idle = AugmentView(game=game, note=NOTE_LOOKING)
+        return self._idle
+
+    def _view(self, game: Rect, band: Rect, cards: list[DetectedCard], slots: list[Slot]) -> AugmentView:
+        seen = tuple(
+            SeenCard(c.match.augment, Rect(band.left + round(c.line.x), band.top + round(c.line.y),
+                                           round(c.line.w), round(c.line.h)), c.match.score, c.match.text)
+            for c in cards
+        )
+        missing = ()
+        if slots:
+            y = min(c.line.y for c in cards)
+            h = max(c.line.h for c in cards)
+            missing = tuple(Rect(band.left + round(s.cx - s.spacing * 0.3), band.top + round(y),
+                                 round(s.spacing * 0.6), round(h)) for s in slots)
+        return AugmentView(game=game, cards=seen, missing=missing)
+
+    def _remember(self, image: Image.Image, cards: list[DetectedCard], slots: list[Slot],
+                  view: AugmentView, now: float) -> None:
+        size = image.size
+        prints = []
+        for c in cards:
+            box = title_box(c.line.cx, c.line.y, c.line.h, max(c.line.w * 0.6, size[1] * 0.2), size)
+            prints.append((box, thumbnail(image, box)))
+        y = min(c.line.y for c in cards)
+        h = max(c.line.h for c in cards)
+        for s in slots:
+            box = title_box(s.cx, y, h, s.spacing * 0.35, size)
+            prints.append((box, thumbnail(image, box)))
+        self._prints = prints
+        self._last = view
+        self._last_at = now
+        self._idle = None
+
+    def _titles_changed(self, image: Image.Image) -> bool:
+        for box, before in self._prints:
+            if float(np.abs(thumbnail(image, box) - before).mean()) > TITLE_CHANGE:
+                return True
+        return False
+
+    def _forget(self) -> None:
+        self._last = None
+        self._prints = []
+
+    # ---- 收尾 -----------------------------------------------------------
+
+    def _close_grabber(self) -> None:
+        if self._grabber is not None:
+            try:
+                self._grabber.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._grabber = None
+
+    def _release(self) -> None:
+        """离开对局：放掉文字识别引擎和截图用的内存。下一局再加载。"""
+        if self._engine is not None:
+            release_engine(self._engine)
+            self._engine = None
+            logger.info("离开对局，放掉文字识别引擎")
+        self._close_grabber()
+
+    def close(self) -> None:
+        self._forget()
+        self._release()
+
+
+def save_capture(folder: Path, watcher: AugmentWatcher | None, *,
+                 find_window: Callable[[], GameWindow | None] = find_game_window,
+                 grabber_factory: Callable[[], ScreenGrabber] = make_grabber,
+                 view: AugmentView | None = None) -> Path:
+    """“保存识别截图”：把现在的游戏画面存成 PNG，旁边放一个 txt，写上最近一次识别读到的文字，
+    方便排查认不出来的情况。截图只存在本机这个文件夹里。返回 PNG 的路径；没找到游戏窗口时抛 RuntimeError。"""
+    window = find_window()
+    if window is None:
+        raise RuntimeError("没找到游戏窗口：要在对局里、游戏用无边框或窗口模式时保存")
+    grabber = grabber_factory()
+    try:
+        image = grabber.grab(window.rect)
+    finally:
+        grabber.close()
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    png = folder / f"tft-{stamp}.png"
+    image.save(png)
+    g = window.rect
+    band = title_band(g.width, g.height)
+    lines = [
+        f"游戏画面：{g.width}×{g.height}，左上角 ({g.left}, {g.top})，前台：{window.foreground}",
+        f"识别的横带（相对游戏画面）：左 {band.left} 上 {band.top} 宽 {band.width} 高 {band.height}",
+    ]
+    if view is not None:
+        lines.append("这时认出的卡：" + ("、".join(f"{c.augment.name}（{c.augment.tier or '无'}档，相似度 {c.score}）"
+                                            for c in view.cards) or "没有") + (f"；{view.note}" if view.note else ""))
+    if watcher is not None:
+        if watcher.engine_error:
+            lines.append("文字识别不可用：" + watcher.engine_error)
+        lines.append(f"一共识别了 {watcher.ocr_count} 次；最近一次读到的文字（坐标相对横带）：")
+        for line in watcher.last_lines:
+            lines.append(f"  {line.text!r} x={line.x:.0f} y={line.y:.0f} w={line.w:.0f} h={line.h:.0f} 分数={line.score:.2f}")
+    png.with_suffix(".txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return png

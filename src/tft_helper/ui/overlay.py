@@ -2,7 +2,8 @@
 
 - 独立的无边框窗口，总在最前；不嵌入、不改动游戏。游戏要设成“无边框”才能盖在上面。
 - 弹出来时不抢焦点；只有点搜索框打字时才会拿走键盘焦点（打完点回游戏即可）。
-- 拖空白处移动；右下角拖动改大小；– 缩成一个小按钮，× 退出。
+- 拖空白处移动；右下角拖动改大小；– 缩成一个小按钮，× 退出；⋯ 是菜单（海克斯强度档开关、保存识别截图、
+  检查更新、卸载），菜单里的事由 app.py 接着做，这里只发信号。
 - 不弹右键菜单（游戏里右键是走路，误点到小窗上不能弹出东西）。
 """
 
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizeGrip,
@@ -32,7 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tft_helper import advisor, itemplan
+from tft_helper import __version__, advisor, itemplan
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.models import Comp, CompDetail
 from tft_helper.data.snapshot import Snapshot
@@ -43,6 +45,7 @@ from tft_helper.ui.icons import IconCache
 from tft_helper.ui.store import DataStore
 from tft_helper.ui.theme import DIM, STYLE, WARN, dim, span
 from tft_helper.ui.widgets import CopyCodeButton, ItemStrip, ItemTile, RankButton, UnitStrip, item_tooltip
+from tft_helper.vision.watcher import AugmentView
 
 WIDTH = 420
 HEIGHT = 680
@@ -493,6 +496,10 @@ class ItemsPage(QWidget):
         self.built_grid.setSpacing(2)
         self.built_panel.setVisible(False)
         layout.addWidget(self.built_panel)
+        # 开发者功能（认装备）的状态，平时不显示
+        self.dev_status = rich_label()
+        self.dev_status.hide()
+        layout.addWidget(self.dev_status)
         body = QWidget()
         self.body = QVBoxLayout(body)
         self.body.setContentsMargins(0, 0, 6, 0)
@@ -526,6 +533,21 @@ class ItemsPage(QWidget):
 
     def have(self) -> dict[str, int]:
         return {k: b.count for k, b in self.buttons.items() if b.count}
+
+    def set_counts(self, have: dict[str, int], built: dict[str, int]) -> None:
+        """一次换掉手里的散件和已经合成的装备（开发者功能认出装备时用），最后只重算一次。"""
+        for table, counts in ((self.buttons, have), (self.built_buttons, built)):
+            for item_id, button in table.items():
+                count = counts.get(item_id, 0)
+                if count != button.count:
+                    button.blockSignals(True)
+                    button.set_count(count)
+                    button.blockSignals(False)
+        self.refresh()
+
+    def set_dev_status(self, html: str | None) -> None:
+        self.dev_status.setVisible(bool(html))
+        self.dev_status.setText(html or "")
 
     def built(self) -> dict[str, int]:
         return {k: b.count for k, b in self.built_buttons.items() if b.count}
@@ -658,6 +680,13 @@ class AugmentsPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
+        # 局内自动认出的三张（只有强度档，见 vision/watcher.py）；没开识别时不显示
+        self.live_view = AugmentView()
+        self.live = rich_label()
+        self.live.setObjectName("live")
+        self.live.setContentsMargins(6, 4, 6, 4)
+        self.live.hide()
+        layout.addWidget(self.live)
         self.search = QLineEdit()
         self.search.setPlaceholderText("输入海克斯名字（选海克斯时搜一下这三张）")
         self.search.setClearButtonEnabled(True)
@@ -695,6 +724,15 @@ class AugmentsPage(QWidget):
     def set_target(self, comp: Comp | None) -> None:
         self.target = comp
         self.rebuild()
+
+    def set_live(self, view: AugmentView | None, *, enabled: bool = True) -> None:
+        """局内认出的海克斯。enabled=False（关掉了强度档）时整块藏起来。"""
+        self.live_view = view or AugmentView()
+        if not enabled:
+            self.live.hide()
+            return
+        self.live.setText(render.live_augments_html(self.live_view))
+        self.live.show()
 
     def _set_rarity(self, value: str) -> None:
         self.rarity = value
@@ -816,6 +854,13 @@ class TargetPage(QWidget):
 
 class Overlay(QWidget):
     TABS = ("阵容", "装备", "海克斯", "目标")
+    # ⋯ 菜单里的几项：app.py 接着做
+    badges_toggled = Signal(bool)
+    save_capture = Signal()
+    check_update = Signal()
+    open_download = Signal()
+    uninstall = Signal()
+    dev_items_toggled = Signal(bool)
 
     def __init__(
         self,
@@ -868,6 +913,8 @@ class Overlay(QWidget):
         self.subtitle.setObjectName("subtitle")
         header.addWidget(title)
         header.addWidget(self.subtitle, 1)
+        self.menu_button = self._icon_button("⋯", "菜单：海克斯强度档、检查更新、卸载", self.show_menu)
+        header.addWidget(self.menu_button)
         self.refresh_button = self._icon_button("↻", "重新下载 MetaTFT 数据", store.refresh)
         header.addWidget(self.refresh_button)
         header.addWidget(self._icon_button("–", "缩成小按钮", self.collapse))
@@ -915,10 +962,57 @@ class Overlay(QWidget):
         store.loaded.connect(self._on_loaded)
         store.failed.connect(self._on_failed)
 
+        self._build_menu()
         self.show_tab(0)
         self.setMinimumSize(MIN_WIDTH, MIN_HEIGHT)
         self.resize(WIDTH, HEIGHT)
         self._set_status(dim("正在启动…", 10))
+
+    # ---- ⋯ 菜单 ----
+    def _build_menu(self) -> None:
+        menu = QMenu(self)
+        self.badges_action = menu.addAction("局内显示海克斯强度档")
+        self.badges_action.setCheckable(True)
+        self.badges_action.setChecked(self.badges_enabled)
+        self.badges_action.setToolTip("海克斯三选一时截取游戏画面认出三张海克斯，在卡片上方显示 MetaTFT 的强度档")
+        self.badges_action.toggled.connect(self._on_badges_toggled)
+        self.capture_action = menu.addAction("保存识别截图")
+        self.capture_action.triggered.connect(lambda _c=False: self.save_capture.emit())
+        # 开发者功能（认装备推荐阵容）：只有从源码运行、打开了开发者模式时 app.py 才会显示
+        self.dev_action = menu.addAction("认装备推荐阵容（开发者）")
+        self.dev_action.setCheckable(True)
+        self.dev_action.setVisible(False)
+        self.dev_action.toggled.connect(lambda on: self.dev_items_toggled.emit(on))
+        menu.addSeparator()
+        self.update_action = menu.addAction("检查更新…")
+        self.update_action.triggered.connect(lambda _c=False: self.check_update.emit())
+        self.download_action = menu.addAction("打开下载页")
+        self.download_action.triggered.connect(lambda _c=False: self.open_download.emit())
+        # 打包后的程序才有要卸载的文件夹（app.py 决定显不显示）
+        self.uninstall_action = menu.addAction("卸载…")
+        self.uninstall_action.triggered.connect(lambda _c=False: self.uninstall.emit())
+        self.uninstall_action.setVisible(False)
+        menu.addSeparator()
+        self.version_action = menu.addAction(f"云顶之弈助手 {__version__}")
+        self.version_action.setEnabled(False)
+        self.menu = menu
+
+    @property
+    def badges_enabled(self) -> bool:
+        return bool(self.settings.get("augment_badges", True))
+
+    def show_menu(self) -> None:
+        self.menu.popup(self.menu_button.mapToGlobal(QPoint(0, self.menu_button.height())))
+
+    def _on_badges_toggled(self, on: bool) -> None:
+        self.settings.set("augment_badges", bool(on))
+        self.capture_action.setEnabled(on)
+        self.augments_page.set_live(None, enabled=on)
+        self.badges_toggled.emit(bool(on))
+
+    def set_live_augments(self, view: AugmentView) -> None:
+        self.augments_page.set_live(view, enabled=self.badges_action.isChecked())
+        self.tab_buttons[2].setText("海克斯 ●" if view.visible else "海克斯")
 
     def _icon_button(self, text: str, tip: str, slot: Callable[[], object]) -> QPushButton:
         b = QPushButton(text)

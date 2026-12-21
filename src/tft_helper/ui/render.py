@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import TYPE_CHECKING, Sequence
 
 from tft_helper import advisor, itemplan
 from tft_helper.data.models import Augment, Board, Comp, CompDetail, CompItem, ItemCarrier, UnitBuild
@@ -27,6 +27,9 @@ from tft_helper.ui.theme import (
     tier_badge,
     unit_html,
 )
+
+if TYPE_CHECKING:   # 只用来标注类型：拼文字不需要截图、文字识别那些库
+    from tft_helper.vision.watcher import AugmentView
 
 
 def count_text(n: int) -> str:
@@ -332,3 +335,30 @@ def augment_row_html(aug: Augment, *, comp_tier: str = "") -> str:
     if len(desc) > 60:
         desc = desc[:59] + "…"
     return p(head) + p(dim(desc, 10), top=1)
+
+
+# ---------------------------------------------------------------------------
+# 局内认出的海克斯（只显示强度档，见 vision/watcher.py）
+# ---------------------------------------------------------------------------
+
+LIVE_TITLE = "刚认出的海克斯"
+LIVE_HINT = "局内自动认出，只显示 MetaTFT 强度档"
+
+
+def live_augments_html(view: AugmentView) -> str:
+    if not view.visible:
+        return p(dim("局内海克斯强度档：" + (view.note or "等游戏开始"), 10))
+    rows = [p(f"<b>{e(LIVE_TITLE)}</b>&nbsp; {dim(LIVE_HINT, 10)}")]
+    for card in view.cards:
+        aug = card.augment
+        color = RARITY_COLORS.get(aug.rarity, DIM)
+        head = f'{tier_badge(aug.tier) if aug.tier else dim("未上榜", 10)}&nbsp; {span(aug.name, color, bold=True)}'
+        if aug.rarity_label:
+            head += f" {dim(aug.rarity_label, 10)}"
+        desc = aug.desc.replace("\n", " ")
+        if len(desc) > 60:
+            desc = desc[:59] + "…"
+        rows.append(p(head, top=4) + (p(dim(desc, 10), top=1) if desc else ""))
+    if view.missing:
+        rows.append(p(dim(f"还有 {len(view.missing)} 张没认出来", 10), top=4))
+    return "".join(rows)
