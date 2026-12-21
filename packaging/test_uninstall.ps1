@@ -123,14 +123,31 @@ Set-Value "$tray\9991001" 'ExecutablePath' $exeA
 Set-Value "$tray\9991002" 'ExecutablePath' $otherTft
 $ua = 'Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\Count'
 foreach ($path in $exeA, $exeB, $otherTft) { Set-Value $ua (ConvertTo-Rot13 $path) (New-Object byte[] 72) 'Binary' }
-$shell = New-Object -ComObject WScript.Shell
 $desktop = [Environment]::GetFolderPath('Desktop')
 New-Item -ItemType Directory -Force -Path $desktop | Out-Null
+$shellApp = New-Object -ComObject Shell.Application
+$wsh = New-Object -ComObject WScript.Shell
+$linkWork = Join-Path $tempBase 'tft-link-work'
+New-Item -ItemType Directory -Force -Path $linkWork | Out-Null
+$script:linkCount = 0
+# WScript.Shell 处理不了系统代码页以外的字符（Actions 的英文系统上的中文路径），只用它在纯英文路径里建一个空壳，
+# 再用 Shell.Application 改成中文目标，最后挪到中文名字下面（和卸载脚本一样用 Shell.Application 读目标）。
+function New-Link([string]$Path, [string]$Target) {
+    $script:linkCount++
+    $name = "link$($script:linkCount).lnk"
+    $tmp = Join-Path $linkWork $name
+    $l = $wsh.CreateShortcut($tmp); $l.TargetPath = "$env:SystemRoot\System32\notepad.exe"; $l.Save()
+    $link = $shellApp.NameSpace($linkWork).ParseName($name).GetLink
+    $link.Path = $Target
+    $link.Save()
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+    $check = $shellApp.NameSpace((Split-Path -Parent $Path)).ParseName((Split-Path -Leaf $Path)).GetLink.Path
+    if ($check -ne $Target) { throw "快捷方式的目标没写对：$check" }
+}
 $linkA = Join-Path $desktop '云顶之弈助手 测试A.lnk'
 $linkOther = Join-Path $desktop '别的程序 测试.lnk'
-foreach ($pair in @(@($linkA, $exeA), @($linkOther, $otherMui))) {
-    $link = $shell.CreateShortcut($pair[0]); $link.TargetPath = $pair[1]; $link.Save()
-}
+New-Link $linkA $exeA
+New-Link $linkOther $otherMui
 
 # ---- A：程序开着，双击“卸载.bat” ----
 $procA = Start-Process -FilePath $exeA -WorkingDirectory $appA -PassThru
@@ -182,6 +199,7 @@ Check (Test-Value $ua (ConvertTo-Rot13 $otherTft)) '别处同名 TftHelper.exe �
 
 # ---- 收尾：删掉测试造的别的程序的痕迹 ----
 Remove-Item -LiteralPath $linkOther -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $linkWork -Recurse -Force -ErrorAction SilentlyContinue
 foreach ($pair in @(@($mui, "$otherMui.FriendlyAppName"), @($store, $otherTft), @($ua, (ConvertTo-Rot13 $otherTft)))) {
     $k = $HKCU.OpenSubKey($pair[0], $true); if ($k) { $k.DeleteValue($pair[1], $false); $k.Close() }
 }

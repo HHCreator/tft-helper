@@ -191,23 +191,32 @@ function Test-OurExe([string]$Text) {
     return [bool]$Text -and ($Text.Trim('"') -ieq $ExePath)
 }
 
-# 桌面、开始菜单里指向它的快捷方式（你自己建的也算：程序删掉后它们只会打不开）
-$shell = $null
-try { $shell = New-Object -ComObject WScript.Shell } catch { }
-if ($shell) {
-    $folders = @()
+# 桌面、开始菜单里指向它的快捷方式（你自己建的也算：程序删掉后它们只会打不开）。
+# 用 Shell.Application 读快捷方式的目标：WScript.Shell 处理不了系统代码页以外的字符
+# （比如英文系统上的中文路径），读出来会是 ? 或者直接报错。
+try {
+    $shellApp = New-Object -ComObject Shell.Application
+    $places = @()
     foreach ($name in 'Desktop', 'Programs', 'StartMenu') {
-        try { $folders += [Environment]::GetFolderPath($name) } catch { }
+        try { $places += [Environment]::GetFolderPath($name) } catch { }
     }
-    foreach ($folder in ($folders | Where-Object { $_ } | Select-Object -Unique)) {
-        $links = @(Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -File -Recurse -Depth 2 -ErrorAction SilentlyContinue)
-        foreach ($link in $links) {
-            $target = $null
-            try { $target = [string]$shell.CreateShortcut($link.FullName).TargetPath } catch { }
-            if (Test-OurExe $target) { Remove-WithRetry $link.FullName }
+    foreach ($place in ($places | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)) {
+        $links = @(Get-ChildItem -LiteralPath $place -Filter '*.lnk' -File -Recurse -Depth 2 -ErrorAction SilentlyContinue)
+        foreach ($group in ($links | Group-Object DirectoryName)) {
+            $folder = $null
+            try { $folder = $shellApp.NameSpace($group.Name) } catch { }
+            if (-not $folder) { continue }
+            foreach ($link in $group.Group) {
+                $target = $null
+                try {
+                    $item = $folder.ParseName($link.Name)
+                    if ($item -and $item.IsLink) { $target = [string]$item.GetLink.Path }
+                } catch { }
+                if (Test-OurExe $target) { Remove-WithRetry $link.FullName }
+            }
         }
     }
-}
+} catch { }
 
 $HKCU = $null
 try { $HKCU = [Microsoft.Win32.Registry]::CurrentUser } catch { }
