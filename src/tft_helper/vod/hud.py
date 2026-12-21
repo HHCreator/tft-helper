@@ -1,0 +1,221 @@
+"""录像画面里每样东西的位置。
+
+云顶之弈的独立客户端（2026-11 起）界面按画面高度缩放，所以位置都按“画面高 1080”来记，别的分辨率先缩放到同样大小再认。
+画面不是 16:9 时，左边的东西贴着左边，右边的贴着右边，其余跟着画面正中走。
+
+位置是 2026-12-21 从 1080p 录像上量的。中文客户端和英文客户端布局一样，只有底部那一条（等级、金币、商店）
+会整体左右挪动，每个录像要先用 find_bar() 对准一次：商店五张卡的名字条是纯色的，颜色只有几种（按费用），很好找。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from statistics import median
+from typing import Iterable
+
+import numpy as np
+
+REF_W, REF_H = 1920, 1080
+
+
+@dataclass(frozen=True)
+class Box:
+    """1080p 画面里的一块（像素）。anchor：left / right / center 跟着画面哪边走，bar 是底部那一条。"""
+
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    anchor: str = "center"
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return round(self.x1 - self.x0), round(self.y1 - self.y0)
+
+    def moved(self, dx: float = 0, dy: float = 0) -> "Box":
+        return Box(self.x0 + dx, self.y0 + dy, self.x1 + dx, self.y1 + dy, self.anchor)
+
+
+# ---- 顶部 ----
+STAGE = Box(763, 3, 812, 32)                     # “4-2”
+CHOICE_HEADER = Box(820, 178, 1100, 228)         # 三选一界面最上面的“选择一个”
+
+# ---- 棋盘上 ----
+UNIT_COUNT = Box(890, 218, 1140, 302)            # 备战时棋盘上的大字“6/6”
+AUGMENT_CENTER = (512.0, 245.0)                  # 自己已选海克斯那排小图标的正中
+AUGMENT_PITCH = 37.75
+
+# ---- 左边：装备栏和羁绊栏 ----
+BENCH_X, BENCH_Y0, BENCH_PITCH, BENCH_SLOTS = 33.0, 283.0, 54.0, 10
+TRAITS = Box(102, 252, 266, 778, "left")         # 羁绊名字和下面那行小字
+TRAIT_ROWS, TRAIT_Y0, TRAIT_PITCH = 9, 276.0, 53.0
+TRAIT_ACTIVE_X = 137.0                           # 激活的羁绊名字从这里开始（左边留了人数）
+TRAIT_IDLE_X = 113.0                             # 没激活的从这里开始
+TRAIT_COUNT = Box(110, 270, 132, 296, "left")    # 第一行的人数；往下每行加 TRAIT_PITCH
+TRAIT_HIDDEN = Box(66, 744, 104, 774, "left")    # 羁绊多于 9 个时最下面的“3+”
+
+# ---- 右边：玩家列表 ----
+HEALTH = Box(1783, 183, 1833, 223, "right")      # 自己排第一时的血量；排第几就往下加几个 HEALTH_PITCH
+HEALTH_PITCH, PLAYERS = 80.0, 8
+
+# ---- 底部那一条 ----
+LEVEL = Box(276, 880, 350, 912, "bar")           # “6级” / “Lvl. 6”
+XP = Box(392, 880, 446, 910, "bar")              # “20/36”
+GOLD = Box(950, 880, 1002, 914, "bar")
+SHOP_X0, SHOP_PITCH, SHOP_SLOTS, CARD_W = 483.0, 202.3, 5, 191.0
+SHOP_NAME = Box(SHOP_X0 + 4, 1045, SHOP_X0 + 160, 1072, "bar")
+SHOP_PATCH = Box(SHOP_X0 + 138, 1048, SHOP_X0 + 157, 1070, "bar")   # 名字条上没有字的一小块，看颜色
+FREE_ROLLS = Box(386, 1012, 420, 1036, "bar")    # 刷新按钮上的免费次数
+# 底部那一条自己的底色：看不见就说明在看别人的棋盘、三选一、选秀，或者画面切走了
+BAR_PATCHES = (
+    (Box(342, 885, 392, 905, "bar"), (15, 30, 30)),
+    (Box(905, 882, 926, 912, "bar"), (22, 33, 34)),
+)
+BAR_TOLERANCE = 16.0
+
+# 名字条的颜色 → 费用。卡上有时会扫过一道光，所以允许整体亮一些（SHOP_LIGHT），比的是颜色的比例
+SHOP_COLORS = {
+    1: (28, 40, 52),
+    2: (18, 72, 45),
+    3: (29, 61, 99),
+    4: (113, 12, 94),
+    5: (150, 86, 22),
+}
+SHOP_LIGHT = (0.85, 1.4)
+SHOP_TOLERANCE = 15.0
+GOLD_TOLERANCE = 40.0      # 五费是渐变的橙色，放宽一些
+EMPTY = 14.0               # 比这还暗就是已经买走的空格
+DARK = 34                  # 一列像素最亮的通道低于这个就算暗（卡之间的缝、空格）
+MAX_BAR_SHIFT = 420
+
+
+class Frame:
+    """一帧画面（RGB）和它在录像里的时间（秒）。"""
+
+    def __init__(self, image: np.ndarray, t: float = 0.0) -> None:
+        self.image = image
+        self.t = t
+        self.scale = image.shape[0] / REF_H
+        self.width = image.shape[1] / self.scale   # 换算成高 1080 以后有多宽
+
+
+class Hud:
+    """知道底部那一条挪了多少，就能从任何一帧里裁出要的那块。"""
+
+    def __init__(self, bar_dx: float = 0.0) -> None:
+        self.bar_dx = bar_dx
+
+    def offset(self, frame: Frame, anchor: str) -> float:
+        extra = frame.width - REF_W
+        if anchor == "left":
+            return 0.0
+        if anchor == "right":
+            return extra
+        return extra / 2 + (self.bar_dx if anchor == "bar" else 0.0)
+
+    def crop(self, frame: Frame, box: Box) -> np.ndarray:
+        """裁出一块，缩放成 1080p 时的大小。超出画面的地方是黑的。"""
+        dx, s = self.offset(frame, box.anchor), frame.scale
+        w, h = box.size
+        x0, y0 = round((box.x0 + dx) * s), round(box.y0 * s)
+        x1, y1 = x0 + max(1, round(w * s)), y0 + max(1, round(h * s))
+        fh, fw = frame.image.shape[:2]
+        part = frame.image[max(0, y0):max(0, min(fh, y1)), max(0, x0):max(0, min(fw, x1))]
+        if part.shape[:2] != (y1 - y0, x1 - x0):
+            full = np.zeros((y1 - y0, x1 - x0, 3), np.uint8)
+            top, left = max(0, -y0), max(0, -x0)
+            full[top:top + part.shape[0], left:left + part.shape[1]] = part
+            part = full
+        if part.shape[:2] != (h, w):
+            import cv2
+
+            part = cv2.resize(part, (w, h), interpolation=cv2.INTER_AREA if s > 1 else cv2.INTER_CUBIC)
+        return part
+
+    def bar_visible(self, frame: Frame) -> bool:
+        return all(_close(patch_color(self.crop(frame, box)), color, BAR_TOLERANCE) for box, color in BAR_PATCHES)
+
+    def shop_costs(self, frame: Frame) -> tuple[int | None, ...]:
+        """五张卡各是几费（0 = 空格，None = 颜色对不上，比如正在翻牌）。"""
+        return tuple(
+            shop_cost(patch_color(self.crop(frame, SHOP_PATCH.moved(k * SHOP_PITCH)))) for k in range(SHOP_SLOTS))
+
+
+def patch_color(patch: np.ndarray) -> np.ndarray:
+    return np.median(patch.reshape(-1, 3), axis=0)
+
+
+def _close(color: np.ndarray, want: tuple[int, int, int], tolerance: float) -> bool:
+    return float(np.linalg.norm(color - np.asarray(want, dtype=float))) <= tolerance
+
+
+def shop_costs_of(colors: np.ndarray) -> np.ndarray:
+    """一串颜色（N×3）各是几费：0 = 空格，-1 = 都对不上。"""
+    colors = np.asarray(colors, dtype=float).reshape(-1, 3)
+    out = np.full(len(colors), -1)
+    left = np.full(len(colors), np.inf)
+    for cost, want in SHOP_COLORS.items():
+        base = np.asarray(want, dtype=float)
+        light = np.clip(colors @ base / (base @ base), *SHOP_LIGHT)
+        distance = np.linalg.norm(colors - light[:, None] * base, axis=1)
+        hit = (distance <= (GOLD_TOLERANCE if cost == 5 else SHOP_TOLERANCE)) & (distance < left)
+        out[hit], left[hit] = cost, distance[hit]
+    out[np.linalg.norm(colors, axis=1) <= EMPTY] = 0
+    return out
+
+
+def shop_cost(color: np.ndarray) -> int | None:
+    cost = int(shop_costs_of(color)[0])
+    return cost if cost >= 0 else None
+
+
+def find_bar(frame: Frame) -> float | None:
+    """底部那一条往右挪了多少（像素，1080p）。商店里至少要有三张卡才找得准，找不到返回 None。
+
+    名字条左边暗、右边才是纯色，所以分两步：先看五张卡右侧那一小块的颜色对不对，再拿“卡是亮的、
+    两张卡之间 10 像素的缝是暗的”找准确的位置。"""
+    strip = Hud().crop(frame, Box(0, SHOP_NAME.y0 + 3, frame.width, SHOP_NAME.y1 - 3, "left"))
+    columns = np.median(strip, axis=0)
+    costs = shop_costs_of(columns)
+    bright = np.concatenate([[0], np.cumsum(columns.max(axis=1) >= DARK)])
+    left_edge = SHOP_X0 + (frame.width - REF_W) / 2
+    patch = (SHOP_PATCH.x0 - SHOP_X0, SHOP_PATCH.x1 - SHOP_X0)
+    best: tuple[float, list[int]] | None = None
+    for dx in range(-MAX_BAR_SHIFT, MAX_BAR_SHIFT + 1):
+        score, cards = 0.0, 0
+        for k in range(SHOP_SLOTS):
+            x0 = left_edge + dx + k * SHOP_PITCH
+            seen = costs[max(0, round(x0 + patch[0])):max(0, round(x0 + patch[1]))]
+            if x0 < 0 or x0 + SHOP_PITCH > len(columns) or len(seen) == 0:
+                break
+            values, counts = np.unique(seen, return_counts=True)
+            cost = int(values[np.argmax(counts)])
+            if cost < 0 or counts.max() < 0.6 * len(seen):
+                break
+            if cost > 0:
+                cards += 1
+                score += _share(bright, x0 + 1, x0 + CARD_W - 1)
+            score -= _share(bright, x0 + CARD_W + 1, x0 + SHOP_PITCH - 1)
+        else:
+            if cards < 3:
+                continue
+            if best is None or score > best[0] + 0.02:
+                best = (score, [dx])
+            elif score >= best[0] - 0.02:
+                best[1].append(dx)
+    return float(median(best[1])) if best else None
+
+
+def _share(total: np.ndarray, x0: float, x1: float) -> float:
+    a, b = round(x0), max(round(x0) + 1, round(x1))
+    return float(total[min(b, len(total) - 1)] - total[min(a, len(total) - 1)]) / (b - a)
+
+
+def settle_bar(shifts: Iterable[float | None], agree: float = 3.0) -> float | None:
+    """好几帧各找一次，取大家都同意的那个。至少两帧一致才算。"""
+    found = sorted(s for s in shifts if s is not None)
+    if not found:
+        return None
+    groups = [[x for x in found if abs(x - s) <= agree] for s in found]
+    best = max(groups, key=len)
+    return median(best) if len(best) >= 2 else None
