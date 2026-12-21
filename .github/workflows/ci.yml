@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      # Ubuntu 上缺 Qt 要的系统库时，界面测试会自动跳过；Windows 上全部都跑
+      - run: python -m pytest -q
+      - name: MetaTFT 数据地址能不能用（只看看，不影响结果）
+        if: matrix.os == 'ubuntu-latest'
+        continue-on-error: true
+        run: python -m tft_helper data

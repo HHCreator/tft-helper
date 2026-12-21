@@ -1,0 +1,4 @@
+# Windows 上给用户用的文件：.bat 必须是 CRLF；记事本打开 txt 也更稳
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+packaging/README-tft.txt text eol=crlf

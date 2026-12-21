@@ -1,0 +1,161 @@
+"""打包后的自检：`TftHelper.exe --self-test`。
+
+在没有界面的环境里（GitHub Actions）检查 exe 里该带的东西都带上了：图标、界面能建出来、
+英雄头像用的 PNG 能读、联网用的 httpx 在、卸载脚本在、开发者功能没打包进来、
+文字识别模型能加载并认出一行中文海克斯名称。
+不联网，不写任何文件（除非设置了 TFT_HELPER_SELFTEST_REPORT，把结果写到那个文件里方便 CI 查看）。
+返回 0 表示通过。
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import traceback
+
+
+def _checks(report: list[str]) -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import httpx
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    from PySide6.QtGui import QColor, QImage, QPixmap
+    from PySide6.QtWidgets import QApplication
+
+    from tft_helper import __version__
+    from tft_helper.settings import Settings
+    from tft_helper.ui.app import app_icon
+    from tft_helper.ui.icons import IconCache
+    from tft_helper.ui.overlay import Overlay
+    from tft_helper.ui.store import DataStore
+
+    report.append(f"云顶之弈助手 {__version__}，Python {sys.version.split()[0]}，frozen={getattr(sys, 'frozen', False)}，"
+                  f"httpx {httpx.__version__}")
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    if app_icon().isNull():
+        raise RuntimeError("图标没打包进去")
+
+    # 不联网的数据和头像（不下载），设置只放内存（不写文件）
+    window = Overlay(DataStore(), icons=IconCache(), settings=Settings(None), on_quit=lambda: None)
+    window.place_default()
+    window.show()
+    app.processEvents()
+    if not window.isVisible():
+        raise RuntimeError("小窗没显示出来")
+    window.collapse()
+    window.expand()
+    app.processEvents()
+    window.close()
+    report.append("界面：小窗能创建、缩小、展开")
+
+    # 英雄头像是 MetaTFT 图床给的 PNG
+    image = QImage(8, 8, QImage.Format.Format_RGB32)
+    image.fill(QColor("#3a9cff"))
+    raw = QByteArray()
+    buffer = QBuffer(raw)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    image.save(buffer, "PNG")
+    pixmap = QPixmap()
+    if not pixmap.loadFromData(bytes(raw), "PNG"):
+        raise RuntimeError("读不了 PNG 图片（Qt 的图片插件没打包进去）")
+    report.append("头像图片：PNG 能读")
+
+    from tft_helper.uninstall import script_bytes
+
+    if not script_bytes().startswith(b"\xef\xbb\xbf"):
+        raise RuntimeError("卸载脚本没打包进去，或者不是带 BOM 的 UTF-8")
+    report.append("卸载脚本：已打包")
+    _check_no_dev(report)
+    _check_ocr(report)
+
+
+def _check_no_dev(report: list[str]) -> None:
+    """公开发布的 exe 里不能有开发者功能（认装备推荐阵容，见 packaging/TftHelper.spec 的 excludes）。"""
+    import importlib.util
+
+    if not getattr(sys, "frozen", False):
+        report.append("开发者功能：从源码运行，不检查（打包时会去掉）")
+        return
+    if importlib.util.find_spec("tft_helper.dev") is not None:
+        raise RuntimeError("开发者功能（tft_helper.dev）被打包进去了")
+    report.append("开发者功能：没有打包进来")
+
+
+def _check_ocr(report: list[str]) -> None:
+    """局内认海克斯用的截图和文字识别：模型要能加载，并认出一张画着中文海克斯名称的图。"""
+    import time
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    from tft_helper.data.models import Augment
+    from tft_helper.vision.augments import AugmentIndex, detect_cards
+    from tft_helper.vision.ocr import create_engine, release_engine
+    from tft_helper.vision.screen import Rect, make_grabber
+
+    if sys.platform == "win32":
+        try:
+            grabber = make_grabber()
+            try:
+                shot = grabber.grab(Rect(0, 0, 32, 16))
+            finally:
+                grabber.close()
+            report.append(f"截图：{type(grabber).__name__} 正常，{shot.size}")
+        except Exception as exc:  # noqa: BLE001 — 没有桌面的环境里截不到图，不算打包问题
+            report.append(f"截图：失败（{exc}）")
+
+    started = time.monotonic()
+    engine = create_engine()
+    report.append(f"文字识别：加载 {time.monotonic() - started:.1f} 秒")
+    font = _cjk_font(ImageFont)
+    if font is None:
+        report.append("文字识别：这台机器没有中文字体，跳过识别测试图")
+        release_engine(engine)
+        return
+    names = ("珠光莲花", "作弊码")
+    image = Image.new("RGB", (900, 120), (24, 28, 40))
+    draw = ImageDraw.Draw(image)
+    for i, name in enumerate(names):
+        draw.text((120 + 400 * i, 40), name, font=font, fill=(240, 230, 210))
+    started = time.monotonic()
+    lines = engine.recognize(image)
+    release_engine(engine)
+    text = " ".join(line.text for line in lines)
+    report.append(f"识别测试图：{text!r}，{time.monotonic() - started:.2f} 秒")
+    index = AugmentIndex([Augment(f"a{i}", name, tier="A") for i, name in enumerate(names)])
+    cards = detect_cards(lines, index, 1080)
+    if [c.match.augment.name for c in cards] != list(names):
+        raise RuntimeError("文字识别没认出测试图里的海克斯名称")
+    report.append("认海克斯：测试图里的两张都认出来了")
+
+
+def _cjk_font(image_font):
+    """Windows 自带的中文字体（微软雅黑、黑体），别的系统试几个常见的。"""
+    windir = os.environ.get("WINDIR") or r"C:\Windows"
+    candidates = [os.path.join(windir, "Fonts", name) for name in ("msyh.ttc", "msyh.ttf", "simhei.ttf", "simsun.ttc")]
+    candidates += ["/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                   "/System/Library/Fonts/PingFang.ttc"]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                return image_font.truetype(path, 40)
+            except OSError:
+                continue
+    return None
+
+
+def run() -> int:
+    report: list[str] = []
+    code = 0
+    try:
+        _checks(report)
+        report.append("自检通过")
+    except Exception:  # noqa: BLE001 — 任何问题都写进报告
+        report.append("自检失败：\n" + traceback.format_exc())
+        code = 1
+    text = "\n".join(report)
+    path = os.environ.get("TFT_HELPER_SELFTEST_REPORT")
+    if path:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+    if sys.stdout is not None:
+        print(text)
+    return code
