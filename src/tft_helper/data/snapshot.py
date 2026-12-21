@@ -157,6 +157,7 @@ def parse_lookup(lookup: dict[str, Any]) -> tuple[dict[str, Unit], dict[str, Tra
             unlock=strip_markup(unlock.get("manual_conditions")) if unlock else "",
             unlock_level=int(unlock.get("levelRequired") or 0) if unlock else 0,
             range=int((raw.get("stats") or {}).get("range") or 0),
+            tank="Tank" in str(raw.get("role") or ""),
         )
 
     items: dict[str, Item] = {}

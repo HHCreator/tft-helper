@@ -39,6 +39,7 @@ class Unit:
     unlock: str = ""               # 要解锁才会出现在商店的英雄：解锁条件；普通英雄是空
     unlock_level: int = 0          # 解锁条件要求的等级（没有要求是 0）
     range: int = 0                 # 攻击距离（格），近战是 1
+    tank: bool = False             # 定位是坦克（物理 / 魔法 / 混伤坦克）
 
     @property
     def unlockable(self) -> bool:

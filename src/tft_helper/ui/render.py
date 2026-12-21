@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from tft_helper import advisor
+from tft_helper import advisor, itemplan
 from tft_helper.data.models import Augment, Board, Comp, CompDetail, CompItem, ItemCarrier, UnitBuild
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.ui.theme import (
@@ -202,12 +202,13 @@ def board_header_html(board: Board) -> str:
 # 装备
 # ---------------------------------------------------------------------------
 
-CRAFT_EMPTY = "点上面的散件记下你手里有什么（左键 +1，右键 −1），这里会列出能合成的装备、谁用得好，以及适合的阵容。"
+CRAFT_EMPTY = ("点上面的散件记下你手里有什么（左键 +1，右键 −1）；已经合好的装备点“已经合成的装备”记下来。"
+               "这里会推荐合得出主 C / 主坦核心装备的阵容，告诉你哪些散件留着、剩下的合什么过渡装。")
 CRAFT_NONE = "这些散件还凑不成一件成装，再拿一个散件试试。"
 
 
 def craft_title_html(target: Comp | None) -> str:
-    return section("能合成", "常用的在前，小图是合成用的散件" + ("，✓=目标阵容要" if target else ""))
+    return section("能合成的装备", "常用的在前，小图是合成用的散件" + ("，✓=目标阵容要" if target else ""))
 
 
 def craft_row_html(snap: Snapshot, craft: advisor.Craft, wanted: set[str]) -> str:
@@ -220,12 +221,100 @@ def craft_row_html(snap: Snapshot, craft: advisor.Craft, wanted: set[str]) -> st
     return out
 
 
-MATCHES_TITLE = ("适合的阵容", "点名字看详情；后面是用得上的装备")
+MATCHES_TITLE = ("推荐阵容", "合得出主 C / 主坦的核心装备才推荐；图标是合得出、已经有的")
+CLOSE_TITLE = ("差一个散件", "再拿一个散件就能合出这些阵容的关键装备")
+ADVICE_TIP = ("按你的散件和已经合好的装备推荐：先看能不能合出这个阵容主 C、主坦的核心装备（MetaTFT 推荐出装）"
+              "和出场率高的装备，合得多、越重要越靠前，差不多时平均名次好的阵容在前。"
+              "只合得出通用装备（重伤、通用肉装，几乎每个阵容都要）时看不出该玩什么，不推荐。")
 
 
-def match_html(match: advisor.CompMatch) -> str:
-    link = f'<a href="comp:{match.comp.id}" style="color:{LINK}; text-decoration:none">{e(match.comp.name)}</a>'
-    return p(f"{tier_badge(match.comp.tier)} {link}")
+def _link(href: str, text: str) -> str:
+    return f'<a href="{e(href)}" style="color:{LINK}; text-decoration:none">{e(text)}</a>'
+
+
+def match_html(plan: itemplan.CompPlan, *, target: bool = False, shown: bool = False) -> str:
+    """推荐的一个阵容（合得出的装备图标另外画）：档位、名字（点了看详情）、“怎么合”。"""
+    head = f"{tier_badge(plan.comp.tier)} {_link('comp:' + plan.comp.id, plan.comp.name)}"
+    if target:
+        head += f" {span('★目标', STAR, size=10)}"
+    plan_link = span("▾ 怎么合", STAR, size=11) if shown else _link("plan:" + plan.comp.id, "怎么合 ▸")
+    return p(f"{head}&nbsp; {plan_link}")
+
+
+def match_note_html(snap: Snapshot, plan: itemplan.CompPlan) -> str:
+    """推荐行下面的一行小字：主 C、能合几件、留几个散件。"""
+    parts = []
+    if plan.carry:
+        parts.append("主 C " + snap.name(plan.carry))
+    got = [n for n in plan.got if n.key]
+    if got:
+        parts.append(f"关键装备 {len(got)} 件")
+    elif plan.keep:
+        need = next((r for r in plan.keep if r.need.key), plan.keep[0])
+        parts.append(f"再拿 {snap.name(need.missing)} 合 {snap.name(need.need.item)}")
+    if plan.keep and got:
+        parts.append(f"留 {len(plan.keep)} 个散件")
+    return p(dim(" · ".join(parts), 10)) if parts else ""
+
+
+def no_direction_html(snap: Snapshot, slams: Sequence[itemplan.Slam]) -> str:
+    """一个推荐阵容都没有时：还看不出玩什么，先合过渡装。"""
+    text = "还看不出该玩什么：这些散件合不出哪个阵容的关键装备。"
+    if slams:
+        text += "可以先合过渡装给前排带着（大部分阵容都用得上）："
+        text += "、".join(f"{snap.name(s.item)}（{s.kind}）" for s in slams)
+        text += "。拿到主 C 的散件再定阵容。"
+    else:
+        text += "先留着散件，拿到主 C 的散件再定阵容。"
+    return p(dim(text))
+
+
+def unit_role_text(snap: Snapshot, plan: itemplan.CompPlan, unit: str) -> str:
+    if not unit:
+        return "阵容常出"
+    role = plan.role(unit)
+    return snap.name(unit) + (f"（{role}）" if role else "")
+
+
+def plan_title_html(plan: itemplan.CompPlan, reason: str) -> str:
+    return section("怎么合：" + plan.comp.name, reason)
+
+
+def plan_done_html(snap: Snapshot, plan: itemplan.CompPlan, need: itemplan.Need) -> str:
+    return p(f"<b>{e(snap.name(need.item))}</b> {span('✓ 已经有', GOOD, size=11)} {dim('→ ' + unit_role_text(snap, plan, need.unit), 11)}")
+
+
+def plan_craft_html(snap: Snapshot, plan: itemplan.CompPlan, need: itemplan.Need) -> str:
+    return p(f"<b>{e(snap.name(need.item))}</b> {span('现在合', STAR, bold=True, size=11)} {dim('→ ' + unit_role_text(snap, plan, need.unit), 11)}")
+
+
+def plan_keep_html(snap: Snapshot, plan: itemplan.CompPlan, reserve: itemplan.Reserve) -> str:
+    return p(
+        f"{span('留着', LINK, bold=True, size=11)} <b>{e(snap.name(reserve.have))}</b>"
+        + dim(f"：再拿 {snap.name(reserve.missing)} 合 {snap.name(reserve.need.item)} → {unit_role_text(snap, plan, reserve.need.unit)}", 11)
+    )
+
+
+def plan_slam_html(snap: Snapshot, slam: itemplan.Slam) -> str:
+    later = f"，之后给 {snap.name(slam.unit)}" if slam.unit else ""
+    return p(
+        f"<b>{e(snap.name(slam.item))}</b> {span('过渡装', GOOD, bold=True, size=11)}"
+        + dim(f"（{slam.kind}）：剩下的散件先合了给前排带着{later}", 11)
+    )
+
+
+def plan_spare_html(snap: Snapshot, spare: Sequence[str]) -> str:
+    return p(dim("剩下 " + "、".join(snap.name(c) for c in spare) + "：这个阵容暂时用不上，先留着", 11))
+
+
+def plan_unused_html(snap: Snapshot, item: str, kind: str) -> str:
+    if kind:
+        return p(f"<b>{e(snap.name(item))}</b> {dim(f'过渡装（{kind}）：这个阵容不常出，先给前排带着', 11)}")
+    return p(f"<b>{e(snap.name(item))}</b> {dim('这个阵容用不上', 11)}")
+
+
+def plan_empty_html() -> str:
+    return p(dim("手里的散件和装备这个阵容都用不上。", 11))
 
 
 # ---------------------------------------------------------------------------

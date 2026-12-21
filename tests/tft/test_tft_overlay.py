@@ -311,6 +311,64 @@ def test_craft_rows_use_item_icons(window):
     assert "凑不成" in page.text()
 
 
+def test_items_page_recommends_comps_and_plans_components(window):
+    page = window.items_page
+    for comp_id in ("DA_Component_BFSword", "DA_Component_SparringGloves", "DA_Component_RecurveBow"):
+        page.buttons[comp_id].set_count(1)
+    advice = page.advice
+    assert advice is not None and advice.good
+    assert {p.comp.id for p in advice.good} == {"431004", "431000", "431022"}
+    text = page.text()
+    assert "推荐阵容" in text and "怎么合" in text
+    # 默认看推荐第一的阵容怎么合：无尽现在合，弓留着等拳套合轻语
+    assert page.plan is advice.good[0]
+    assert "现在合" in text and "留着" in text and "最后的轻语" in text
+    # 点另一个阵容的“怎么合”
+    other = advice.good[1].comp.id
+    page._link("plan:" + other)
+    assert page.plan is not None and page.plan.comp.id == other
+    assert f"怎么合：{advice.good[1].comp.name}" in page.text()
+
+
+def test_items_page_built_items_and_transitional_hint(window, qapp):
+    page = window.items_page
+    assert not page.built_panel.isVisibleTo(page)
+    page.built_toggle.setChecked(True)
+    assert page.built_panel.isVisibleTo(page)
+    assert "DA_Morellonomicon" in page.built_buttons and "DA_Component_BFSword" not in page.built_buttons
+    # 只有通用装备的散件：看不出玩什么，提示先合过渡装
+    page.buttons["DA_Component_ChainVest"].set_count(1)
+    page.buttons["DA_Component_NegatronCloak"].set_count(1)
+    text = page.text()
+    assert "还看不出该玩什么" in text and "石像鬼石板甲（肉装）" in text
+    # 已经合好的装备：莫雷洛给锤石阵容的弗拉基米尔，狂徒是过渡装
+    page._clear()
+    page.built_buttons["DA_Morellonomicon"].set_count(1)
+    page.built_buttons["DA_WarmogsArmor"].set_count(1)
+    page.buttons["DA_Component_BFSword"].set_count(1)
+    page.buttons["DA_Component_SparringGloves"].set_count(1)
+    assert page.built() == {"DA_Morellonomicon": 1, "DA_WarmogsArmor": 1}
+    assert page.built_strip.items() == ["DA_Morellonomicon", "DA_WarmogsArmor"]
+    page._link("plan:431004")
+    text = page.text()
+    assert "已经有" in text and "弗拉基米尔" in text
+    assert "狂徒铠甲" in text and "过渡装（肉装）" in text
+    page._clear()
+    assert page.built() == {} and page.have() == {} and page.built_strip.items() == []
+
+
+def test_items_page_target_plan_comes_first(window):
+    window.comps_page.open_comp("431010")
+    window.comps_page.pin.setChecked(True)
+    page = window.items_page
+    page.buttons["DA_Component_BFSword"].set_count(1)
+    page.buttons["DA_Component_SparringGloves"].set_count(1)
+    # 奇亚娜不用无尽，不在推荐里，但它是目标阵容：“怎么合”先看它
+    assert page.plan is not None and page.plan.comp.id == "431010"
+    assert "目标阵容" in page.text()
+    window.target_page.clear_target.emit()
+
+
 def test_craft_link_opens_comp(window):
     window.items_page.buttons["DA_Component_BFSword"].set_count(1)
     window.items_page.buttons["DA_Component_SparringGloves"].set_count(1)

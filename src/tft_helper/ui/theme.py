@@ -37,6 +37,10 @@ QToolButton#component {{ background: rgba(255, 255, 255, 18); border: 1px solid 
     border-radius: 5px; padding: 3px 1px 2px 1px; font-size: 11px; }}
 QToolButton#component:hover {{ background: rgba(255, 255, 255, 34); }}
 QToolButton#component[have="true"] {{ background: rgba(63, 192, 114, 60); border-color: rgba(63, 192, 114, 150); }}
+QToolButton#built {{ background: rgba(255, 255, 255, 12); border: 1px solid rgba(255, 255, 255, 20);
+    border-radius: 4px; padding: 2px 0 1px 0; font-size: 10px; }}
+QToolButton#built:hover {{ background: rgba(255, 255, 255, 30); }}
+QToolButton#built[have="true"] {{ background: rgba(63, 192, 114, 60); border-color: rgba(63, 192, 114, 150); }}
 QLineEdit {{ background: rgba(0, 0, 0, 90); border: 1px solid rgba(255, 255, 255, 40); border-radius: 5px;
     padding: 4px 6px; selection-background-color: #ff8a3d; }}
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}

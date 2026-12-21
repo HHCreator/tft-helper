@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tft_helper import advisor
+from tft_helper import advisor, itemplan
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.models import Comp, CompDetail
 from tft_helper.data.snapshot import Snapshot
@@ -128,20 +128,23 @@ class CompRow(ClickableRow):
 
 
 class ComponentButton(QToolButton):
-    """散件按钮：图标 + 名字，左键 +1，右键 −1。"""
+    """散件（或已经合好的装备）按钮：图标 + 名字，左键 +1，右键 −1。compact=True 时只有图标，下面写个数。"""
 
     changed = Signal(str, int)
     ICON = 28
+    COMPACT_ICON = 22
 
-    def __init__(self, icons: IconCache, snap: Snapshot, item_id: str) -> None:
+    def __init__(self, icons: IconCache, snap: Snapshot, item_id: str, *, compact: bool = False) -> None:
         super().__init__()
         self.icons = icons
         self.item_id = item_id
         self.name = snap.name(item_id)
+        self.compact = compact
         self.count = 0
-        self.setObjectName("component")
+        self.setObjectName("built" if compact else "component")
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        self.setIconSize(QSize(self.ICON, self.ICON))
+        size = self.COMPACT_ICON if compact else self.ICON
+        self.setIconSize(QSize(size, size))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setToolTip(item_tooltip(snap, item_id, ["左键 +1，右键 −1"]))
         icons.changed.connect(self._refresh_icon)
@@ -152,6 +155,8 @@ class ComponentButton(QToolButton):
         pm = self.icons.item_pixmap(self.item_id)
         if pm is not None and not pm.isNull() and self.icon().isNull():
             self.setIcon(QIcon(pm))
+            if self.compact:
+                self._refresh()
 
     def set_count(self, count: int) -> None:
         self.count = max(0, min(count, 9))
@@ -159,7 +164,12 @@ class ComponentButton(QToolButton):
         self.changed.emit(self.item_id, self.count)
 
     def _refresh(self) -> None:
-        self.setText(f"{self.name} ×{self.count}" if self.count else self.name)
+        if self.compact:
+            # 没有图标时（还没下载到）写名字的头两个字，不然认不出是什么
+            label = f"×{self.count}" if self.count else (" " if not self.icon().isNull() else self.name[:2])
+            self.setText(label)
+        else:
+            self.setText(f"{self.name} ×{self.count}" if self.count else self.name)
         self.setProperty("have", "true" if self.count else "false")
         self.style().unpolish(self)
         self.style().polish(self)
@@ -388,24 +398,58 @@ class CraftRow(QWidget):
 
 
 class MatchRow(QWidget):
-    """适合的阵容：档位 + 名字（点了打开详情）+ 用得上的装备图标。"""
+    """推荐的阵容：档位 + 名字（点了打开详情）+ “怎么合”，下面一行小字；右边是合得出、已经有的装备图标。"""
 
-    def __init__(self, icons: IconCache, snap: Snapshot, match: advisor.CompMatch, on_link: Callable[[str], None]) -> None:
+    def __init__(
+        self, icons: IconCache, snap: Snapshot, plan: itemplan.CompPlan, on_link: Callable[[str], None],
+        *, target: bool = False, shown: bool = False,
+    ) -> None:
         super().__init__()
+        self.comp_id = plan.comp.id
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 1, 0, 1)
         h.setSpacing(6)
-        self.text = rich_label(render.match_html(match), links=True)
+        self.text = rich_label(render.match_html(plan, target=target, shown=shown) + render.match_note_html(snap, plan), links=True)
         self.text.setWordWrap(False)
         self.text.linkActivated.connect(on_link)
         h.addWidget(self.text, 0, Qt.AlignmentFlag.AlignVCenter)
         self.items = ItemStrip(spacing=2)
-        self.items.set_tiles([ItemTile(icons, snap, i, size=20) for i in match.hits])
+        self.items.set_tiles([ItemTile(icons, snap, n.item, size=20) for n in plan.got])
         h.addWidget(self.items, 1, Qt.AlignmentFlag.AlignVCenter)
+
+
+class PlanRow(QWidget):
+    """“怎么合”的一行：装备 / 散件图标 + 说明。"""
+
+    def __init__(self, tiles: list[ItemTile], html: str) -> None:
+        super().__init__()
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 1, 0, 1)
+        h.setSpacing(6)
+        self.tiles = tiles
+        for tile in tiles:
+            h.addWidget(tile, 0, Qt.AlignmentFlag.AlignTop)
+        self.text = rich_label(html)
+        h.addWidget(self.text, 1, Qt.AlignmentFlag.AlignVCenter)
+
+
+def built_item_ids(snap: Snapshot) -> list[str]:
+    """“已经合成的装备”里列哪些：散件合的成装（按合成表的顺序），然后是纹章。"""
+    order = {c.id: i for i, c in enumerate(snap.components())}
+
+    def key(item_id: str) -> tuple[int, int, int, str]:
+        item = snap.items[item_id]
+        a, b = sorted(order.get(c, 99) for c in item.composition)
+        return (item.kind == "emblem", a, b, item_id)
+
+    ids = [i.id for i in snap.items.values()
+           if i.kind in ("craftable", "emblem") and len(i.composition) == 2 and all(c in order for c in i.composition)]
+    return sorted(ids, key=key)
 
 
 class ItemsPage(QWidget):
     open_comp = Signal(str)
+    BUILT_COLUMNS = 11
 
     def __init__(self, icons: IconCache) -> None:
         super().__init__()
@@ -413,6 +457,10 @@ class ItemsPage(QWidget):
         self.snap: Snapshot | None = None
         self.target: Comp | None = None
         self.buttons: dict[str, ComponentButton] = {}
+        self.built_buttons: dict[str, ComponentButton] = {}
+        self.plan_id: str | None = None       # “怎么合”显示哪个阵容（点了“怎么合”的）；没点过时显示目标阵容或推荐第一
+        self.advice: itemplan.Advice | None = None
+        self.plan: itemplan.CompPlan | None = None
         self.rows: list[QWidget] = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -421,6 +469,7 @@ class ItemsPage(QWidget):
         hint = QLabel("你手里的散件")
         hint.setStyleSheet("font-weight:bold")
         self.clear = QPushButton("清空")
+        self.clear.setObjectName("small")
         head.addWidget(hint)
         head.addStretch(1)
         head.addWidget(self.clear)
@@ -428,6 +477,22 @@ class ItemsPage(QWidget):
         self.grid = QGridLayout()
         self.grid.setSpacing(4)
         layout.addLayout(self.grid)
+        built_head = QHBoxLayout()
+        built_head.setSpacing(6)
+        self.built_toggle = QPushButton("已经合成的装备 ▸")
+        self.built_toggle.setObjectName("small")
+        self.built_toggle.setCheckable(True)
+        self.built_toggle.setToolTip("已经合好的装备也点进来（左键 +1，右键 −1）：推荐阵容会把它们算上，过渡装会提示先给前排带着")
+        self.built_strip = ItemStrip(spacing=2)
+        built_head.addWidget(self.built_toggle, 0, Qt.AlignmentFlag.AlignVCenter)
+        built_head.addWidget(self.built_strip, 1, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(built_head)
+        self.built_panel = QWidget()
+        self.built_grid = QGridLayout(self.built_panel)
+        self.built_grid.setContentsMargins(0, 0, 0, 0)
+        self.built_grid.setSpacing(2)
+        self.built_panel.setVisible(False)
+        layout.addWidget(self.built_panel)
         body = QWidget()
         self.body = QVBoxLayout(body)
         self.body.setContentsMargins(0, 0, 6, 0)
@@ -437,6 +502,7 @@ class ItemsPage(QWidget):
         self.body.addStretch(1)
         layout.addWidget(scroll(body), 1)
         self.clear.clicked.connect(self._clear)
+        self.built_toggle.toggled.connect(self._toggle_built)
 
     def set_snapshot(self, snap: Snapshot) -> None:
         self.snap = snap
@@ -446,6 +512,12 @@ class ItemsPage(QWidget):
                 button.changed.connect(lambda _id, _n: self.refresh())
                 self.buttons[item.id] = button
                 self.grid.addWidget(button, i // 5, i % 5)
+        if not self.built_buttons:
+            for i, item_id in enumerate(built_item_ids(snap)):
+                button = ComponentButton(self.icons, snap, item_id, compact=True)
+                button.changed.connect(lambda _id, _n: self.refresh())
+                self.built_buttons[item_id] = button
+                self.built_grid.addWidget(button, i // self.BUILT_COLUMNS, i % self.BUILT_COLUMNS)
         self.refresh()
 
     def set_target(self, comp: Comp | None) -> None:
@@ -455,6 +527,13 @@ class ItemsPage(QWidget):
     def have(self) -> dict[str, int]:
         return {k: b.count for k, b in self.buttons.items() if b.count}
 
+    def built(self) -> dict[str, int]:
+        return {k: b.count for k, b in self.built_buttons.items() if b.count}
+
+    def _toggle_built(self, shown: bool) -> None:
+        self.built_panel.setVisible(shown)
+        self.built_toggle.setText("已经合成的装备 ▾" if shown else "已经合成的装备 ▸")
+
     def refresh(self) -> None:
         for row in self.rows:
             self.body.removeWidget(row)
@@ -462,24 +541,80 @@ class ItemsPage(QWidget):
             row.setParent(None)
             row.deleteLater()
         self.rows = []
+        self.advice = self.plan = None
         snap = self.snap
         if snap is None:
             return
         have = self.have()
-        crafts = advisor.craftable(snap, have) if have else []
-        self.hint.setText(render.p(render.dim(render.CRAFT_EMPTY if not have else render.CRAFT_NONE)))
-        self.hint.setVisible(not crafts)
-        if not crafts:
+        built = self.built()
+        self.built_strip.set_tiles([
+            ItemTile(self.icons, snap, item_id, size=18, caption=f"×{n}" if n > 1 else "")
+            for item_id, n in built.items()
+        ])
+        self.hint.setText(render.p(render.dim(render.CRAFT_EMPTY)))
+        self.hint.setVisible(not have and not built)
+        if not have and not built:
             return
-        wanted = set(self.target.wanted_items()) if self.target else set()
-        self._add(rich_label(render.craft_title_html(self.target)))
-        for craft in crafts:
-            self._add(CraftRow(self.icons, snap, craft, wanted))
-        matches = advisor.comps_for_items(snap, [c.item.id for c in crafts], top=5)
-        if matches:
+        advice = self.advice = itemplan.recommend(snap, have, built)
+        target_plan = itemplan.plan_comp(snap, self.target, have, built, advice.generic) if self.target else None
+        plans = list(advice.good) + list(advice.close)
+        if self.plan_id and not any(p.comp.id == self.plan_id for p in plans) and not (target_plan and target_plan.comp.id == self.plan_id):
+            self.plan_id = None
+        plan = next((p for p in plans if p.comp.id == self.plan_id), None)
+        reason = "你点的阵容"
+        if plan is None and target_plan is not None:
+            plan, reason = target_plan, "目标阵容"
+        if plan is None and plans:
+            plan, reason = plans[0], "推荐第 1" if advice.good else "差一个散件里的第 1"
+        self.plan = plan
+        target_id = self.target.id if self.target else None
+
+        if advice.good:
             self._add(rich_label(render.section(*render.MATCHES_TITLE)))
-            for match in matches:
-                self._add(MatchRow(self.icons, snap, match, self._link))
+        else:
+            self._add(rich_label(render.no_direction_html(snap, advice.slams)))
+        for group, title in ((advice.good, None), (advice.close, render.CLOSE_TITLE)):
+            if group and title:
+                self._add(rich_label(render.section(*title)))
+            for item in group:
+                self._add(MatchRow(self.icons, snap, item, self._link,
+                                   target=item.comp.id == target_id, shown=plan is not None and item.comp.id == plan.comp.id))
+        if plan is not None:
+            self._add_plan(snap, plan, reason)
+        crafts = advisor.craftable(snap, have) if have else []
+        if crafts:
+            wanted = set(self.target.wanted_items()) if self.target else set()
+            self._add(rich_label(render.craft_title_html(self.target)))
+            for craft in crafts:
+                self._add(CraftRow(self.icons, snap, craft, wanted))
+        elif have and not advice.good:
+            self._add(rich_label(render.p(render.dim(render.CRAFT_NONE))))
+
+    def _add_plan(self, snap: Snapshot, plan: itemplan.CompPlan, reason: str) -> None:
+        self._add(rich_label(render.plan_title_html(plan, reason)))
+        tile = lambda item, **kw: ItemTile(self.icons, snap, item, size=24, **kw)  # noqa: E731
+        lines = 0
+        for need in plan.done:
+            self._add(PlanRow([tile(need.item)], render.plan_done_html(snap, plan, need)))
+            lines += 1
+        for need in plan.craft:
+            self._add(PlanRow([tile(need.item, recipe=True)], render.plan_craft_html(snap, plan, need)))
+            lines += 1
+        for reserve in plan.keep:
+            self._add(PlanRow([ItemTile(self.icons, snap, reserve.have, size=20)], render.plan_keep_html(snap, plan, reserve)))
+            lines += 1
+        for slam in plan.slam:
+            self._add(PlanRow([tile(slam.item, recipe=True)], render.plan_slam_html(snap, slam)))
+            lines += 1
+        if plan.spare:
+            self._add(PlanRow([ItemTile(self.icons, snap, c, size=20) for c in plan.spare], render.plan_spare_html(snap, plan.spare)))
+            lines += 1
+        generic = self.advice.generic if self.advice else {}
+        for item in plan.unused:
+            self._add(PlanRow([tile(item)], render.plan_unused_html(snap, item, generic.get(item, ""))))
+            lines += 1
+        if not lines:
+            self._add(rich_label(render.plan_empty_html()))
 
     def _add(self, widget: QWidget) -> None:
         self.body.insertWidget(self.body.count() - 1, widget)
@@ -493,15 +628,19 @@ class ItemsPage(QWidget):
         return "\n".join(label.text() for label in labels)
 
     def _clear(self) -> None:
-        for b in self.buttons.values():
+        for b in list(self.buttons.values()) + list(self.built_buttons.values()):
             b.blockSignals(True)
             b.set_count(0)
             b.blockSignals(False)
+        self.plan_id = None
         self.refresh()
 
     def _link(self, href: str) -> None:
         if href.startswith("comp:"):
             self.open_comp.emit(href[5:])
+        elif href.startswith("plan:"):
+            self.plan_id = href[5:]
+            self.refresh()
 
 
 # ---------------------------------------------------------------------------

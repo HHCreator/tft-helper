@@ -95,8 +95,18 @@ def test_unit_item_aug(run):
 
 def test_craft(run):
     _, out, _ = run("craft", "暴风大剑", "拳套", "拳套")
-    assert "无尽之刃 = 暴风大剑 + 拳套" in out and "窃贼手套" in out
-    assert "适合的阵容" in out
+    assert "无尽之刃（暴风大剑+拳套）" in out and "窃贼手套" in out
+    assert "推荐 S" in out and "现在合：无尽之刃" in out and "（主 C）" in out
+    # 已经合好的装备、指定阵容
+    _, out, _ = run("craft", "暴风大剑,拳套", "--built", "莫雷洛秘典", "狂徒铠甲", "--comp", "431004")
+    assert "已经合好：莫雷洛秘典×1、狂徒铠甲×1" in out
+    assert "指定阵容 S 古典乐 锤石" in out and "已经有：莫雷洛秘典 → 弗拉基米尔" in out
+    assert "用不上：狂徒铠甲（过渡装·肉装" in out
+    # 只合得出通用装备
+    _, out, _ = run("craft", "锁子甲", "负极斗篷")
+    assert "还看不出该玩什么" in out and "石像鬼石板甲（肉装）" in out
+    code, _, err = run("craft", "暴风大剑", "--built", "拳套")
+    assert code == 1 and "是散件" in err
 
 
 def test_ambiguous_name_lists_candidates(run):

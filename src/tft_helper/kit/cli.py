@@ -5,7 +5,7 @@
     python tools/mtft.py comp 锤石 --detail     # 一个阵容的全部信息（升级节奏、每级搜牌、各等级阵容、站位、阵容代码）
     python tools/mtft.py comps --rank 大师+      # 换段位（默认和网页一样：铂金+）
     python tools/mtft.py unit 烬 / item 无尽之刃 / aug 远征 / augs --tier S
-    python tools/mtft.py craft 暴风大剑 拳套 拳套  # 散件能合成什么、适合哪些阵容
+    python tools/mtft.py craft 暴风大剑 拳套 拳套 --built 莫雷洛秘典  # 推荐阵容、哪些散件留着、合什么过渡装
     python tools/mtft.py find 金铲 / raw comps_data --pick results.data.tft_set
 
 说明见 docs/METATFT-KIT.md。
@@ -19,7 +19,7 @@ import sys
 from dataclasses import asdict
 from typing import Any, Sequence
 
-from tft_helper import advisor
+from tft_helper import advisor, itemplan
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.metatft import LANGS, MetaTftError
 from tft_helper.data.models import Comp, CompDetail
@@ -364,32 +364,83 @@ def cmd_aug(kit: Kit, a: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_craft(kit: Kit, a: argparse.Namespace) -> int:
+def _parse_items(kit: Kit, words: Sequence[str], component: bool) -> dict[str, int] | None:
+    """名字（可以用逗号分开）→ {id: 个数}；component=True 时只收散件，否则只收成装 / 纹章。"""
     s = kit.snap
-    have: dict[str, int] = {}
-    for word in a.components:
+    out: dict[str, int] = {}
+    for word in [w for text in words for w in advisor._SPLIT.split(text) if w]:
         hit = pick_one(kit, word, ("item",))
         if not hit:
-            return 1
-        if s.items[hit[1]].kind != "component":
+            return None
+        kind = s.items[hit[1]].kind
+        if component and kind != "component":
             print(f"{s.name(hit[1])} 不是散件", file=sys.stderr)
-            return 1
-        have[hit[1]] = have.get(hit[1], 0) + 1
+            return None
+        if not component and kind == "component":
+            print(f"{s.name(hit[1])} 是散件，写在前面", file=sys.stderr)
+            return None
+        out[hit[1]] = out.get(hit[1], 0) + 1
+    return out
+
+
+def _plan_lines(s: Snapshot, plan: itemplan.CompPlan, generic: dict[str, str]) -> list[str]:
+    def who(unit: str) -> str:
+        if not unit:
+            return "阵容常出"
+        role = plan.role(unit)
+        return s.name(unit) + (f"（{role}）" if role else "")
+
+    lines = [f"  已经有：{s.name(n.item)} → {who(n.unit)}" for n in plan.done]
+    lines += [f"  现在合：{item_label(s, n.item)} → {who(n.unit)}" for n in plan.craft]
+    lines += [f"  留着：{s.name(r.have)}，再拿 {s.name(r.missing)} 合 {s.name(r.need.item)} → {who(r.need.unit)}" for r in plan.keep]
+    lines += [f"  过渡装：{item_label(s, x.item)}（{x.kind}）先给前排" + (f"，之后给 {s.name(x.unit)}" if x.unit else "") for x in plan.slam]
+    if plan.spare:
+        lines.append("  剩下的散件：" + "、".join(s.name(c) for c in plan.spare))
+    for item in plan.unused:
+        kind = generic.get(item)
+        lines.append(f"  用不上：{s.name(item)}" + (f"（过渡装·{kind}，先给前排带着）" if kind else ""))
+    return lines or ["  手里的散件和装备这个阵容都用不上"]
+
+
+def cmd_craft(kit: Kit, a: argparse.Namespace) -> int:
+    s = kit.snap
+    have = _parse_items(kit, a.components, component=True)
+    built = _parse_items(kit, a.built or [], component=False) if a.built else {}
+    if have is None or built is None:
+        return 1
+    advice = itemplan.recommend(s, have, built, top=a.top or 5)
     crafts = advisor.craftable(s, have)
-    matches = advisor.comps_for_items(s, [c.item.id for c in crafts], top=a.top or 6)
+    target = find_comp(kit, a.comp) if a.comp else None
+    if a.comp and target is None:
+        return 1
     if a.json:
-        emit_json({"craftable": [c.item.id for c in crafts], "comps": [(m.comp.id, m.score, m.hits) for m in matches]})
+        emit_json({
+            "craftable": [c.item.id for c in crafts],
+            "generic": advice.generic,
+            "recommended": [asdict(p) | {"comp": p.comp.id, "rank": p.rank} for p in advice.good],
+            "close": [asdict(p) | {"comp": p.comp.id, "rank": p.rank} for p in advice.close],
+            "slams": [asdict(x) for x in advice.slams],
+        })
         return 0
     print(kit.header())
-    print("手里：" + "、".join(f"{s.name(k)}×{v}" for k, v in have.items()))
-    print("能合成（常用的在前）：")
-    for c in crafts:
-        users = "、".join(s.name(u) for u in (c.stat.units[:3] if c.stat else ()))
-        avg = f"avg {c.stat.avg:.2f}" if c.stat else ""
-        print(f"  {c.item.name} = {build_label(s, c.recipe)}  {avg}  {users}")
-    print("适合的阵容（主 C 推荐出装命中 2 分，阵容常出 1 分）：")
-    for m in matches:
-        print(f"  {m.comp.tier} {m.comp.avg:.2f} {m.comp.name} [{m.comp.id}] 分 {m.score:g}: " + "、".join(s.name(i) for i in m.hits))
+    print("手里：" + "、".join(f"{s.name(k)}×{v}" for k, v in have.items())
+          + ("；已经合好：" + "、".join(f"{s.name(k)}×{v}" for k, v in built.items()) if built else ""))
+    if crafts:
+        print("能合成（常用的在前）：" + "、".join(item_label(s, c.item.id) for c in crafts[:10]))
+    print("通用装备（过渡装）：" + "、".join(f"{s.name(i)}（{k}）" for i, k in advice.generic.items()))
+    print("推荐阵容（合得出主 C / 主坦核心装备或出场率高的非通用装备才推荐；分=合得出的出场率之和，通用装备算一半，留着的散件算 0.3）：")
+    if not advice.good:
+        print("  没有：还看不出该玩什么" + ("，可以先合过渡装：" + "、".join(f"{s.name(x.item)}（{x.kind}）" for x in advice.slams) if advice.slams else ""))
+    for label, plans in (("推荐", advice.good), ("差一个散件", advice.close)):
+        for plan in plans:
+            print(f"{label} {plan.comp.tier} {plan.comp.avg:.2f} {plan.comp.name} [{plan.comp.id}] 分 {plan.score:.2f}"
+                  f" · 主 C {s.name(plan.carry) if plan.carry else '-'} · 主坦 {s.name(plan.tank) if plan.tank else '-'}")
+            print("\n".join(_plan_lines(s, plan, advice.generic)))
+    if target is not None:
+        plan = itemplan.plan_comp(s, target, have, built, advice.generic)
+        print(f"指定阵容 {target.tier} {target.name} [{target.id}] 分 {plan.score:.2f}"
+              f"（{'会推荐' if plan.recommended else '不会推荐：合不出关键装备'}）")
+        print("\n".join(_plan_lines(s, plan, advice.generic)))
     return 0
 
 
@@ -500,8 +551,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("-q", nargs="*", help="名字或说明里含这些字")
     sp.set_defaults(fn=cmd_augs)
 
-    sp = sub.add_parser("craft", parents=[common], help="散件能合成什么、适合哪些阵容")
+    sp = sub.add_parser("craft", parents=[common], help="散件（和已经合好的装备）推荐哪些阵容、散件怎么分")
     sp.add_argument("components", nargs="+", help="散件名字，有两个就写两次")
+    sp.add_argument("--built", nargs="*", help="已经合好的装备，如 --built 莫雷洛秘典 狂徒铠甲")
+    sp.add_argument("--comp", help="再看这个阵容（名字、英雄名或 id）散件怎么分")
     sp.set_defaults(fn=cmd_craft)
 
     sp = sub.add_parser("find", parents=[common], help="按名字找 id")
