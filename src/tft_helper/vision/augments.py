@@ -11,11 +11,15 @@
 
 OCR 会出现错字、漏字、多出标点或空格，所以名称先归一化再精确匹配，匹配不上再用编辑相似度找最接近的。
 两个字以内的名称只接受完全一致：界面上的短词和很多名称只差一两个字，模糊匹配会误认。
+一次三选一的几张卡品质一样（都是银、金或彩）：OCR 漏掉名字末尾的级别时（“电火花 II”读成“电火花”，
+两张是不同品质、不同强度档的卡），按另外几张的品质换成同名的那个版本（same_rarity）。
 """
 
 from __future__ import annotations
 
+import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from statistics import median
@@ -48,11 +52,18 @@ _DROP = set(" \t\r\n　:：·・!！?？,，.。、-—–_'\"“”‘’()（�
 MIN_SCORE = 0.6
 EXACT_ONLY_MAX_LEN = 2
 _MEMO_SIZE = 4096
+# 名称末尾的级别：电火花 II、珠光莲花 Ⅱ、认知税+（同一张卡不同品质的几个版本）
+_LEVEL_SUFFIX = re.compile(r"(?:\s+[IVX]+|\s*[\u2160-\u216b]|\s*\+)$")
 
 
 def normalize_name(text: str) -> str:
     text = unicodedata.normalize("NFKC", text or "")
     return "".join(ch for ch in text if ch not in _DROP).lower()
+
+
+def base_name(name: str) -> str:
+    """去掉名称末尾的级别（II、Ⅲ、+）再归一化：同一张卡的几个版本得到同一个名字。"""
+    return normalize_name(_LEVEL_SUFFIX.sub("", (name or "").strip()))
 
 
 @dataclass(frozen=True)
@@ -76,6 +87,16 @@ class AugmentIndex:
                 self._by_norm[key] = aug
         self._matchers = {k: SequenceMatcher(None, "", k, autojunk=False) for k in self._by_norm}
         self._memo: dict[str, AugmentMatch | None] = {}
+        self._families: dict[str, list[Augment]] = {}
+        for aug in self._by_norm.values():
+            self._families.setdefault(base_name(aug.name), []).append(aug)
+
+    def sibling(self, augment: Augment, rarity: str) -> Augment | None:
+        """同一张卡另一个品质的版本（电火花 → 电火花 II），没有时返回 None。"""
+        for other in self._families.get(base_name(augment.name), ()):
+            if other.rarity == rarity and other.id != augment.id:
+                return other
+        return None
 
     def __len__(self) -> int:
         return len(self._by_norm)
@@ -177,7 +198,29 @@ def detect_cards(lines: Iterable[OcrLine], index: AugmentIndex, game_height: flo
         return []
     if len(cards) > MAX_CARDS:
         cards = sorted(cards, key=lambda c: c.match.score, reverse=True)[:MAX_CARDS]
-    return sorted(cards, key=lambda c: c.line.cx)
+    return same_rarity(sorted(cards, key=lambda c: c.line.cx), index)
+
+
+def same_rarity(cards: list[DetectedCard], index: AugmentIndex) -> list[DetectedCard]:
+    """一次三选一的几张卡品质一样。有一张和另外几张（至少两张）不一样、而且它有那个品质的同名版本时，
+    多半是 OCR 漏了名字末尾的级别（“电火花 II”读成“电火花”），换成那个版本。"""
+    rarities = [c.match.augment.rarity for c in cards if c.match.augment.rarity]
+    if not rarities:
+        return cards
+    common, count = Counter(rarities).most_common(1)[0]
+    if count < 2 or count == len(cards):
+        return cards
+    used = {c.match.augment.id for c in cards}
+    fixed = []
+    for card in cards:
+        augment = card.match.augment
+        if augment.rarity and augment.rarity != common:
+            other = index.sibling(augment, common)
+            if other is not None and other.id not in used:
+                used.add(other.id)
+                card = DetectedCard(AugmentMatch(other, card.match.score, card.match.text), card.line)
+        fixed.append(card)
+    return fixed
 
 
 @dataclass(frozen=True)

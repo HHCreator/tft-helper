@@ -10,7 +10,7 @@
 - 卡片在屏幕上时，每次只截横带、对比几张卡标题那一小块（很便宜），变了（刷新了一张、选完关掉）
   才重新识别，没变就沿用上次的结果，最多 REFRESH_S 秒强制重新识别一次；
 - 一张卡都认不出时，上一次的结果再显示 HOLD_S 秒（偶尔一帧没认出来时强度档不闪）。
-- 截到的画面全黑（游戏用全屏时常见）时不识别，提示改成窗口化。
+- 截到的画面全黑（游戏用全屏时常见）时不识别，提示改成窗口化；游戏窗口太小（低于 MIN_GAME_HEIGHT）时也不识别，提示放大。
 云顶之弈 2026 年 11 月起有自己的客户端（见 screen.py），找到的就是云顶之弈。以前在英雄联盟的游戏窗口里玩时，
 大乱斗、匹配也是同一个窗口，所以那种窗口每隔 MODE_CHECK_S 秒问一下游戏自己的只读接口（Live Client Data API）
 现在是什么模式，不是云顶之弈不识别；问不到时照常识别。
@@ -64,6 +64,8 @@ HOLD_S = 0.6
 MIN_OCR_GAP_S = 0.3
 MODE_CHECK_S = 20.0
 RELEASE_S = 30.0
+# 游戏画面比这还矮（像素）时字太小，认不出来（新客户端录像 439 像素高的画面认得出，264 的认不出）
+MIN_GAME_HEIGHT = 400
 # 标题那一小块缩成多大来比较、平均每个像素差多少算变了（0~255）
 THUMB = (48, 12)
 TITLE_CHANGE = 8.0
@@ -74,6 +76,7 @@ TFT_MODE = "TFT"
 NOTE_NO_WINDOW = "没找到云顶之弈的游戏窗口（开着游戏才会识别）"
 NOTE_BACKGROUND = "游戏不在前台，暂停识别"
 NOTE_BLANK = "截到的游戏画面是全黑的（游戏用“全屏”时常见）：请在游戏设置里改成“窗口化”"
+NOTE_TOO_SMALL = "游戏窗口太小（{height} 像素高），认不出海克斯：把游戏窗口放大一些"
 NOTE_NOT_TFT = "现在不是云顶之弈的对局，不识别"
 NOTE_NO_DATA = "还没下载到海克斯数据"
 NOTE_LOOKING = "对局中：海克斯三选一出现时会自动认出来"
@@ -218,6 +221,9 @@ class AugmentWatcher:
         if not self._is_tft(window, now):
             self._forget()
             return AugmentView(game=game, note=NOTE_NOT_TFT)
+        if game.height < MIN_GAME_HEIGHT:
+            self._forget()
+            return AugmentView(game=game, note=NOTE_TOO_SMALL.format(height=game.height))
         index = self._index()
         if index is None or not len(index):
             return AugmentView(game=game, note=NOTE_NO_DATA)

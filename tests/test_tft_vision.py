@@ -17,6 +17,7 @@ from tft_helper.vision import augments as aug_mod
 from tft_helper.vision.augments import (
     AugmentIndex,
     Slot,
+    base_name,
     detect_cards,
     missing_slots,
     normalize_name,
@@ -35,6 +36,7 @@ from tft_helper.vision.watcher import (
     NOTE_NO_DATA,
     NOTE_NO_WINDOW,
     NOTE_NOT_TFT,
+    NOTE_TOO_SMALL,
     RELEASE_S,
     AugmentWatcher,
     save_capture,
@@ -51,6 +53,8 @@ AUGS = [
     Augment("DA_Box2", "盲盒", "Gold", "", "S"),
     Augment("DA_Short", "远征", "Silver", "", "B"),
     Augment("DA_Untiered", "生日礼物", "Prismatic", "", ""),
+    Augment("DA_ElecI", "电火花", "Silver", "", "A"),
+    Augment("DA_ElecII", "电火花 II", "Gold", "", "B"),
 ]
 
 
@@ -131,6 +135,24 @@ def test_needs_two_cards_on_the_same_row(index):
     assert detect_cards([line("作弊码", 264, 136), line("恶意货币化", 1076, 236)], index, 1080) == []
     # 同一张卡上的两行字（离得太近）只算一张
     assert detect_cards([line("作弊码", 670, 136), line("恶意货币化", 700, 140)], index, 1080) == []
+
+
+def test_a_dropped_level_suffix_is_fixed_by_the_other_cards_rarity(index):
+    assert base_name("电火花 II") == base_name("电火花") == "电火花" and base_name("认知税+") == "认知税"
+    assert base_name("珠光莲花 Ⅱ") == "珠光莲花" and base_name("Kami") == "kami"
+    # 新客户端录像里“电火花 II”被读成“电火花”：另外两张是金色的，三选一品质一样，所以是金色的“电火花 II”
+    cards = detect_cards(scene_lines(("电火花", "珠光莲花", "恶意货币化")), index, 1080)
+    assert [c.match.augment.id for c in cards] == ["DA_ElecII", "DA_Lotus", "DA_Money"]
+    assert cards[0].match.text == "电火花"
+    cards = detect_cards(scene_lines(("认知税", "珠光莲花", "恶意货币化")), index, 1080)   # 漏了“+”
+    assert cards[0].match.augment.id == "DA_TaxPlus"
+    # 品质本来就一样、或者凑不出多数（只认出两张、三张各不一样）时不动
+    cards = detect_cards(scene_lines(("电火花", "作弊码", "认知税")), index, 1080)
+    assert [c.match.augment.id for c in cards] == ["DA_ElecI", "DA_Cheat", "DA_Tax"]
+    cards = detect_cards(scene_lines(("电火花", "", "恶意货币化")), index, 1080)
+    assert [c.match.augment.id for c in cards] == ["DA_ElecI", "DA_Money"]
+    cards = detect_cards(scene_lines(("珠光莲花 II", "作弊码", "恶意货币化")), index, 1080)
+    assert [c.match.augment.id for c in cards] == ["DA_Lotus2", "DA_Cheat", "DA_Money"]
 
 
 def test_infers_where_the_missing_card_is(index):
@@ -349,6 +371,15 @@ def test_watcher_reports_missing_data_or_ocr():
     scene.engine_error = "没有安装文字识别（rapidocr_onnxruntime）"
     w = scene.watcher()
     assert w.poll().note == "文字识别不可用：没有安装文字识别（rapidocr_onnxruntime）"
+
+
+def test_watcher_says_so_when_the_game_window_is_too_small():
+    scene = Scene()
+    w = scene.watcher()
+    scene.window = GameWindow(Rect(0, 0, 463, 264), True)
+    scene.show(("珠光莲花 II", "作弊码", "恶意货币化"))
+    view = w.poll()
+    assert view.note == NOTE_TOO_SMALL.format(height=264) and w.ocr_count == 0 and not scene.grabbers
 
 
 def test_watcher_says_so_when_the_screen_is_black():
