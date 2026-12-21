@@ -2,7 +2,7 @@
 
 在没有界面的环境里（GitHub Actions）检查 exe 里该带的东西都带上了：图标、界面能建出来、
 英雄头像用的 PNG 能读、联网用的 httpx 在、卸载脚本在、开发者功能没打包进来、
-文字识别模型能加载并认出一行中文海克斯名称。
+找游戏窗口用的系统函数能用、文字识别模型能加载并认出一行中文海克斯名称。
 不联网，不写任何文件（除非设置了 TFT_HELPER_SELFTEST_REPORT，把结果写到那个文件里方便 CI 查看）。
 返回 0 表示通过。
 """
@@ -65,6 +65,7 @@ def _checks(report: list[str]) -> None:
         raise RuntimeError("卸载脚本没打包进去，或者不是带 BOM 的 UTF-8")
     report.append("卸载脚本：已打包")
     _check_no_dev(report)
+    _check_windows(report)
     _check_ocr(report)
 
 
@@ -78,6 +79,26 @@ def _check_no_dev(report: list[str]) -> None:
     if importlib.util.find_spec("tft_helper.dev") is not None:
         raise RuntimeError("开发者功能（tft_helper.dev）被打包进去了")
     report.append("开发者功能：没有打包进来")
+
+
+def _check_windows(report: list[str]) -> None:
+    """找游戏窗口用的系统函数（进程列表、窗口列表、显示器）在打包后的 exe 里能用。"""
+    if sys.platform != "win32":
+        report.append("找游戏窗口：不是 Windows，跳过")
+        return
+    from tft_helper.vision.screen import _win32, diagnose, find_game_window
+
+    api = _win32()
+    names = api.process_names()
+    if not names:
+        raise RuntimeError("列不出进程（找游戏窗口要用）")
+    windows = api.windows()
+    window = find_game_window()
+    diag = diagnose()
+    if diag.error:
+        raise RuntimeError(f"窗口信息拿不到：{diag.error}")
+    found = f"找到了 {window.exe}" if window else "没开游戏"
+    report.append(f"找游戏窗口：{len(names)} 个进程、{len(windows)} 个窗口，{found}，显示器 {diag.monitor}")
 
 
 def _check_ocr(report: list[str]) -> None:

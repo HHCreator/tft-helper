@@ -10,14 +10,17 @@
 - 卡片在屏幕上时，每次只截横带、对比几张卡标题那一小块（很便宜），变了（刷新了一张、选完关掉）
   才重新识别，没变就沿用上次的结果，最多 REFRESH_S 秒强制重新识别一次；
 - 一张卡都认不出时，上一次的结果再显示 HOLD_S 秒（偶尔一帧没认出来时强度档不闪）。
-不是云顶之弈的对局（大乱斗、匹配……同一个游戏窗口）不识别：每隔 MODE_CHECK_S 秒问一下游戏自己的
-只读接口（Live Client Data API）现在是什么模式；问不到时照常识别。
+- 截到的画面全黑（游戏用全屏时常见）时不识别，提示改成窗口化。
+云顶之弈 2026 年 11 月起有自己的客户端（见 screen.py），找到的就是云顶之弈。以前在英雄联盟的游戏窗口里玩时，
+大乱斗、匹配也是同一个窗口，所以那种窗口每隔 MODE_CHECK_S 秒问一下游戏自己的只读接口（Live Client Data API）
+现在是什么模式，不是云顶之弈不识别；问不到时照常识别。
 游戏窗口关掉 RELEASE_S 秒后，放掉文字识别引擎和截图用的内存，下一局再加载。
 """
 
 from __future__ import annotations
 
 import logging
+import platform
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +29,7 @@ from typing import Callable
 import numpy as np
 from PIL import Image
 
+from tft_helper import __version__
 from tft_helper.data.models import Augment
 from tft_helper.vision.augments import (
     AugmentIndex,
@@ -38,7 +42,18 @@ from tft_helper.vision.augments import (
     unscale_lines,
 )
 from tft_helper.vision.ocr import OcrEngine, OcrLine, OcrUnavailable, create_engine, release_engine
-from tft_helper.vision.screen import GameWindow, Rect, ScreenGrabber, find_game_window, make_grabber
+from tft_helper.vision.screen import (
+    CLIENT_TFT,
+    Diagnosis,
+    GameWindow,
+    Rect,
+    ScreenGrabber,
+    find_game_window,
+    is_blank,
+    is_related,
+    make_grabber,
+)
+from tft_helper.vision.screen import diagnose as diagnose_windows
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +71,9 @@ TITLE_CHANGE = 8.0
 LIVE_CLIENT_URL = "https://127.0.0.1:2999"
 TFT_MODE = "TFT"
 
-NOTE_NO_WINDOW = "没找到游戏窗口（对局里才会识别；游戏要用无边框或窗口模式）"
+NOTE_NO_WINDOW = "没找到云顶之弈的游戏窗口（开着游戏才会识别）"
 NOTE_BACKGROUND = "游戏不在前台，暂停识别"
+NOTE_BLANK = "截到的游戏画面是全黑的（游戏用“全屏”时常见）：请在游戏设置里改成“窗口化”"
 NOTE_NOT_TFT = "现在不是云顶之弈的对局，不识别"
 NOTE_NO_DATA = "还没下载到海克斯数据"
 NOTE_LOOKING = "对局中：海克斯三选一出现时会自动认出来"
@@ -173,7 +189,9 @@ class AugmentWatcher:
             self._grabber = self._make_grabber()
         return self._grabber
 
-    def _is_tft(self, now: float) -> bool:
+    def _is_tft(self, window: GameWindow, now: float) -> bool:
+        if window.client == CLIENT_TFT:   # 云顶之弈自己的客户端
+            return True
         if now - self._mode_at >= MODE_CHECK_S:
             self._mode = self._game_mode()
             self._mode_at = now
@@ -197,7 +215,7 @@ class AugmentWatcher:
         if not window.foreground:
             self._forget()
             return AugmentView(game=game, note=NOTE_BACKGROUND)
-        if not self._is_tft(now):
+        if not self._is_tft(window, now):
             self._forget()
             return AugmentView(game=game, note=NOTE_NOT_TFT)
         index = self._index()
@@ -218,6 +236,11 @@ class AugmentWatcher:
             self._close_grabber()
             self._forget()
             return AugmentView(game=game, note=f"截图失败：{exc}")
+        if is_blank(image):
+            self._forget()
+            self._last_ocr_at = now   # 和没认出卡一样，过 IDLE_OCR_S 秒再截
+            self._idle = AugmentView(game=game, note=NOTE_BLANK)
+            return self._idle
         if showing:
             changed = self._titles_changed(image)
             if not changed and now - self._last_ocr_at < REFRESH_S:
@@ -314,30 +337,67 @@ class AugmentWatcher:
         self._release()
 
 
+@dataclass(frozen=True)
+class CaptureResult:
+    png: Path
+    found: bool    # 找到游戏窗口了吗（没找到时存的是整个屏幕）
+    blank: bool    # 截到的是不是全黑
+
+    @property
+    def summary(self) -> str:
+        if not self.found:
+            return "没找到云顶之弈的游戏窗口，存的是整个屏幕。"
+        if self.blank:
+            return "截到的游戏画面是全黑的：游戏用“全屏”时常见，请在游戏设置里改成“窗口化”再试。"
+        return "截到了游戏画面。"
+
+
+def _client_name(client: str) -> str:
+    return "云顶之弈客户端" if client == CLIENT_TFT else "英雄联盟的游戏窗口"
+
+
 def save_capture(folder: Path, watcher: AugmentWatcher | None, *,
                  find_window: Callable[[], GameWindow | None] = find_game_window,
                  grabber_factory: Callable[[], ScreenGrabber] = make_grabber,
-                 view: AugmentView | None = None) -> Path:
-    """“保存识别截图”：把现在的游戏画面存成 PNG，旁边放一个 txt，写上最近一次识别读到的文字，
-    方便排查认不出来的情况。截图只存在本机这个文件夹里。返回 PNG 的路径；没找到游戏窗口时抛 RuntimeError。"""
+                 diagnose: Callable[[], Diagnosis] = diagnose_windows,
+                 view: AugmentView | None = None) -> CaptureResult:
+    """“保存识别截图”：把现在的游戏画面存成 PNG，旁边放一个 txt，写上游戏窗口、和游戏有关的窗口、
+    最近一次识别读到的文字，方便排查认不出来的情况。没找到游戏窗口时存整个屏幕（前台窗口所在的显示器）。
+    截图只存在本机这个文件夹里。拿不到屏幕大小时抛 RuntimeError。"""
     window = find_window()
-    if window is None:
-        raise RuntimeError("没找到游戏窗口：要在对局里、游戏用无边框或窗口模式时保存")
+    diag = diagnose()
+    rect = window.rect if window is not None else diag.monitor
+    if rect is None:
+        raise RuntimeError("没找到云顶之弈的游戏窗口，也拿不到屏幕的大小")
     grabber = grabber_factory()
     try:
-        image = grabber.grab(window.rect)
+        image = grabber.grab(rect)
     finally:
         grabber.close()
+    result_blank = is_blank(image)
     folder.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     png = folder / f"tft-{stamp}.png"
     image.save(png)
-    g = window.rect
-    band = title_band(g.width, g.height)
+    result = CaptureResult(png, window is not None, result_blank)
+
     lines = [
-        f"游戏画面：{g.width}×{g.height}，左上角 ({g.left}, {g.top})，前台：{window.foreground}",
-        f"识别的横带（相对游戏画面）：左 {band.left} 上 {band.top} 宽 {band.width} 高 {band.height}",
+        f"云顶之弈助手 {__version__}，{platform.platform()}",
+        f"保存时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"结果：{result.summary}",
     ]
+    if window is not None:
+        g = window.rect
+        band = title_band(g.width, g.height)
+        lines += [
+            f"游戏窗口（{_client_name(window.client)}）：进程 {window.exe or '（不知道）'}，窗口类 {window.class_name!r}，"
+            f"标题 {window.title!r}",
+            f"游戏画面：{g.width}×{g.height}，左上角 ({g.left}, {g.top})，前台：{window.foreground}",
+            f"识别的横带（相对游戏画面）：左 {band.left} 上 {band.top} 宽 {band.width} 高 {band.height}",
+        ]
+    else:
+        lines.append(f"游戏窗口：没找到。截的是整个屏幕：{rect.width}×{rect.height}，左上角 ({rect.left}, {rect.top})")
+    lines.append(f"截图全黑：{'是' if result_blank else '否'}")
     if view is not None:
         lines.append("这时认出的卡：" + ("、".join(f"{c.augment.name}（{c.augment.tier or '无'}档，相似度 {c.score}）"
                                             for c in view.cards) or "没有") + (f"；{view.note}" if view.note else ""))
@@ -347,5 +407,14 @@ def save_capture(folder: Path, watcher: AugmentWatcher | None, *,
         lines.append(f"一共识别了 {watcher.ocr_count} 次；最近一次读到的文字（坐标相对横带）：")
         for line in watcher.last_lines:
             lines.append(f"  {line.text!r} x={line.x:.0f} y={line.y:.0f} w={line.w:.0f} h={line.h:.0f} 分数={line.score:.2f}")
+    lines.append(f"和游戏有关的窗口（{len(diag.related)} 个）：")
+    lines += [f"  {info.describe()}" for info in diag.related]
+    if diag.foreground is not None:
+        # 和游戏无关的前台窗口只写进程和窗口类，不写标题（可能是网页、聊天的标题）
+        lines.append("前台窗口：" + diag.foreground.describe(with_title=is_related(diag.foreground)))
+    else:
+        lines.append("前台窗口：本程序自己，或者拿不到")
+    if diag.error:
+        lines.append(f"窗口信息拿不到：{diag.error}")
     png.with_suffix(".txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return png
+    return result
