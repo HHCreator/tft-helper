@@ -156,7 +156,20 @@ Check (-not $procA.HasExited) "A 的程序打开了（进程 $($procA.Id)）"
 # cmd /c 后面有两对以上引号时会去掉第一个和最后一个引号，所以用 /s 再在整条命令外面多套一对引号
 Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -WorkingDirectory $appA -WindowStyle Hidden `
     -ArgumentList '/s', '/c', "`"`"$(Join-Path $appA '卸载.bat')`" -Yes -Silent -DataDir `"$dataA`"`""
-Check (Wait-Until { -not (Test-Path -LiteralPath $parentA) }) 'A 的文件夹（连同外面以压缩包命名的那层）删掉了'
+# .bat 用 start 另开 PowerShell 后马上退出；找到那个 PowerShell，等它做完再检查
+# （它先删程序文件夹，再清理设置和 Windows 的记录，只等文件夹消失会检查得太早）
+$deadline = (Get-Date).AddSeconds(120)
+$seen = $false
+while ((Get-Date) -lt $deadline) {
+    $workers = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($appA) })
+    if ($workers.Count -gt 0) { $seen = $true }
+    elseif ($seen -or -not (Test-Path -LiteralPath $parentA)) { break }
+    Start-Sleep -Milliseconds 300
+}
+Start-Sleep -Seconds 1
+Check ($seen -or -not (Test-Path -LiteralPath $exeA)) '卸载.bat 启动了卸载脚本'
+Check (-not (Test-Path -LiteralPath $parentA)) 'A 的文件夹（连同外面以压缩包命名的那层）删掉了'
 Check ($procA.HasExited -or (Wait-Until { $procA.HasExited } 10)) 'A 的程序被关掉了'
 Check (-not (Test-Path -LiteralPath $linkA)) '指向 A 的桌面快捷方式删掉了'
 Check (Test-Path -LiteralPath $linkOther) '别的程序的桌面快捷方式还在'
