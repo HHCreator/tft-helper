@@ -5,10 +5,10 @@
 
 from __future__ import annotations
 
-from typing import Mapping, Sequence
+from typing import Sequence
 
 from tft_helper import advisor
-from tft_helper.data.models import Augment, Board, Comp, CompDetail, UnitBuild
+from tft_helper.data.models import Augment, Board, Comp, CompDetail, CompItem, ItemCarrier, UnitBuild
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.ui.theme import (
     DIM,
@@ -17,6 +17,7 @@ from tft_helper.ui.theme import (
     RARITY_COLORS,
     STAR,
     TIER_COLORS,
+    WARN,
     dim,
     e,
     keep,
@@ -34,25 +35,6 @@ def count_text(n: int) -> str:
 
 def section(title: str, hint: str = "") -> str:
     return p(f"<b>{e(title)}</b>" + (f"&nbsp; {dim(hint, 10)}" if hint else ""), top=9)
-
-
-def item_with_recipe(snap: Snapshot, item_id: str) -> str:
-    item = snap.items.get(item_id)
-    name = e(snap.name(item_id))
-    if item and len(item.composition) == 2:
-        return name + dim(" " + "+".join(snap.name(c) for c in item.composition), 10)
-    return name
-
-
-def builds_table(snap: Snapshot, comp: Comp, builds: Sequence[UnitBuild]) -> str:
-    rows = []
-    for b in builds:
-        items = "<br>".join(item_with_recipe(snap, i) for i in b.items)
-        rows.append(
-            f"<tr><td style='padding:3px 8px 3px 0'>{unit_html(snap, b.unit, star=b.unit in comp.three_stars, bold=True)}</td>"
-            f"<td style='padding:3px 0'>{items}</td></tr>"
-        )
-    return "<table cellspacing='0' cellpadding='0' style='margin-top:2px'>" + "".join(rows) + "</table>"
 
 
 def lock_badge() -> str:
@@ -104,10 +86,56 @@ def unlock_html(snap: Snapshot, units: Sequence[str]) -> str:
     return p(dim("这些英雄要先在本局达成条件才会出现在商店：", 10), top=4) + "".join(lines)
 
 
-def builds_html(snap: Snapshot, comp: Comp, title: str = "主 C 出装") -> str:
-    if not comp.builds:
-        return ""
-    return section(title, "小字是合成用的散件") + builds_table(snap, comp, comp.builds)
+# ---------------------------------------------------------------------------
+# 装备：主 C 出装、装备优先级、优先给谁带（图标是另外画的，这里只是标题和小字）
+# ---------------------------------------------------------------------------
+
+BUILDS_HINT = "MetaTFT 推荐；小图是合成用的散件"
+BUILDS_TIP = ("MetaTFT 给这个阵容推荐的主 C / 主坦三件装备。每件装备下面的两个小图是合成用的散件，鼠标停在图标上看名字和说明。"
+              "平均名次是带这一套时的平均名次，括号里是比整个阵容的平均名次好（绿）或差（红）多少名。")
+PRIORITY_HINT = "越靠前越先做；%=平均每局几件"
+PRIORITY_TIP = ("按这件装备在这个阵容里的出场率排：平均每局做几件（100% = 每局一件，常做两件的会超过 100%）。"
+                "百分比前面的小头像是最常带它的英雄；鼠标停在图标上看合成、平均名次和都是谁在带。")
+CARRIERS_HINT = "带满 3 件越多越优先"
+CARRIERS_TIP = ("按整个阵容里这个英雄带满 3 件装备的比例排，越靠前越该先给装备。"
+                "常带 = 这个英雄上场时带着这件装备的比例；整套 = 它带满 3 件时最常见的几套组合，"
+                "出场 = 用这一套的比例，平均 = 用这一套时的平均名次，括号里是比整个阵容的平均名次好（绿）或差（红）多少名。")
+
+
+def rate_text(rate: float) -> str:
+    """出场率：平均每局几件，1.08 → 108%。"""
+    return f"{rate * 100:.0f}%"
+
+
+def priority_tooltip(snap: Snapshot, item: CompItem) -> list[str]:
+    lines = [f"出场率 {rate_text(item.rate)}（平均每局 {item.rate:.2f} 件）· 带着它平均名次 {item.avg:.2f}"]
+    if item.holders:
+        lines.append("谁带：" + "、".join(f"{e(snap.name(h.unit))} {pct(h.share, 0)}" for h in item.holders[:4]))
+    return lines
+
+
+def place_change_html(change: float) -> str:
+    """比整个阵容的平均名次好多少（MetaTFT 的 place_change）：负数（更好）绿色，正数红色。"""
+    color = GOOD if change <= -0.05 else WARN if change >= 0.05 else DIM
+    return span(f"({change:+.2f})", color, size=10)
+
+
+def recommended_build_html(build: UnitBuild) -> str:
+    return p(dim("平均名次 ", 10) + f"{build.avg:.2f} " + place_change_html(build.place_change))
+
+
+def build_stats_html(build: UnitBuild) -> str:
+    share = pct(build.share, 0 if build.share >= 0.1 else 1)
+    return p(dim("出场 ", 10) + share + dim(" · 平均 ", 10) + f"{build.avg:.2f} " + place_change_html(build.place_change))
+
+
+def carrier_header_html(snap: Snapshot, carrier: ItemCarrier) -> str:
+    parts = [f"<b>{e(snap.name(carrier.unit))}</b>"]
+    if carrier.rate < 0.95:
+        parts.append(dim(f"上场 {pct(carrier.rate, 0)}"))
+    parts.append(span(f"带满 3 件 {pct(carrier.full_rate, 0)}", STAR, bold=True))
+    parts.append(dim(f"平均 {carrier.avg_items:.1f} 件"))
+    return p(" · ".join(parts))
 
 
 def traits_html(snap: Snapshot, comp: Comp) -> str:
@@ -174,28 +202,30 @@ def board_header_html(board: Board) -> str:
 # 装备
 # ---------------------------------------------------------------------------
 
-def craft_html(snap: Snapshot, have: Mapping[str, int], target: Comp | None = None) -> str:
-    if not any(v > 0 for v in have.values()):
-        return p(dim("点上面的散件记下你手里有什么（左键 +1，右键 −1），这里会列出能合成的装备、谁用得好，以及适合的阵容。"))
-    crafts = advisor.craftable(snap, have)
-    if not crafts:
-        return p(dim("这些散件还凑不成一件成装，再拿一个散件试试。"))
-    wanted = set(target.wanted_items()) if target else set()
-    parts = [section("能合成", "常用的在前" + ("，✓=目标阵容要" if target else ""))]
-    for c in crafts:
-        mark = span(" ✓", GOOD, bold=True) if c.item.id in wanted else ""
-        recipe = dim(" " + "+".join(snap.name(x) for x in c.recipe), 10)
-        avg = f"&nbsp; {dim('平均 %.2f' % c.stat.avg, 10)}" if c.stat else ""
-        parts.append(p(f"<b>{e(c.item.name)}</b>{mark}{recipe}{avg}", top=4))
-        if c.stat and c.stat.units:
-            parts.append(p(dim("　谁用得好：" + "、".join(snap.name(u) for u in c.stat.units[:4]), 10)))
-    matches = advisor.comps_for_items(snap, [c.item.id for c in crafts], top=5)
-    if matches:
-        parts.append(section("适合的阵容", "点名字看详情"))
-        for m in matches:
-            link = f'<a href="comp:{m.comp.id}" style="color:{LINK}; text-decoration:none">{e(m.comp.name)}</a>'
-            parts.append(p(f"{tier_badge(m.comp.tier)} {link}&nbsp; {dim('用得上：' + '、'.join(snap.name(i) for i in m.hits), 10)}", top=3))
-    return "".join(parts)
+CRAFT_EMPTY = "点上面的散件记下你手里有什么（左键 +1，右键 −1），这里会列出能合成的装备、谁用得好，以及适合的阵容。"
+CRAFT_NONE = "这些散件还凑不成一件成装，再拿一个散件试试。"
+
+
+def craft_title_html(target: Comp | None) -> str:
+    return section("能合成", "常用的在前，小图是合成用的散件" + ("，✓=目标阵容要" if target else ""))
+
+
+def craft_row_html(snap: Snapshot, craft: advisor.Craft, wanted: set[str]) -> str:
+    """能合成的一件装备（图标另外画）：名字、✓、平均名次、谁用得好。"""
+    mark = span(" ✓", GOOD, bold=True) if craft.item.id in wanted else ""
+    avg = f"&nbsp; {dim('平均 %.2f' % craft.stat.avg, 10)}" if craft.stat else ""
+    out = p(f"<b>{e(craft.item.name)}</b>{mark}{avg}")
+    if craft.stat and craft.stat.units:
+        out += p(dim("谁用得好：" + "、".join(snap.name(u) for u in craft.stat.units[:4]), 10))
+    return out
+
+
+MATCHES_TITLE = ("适合的阵容", "点名字看详情；后面是用得上的装备")
+
+
+def match_html(match: advisor.CompMatch) -> str:
+    link = f'<a href="comp:{match.comp.id}" style="color:{LINK}; text-decoration:none">{e(match.comp.name)}</a>'
+    return p(f"{tier_badge(match.comp.tier)} {link}")
 
 
 # ---------------------------------------------------------------------------

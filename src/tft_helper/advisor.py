@@ -13,7 +13,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Iterable, Mapping, Sequence
 
-from tft_helper.data.models import Comp, CompDetail, Item, ItemStat
+from tft_helper.data.models import Comp, CompDetail, CompItem, Item, ItemCarrier, ItemStat
 from tft_helper.data.snapshot import Snapshot
 
 
@@ -88,7 +88,7 @@ def comps_for_items(snapshot: Snapshot, items: Iterable[str], comps: list[Comp] 
     out: list[CompMatch] = []
     for comp in comps if comps is not None else snapshot.visible_comps():
         build_items = {i for b in comp.builds for i in b.items}
-        common = {i for i, _n, _avg in comp.top_items[:8]}
+        common = {i.item for i in comp.top_items[:8]}
         hits = [i for i in comp.wanted_items() if i in wanted]
         score = sum(2.0 if i in build_items else 1.0 if i in common else 0.0 for i in hits)
         if score:
@@ -250,3 +250,33 @@ def unlock_text(snapshot: Snapshot, unit_id: str) -> str:
 def unlockables(snapshot: Snapshot, units: Iterable[str]) -> list[tuple[str, str]]:
     """一套阵容里要解锁的英雄和条件。"""
     return [(u, unlock_text(snapshot, u)) for u in dict.fromkeys(units) if unlock_text(snapshot, u)]
+
+
+# ---------------------------------------------------------------------------
+# 装备优先级、优先给谁带装备
+# ---------------------------------------------------------------------------
+
+# 列进“装备优先级”的装备：散件合成的成装和纹章。散件、神器、光明装备、辅助装备不是自己合的，不列
+PRIORITY_KINDS = ("craftable", "emblem")
+
+
+def _craftable(snapshot: Snapshot, item_id: str) -> bool:
+    item = snapshot.items.get(item_id)
+    return item is not None and item.kind in PRIORITY_KINDS
+
+
+def item_priority(snapshot: Snapshot, comp: Comp, detail: CompDetail | None = None, top: int = 9) -> list[CompItem]:
+    """这个阵容先做哪些成装：按在这个阵容里的出场率排（平均每局几件）。
+    有详情时带“谁带”；没有时用阵容榜里的前几件（顺序一样，只是没有“谁带”）。"""
+    source = detail.items if detail is not None and detail.items else comp.top_items
+    return [i for i in source if _craftable(snapshot, i.item)][:top]
+
+
+def item_carriers(detail: CompDetail, top: int = 5, min_priority: float = 0.1) -> list[ItemCarrier]:
+    """优先给谁带装备：按整个阵容里带满 3 件的比例排；不到 10% 的不算核心（一般是前排挂件）。"""
+    return [c for c in detail.carriers if c.priority >= min_priority][:top]
+
+
+def carrier_items(snapshot: Snapshot, detail: CompDetail, unit: str, top: int = 4, min_rate: float = 0.05) -> list[tuple[str, float]]:
+    """这个英雄常带的成装和带它的比例（上场时）。"""
+    return [(i, r) for i, r in detail.items_on(unit) if r >= min_rate and _craftable(snapshot, i)][:top]

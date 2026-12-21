@@ -1,4 +1,5 @@
-"""一个阵容的完整内容：最终阵容头像、要解锁的英雄、出装、每个等级的阵容和站位。阵容页的详情和目标页共用。"""
+"""一个阵容的完整内容：最终阵容头像、要解锁的英雄、出装、装备优先级、优先给谁带装备、每个等级的阵容和站位。
+阵容页的详情和目标页共用。装备都用小图标表示，鼠标停上去看名字和合成。"""
 
 from __future__ import annotations
 
@@ -7,12 +8,12 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from tft_helper import advisor
-from tft_helper.data.models import Board, Comp, CompDetail
+from tft_helper.data.models import Board, Comp, CompDetail, ItemCarrier, UnitBuild
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.ui import render
 from tft_helper.ui.icons import IconCache
-from tft_helper.ui.theme import DIM, WARN, dim, p, span
-from tft_helper.ui.widgets import CopyCodeButton, HexBoard, UnitStrip
+from tft_helper.ui.theme import DIM, WARN, dim, p, pct, span
+from tft_helper.ui.widgets import CopyCodeButton, HexBoard, ItemStrip, ItemTile, UnitStrip, UnitTile
 
 
 def rich_label(text: str = "") -> QLabel:
@@ -33,6 +34,99 @@ def dim_label(text: str) -> QLabel:
 def repolish(widget: QWidget) -> None:
     widget.style().unpolish(widget)
     widget.style().polish(widget)
+
+
+def drop_widgets(layout: QVBoxLayout | QHBoxLayout, widgets: list[QWidget]) -> None:
+    for widget in widgets:
+        layout.removeWidget(widget)
+        widget.hide()
+        widget.setParent(None)
+        widget.deleteLater()
+    widgets.clear()
+
+
+# ---------------------------------------------------------------------------
+# 装备
+# ---------------------------------------------------------------------------
+
+class BuildRow(QWidget):
+    """一套三件装备：可选的英雄头像 + 三个装备图标（可选带合成散件）+ 右边一段小字。"""
+
+    def __init__(
+        self,
+        icons: IconCache,
+        snap: Snapshot,
+        build: UnitBuild,
+        *,
+        text: str = "",
+        unit: bool = True,
+        star: bool = False,
+        recipe: bool = False,
+        size: int = 24,
+        label: str | None = None,
+    ) -> None:
+        """label 不是 None 时左边留一列小字（"" = 空着，用来和上一行对齐）。"""
+        super().__init__()
+        self.build = build
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(3)
+        if label is not None:
+            tag = dim_label(label)
+            tag.setFixedWidth(26)
+            h.addWidget(tag, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.unit = UnitTile(icons, snap, build.unit, star=3 if star else 0, carry=True) if unit else None
+        if self.unit is not None:
+            h.addWidget(self.unit, 0, Qt.AlignmentFlag.AlignTop)
+            h.addSpacing(3)
+        self.tiles = [ItemTile(icons, snap, item, size=size, recipe=recipe) for item in build.items]
+        for tile in self.tiles:
+            h.addWidget(tile, 0, Qt.AlignmentFlag.AlignTop)
+        self.text = rich_label(text)
+        h.addSpacing(4)
+        h.addWidget(self.text, 1, Qt.AlignmentFlag.AlignVCenter)
+
+    def items(self) -> list[str]:
+        return [t.item_id for t in self.tiles]
+
+
+class CarrierBlock(QWidget):
+    """优先给谁带装备里的一个英雄：头像、带满 3 件的比例、常带的装备、最常见的几套整套出装。"""
+
+    def __init__(self, icons: IconCache, snap: Snapshot, comp: Comp, detail: CompDetail, carrier: ItemCarrier, *, builds: int = 3) -> None:
+        super().__init__()
+        self.carrier = carrier
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 2, 0, 2)
+        h.setSpacing(6)
+        self.unit = UnitTile(icons, snap, carrier.unit, star=3 if carrier.unit in comp.three_stars else 0, carry=True)
+        h.addWidget(self.unit, 0, Qt.AlignmentFlag.AlignTop)
+        right = QVBoxLayout()
+        right.setSpacing(3)
+        self.header = rich_label(render.carrier_header_html(snap, carrier))
+        right.addWidget(self.header)
+        common = advisor.carrier_items(snap, detail, carrier.unit)
+        self.common = ItemStrip()
+        self.common.set_tiles([
+            ItemTile(icons, snap, item, size=22, caption=pct(rate, 0),
+                     tooltip_lines=[f"{snap.name(carrier.unit)} 上场时带它的比例 {pct(rate, 0)}"])
+            for item, rate in common
+        ])
+        if common:
+            row = QHBoxLayout()
+            row.setSpacing(3)
+            tag = dim_label("常带")
+            tag.setFixedWidth(26)
+            row.addWidget(tag, 0, Qt.AlignmentFlag.AlignTop)
+            row.addWidget(self.common, 1)
+            right.addLayout(row)
+        self.builds = [
+            BuildRow(icons, snap, b, text=render.build_stats_html(b), unit=False, size=22, label="整套" if i == 0 else "")
+            for i, b in enumerate(detail.builds_for(carrier.unit)[:builds])
+        ]
+        for row_widget in self.builds:
+            right.addWidget(row_widget)
+        h.addLayout(right, 1)
 
 
 class BoardRow(QFrame):
@@ -192,7 +286,9 @@ class LevelBoards(QWidget):
 
 
 class CompView(QWidget):
-    """compact=True（目标页）：不列平均名次等统计和羁绊，标题换成“要凑的英雄”“装备怎么合”。"""
+    """compact=True（目标页）：不列平均名次等统计和羁绊，标题换成“要凑的英雄”“装备怎么合”，整套出装每人只列两套。"""
+
+    PRIORITY_TOP = 8   # 一行放得下 8 个
 
     def __init__(self, icons: IconCache, *, compact: bool = False) -> None:
         super().__init__()
@@ -205,13 +301,33 @@ class CompView(QWidget):
         self.final_title = rich_label()
         self.final_strip = UnitStrip(icons)
         self.unlocks = rich_label()
-        self.builds = rich_label()
-        self.levels_title = rich_label(render.section("每个等级的阵容和站位", render.LEVELS_HINT))
+        # 主 C 出装（MetaTFT 推荐的几套，阵容榜里就有）
+        self.builds_title = rich_label()
+        self.builds_title.setToolTip(render.BUILDS_TIP)
+        self.builds_box = QWidget()
+        self.builds_layout = QVBoxLayout(self.builds_box)
+        self.builds_layout.setContentsMargins(0, 2, 0, 0)
+        self.builds_layout.setSpacing(4)
+        self.build_rows: list[BuildRow] = []
+        # 装备优先级（阵容榜里有前几件；详情下载后更全，并且有“谁带”）
+        self.priority_title = rich_label(render.section("装备优先级", render.PRIORITY_HINT))
+        self.priority_title.setToolTip(render.PRIORITY_TIP)
+        self.priority = ItemStrip(spacing=4)
         self.detail_status = rich_label()
+        # 优先给谁带装备（要详情）
+        self.carriers_title = rich_label(render.section("优先给谁带装备", render.CARRIERS_HINT))
+        self.carriers_title.setToolTip(render.CARRIERS_TIP)
+        self.carriers_box = QWidget()
+        self.carriers_layout = QVBoxLayout(self.carriers_box)
+        self.carriers_layout.setContentsMargins(0, 0, 0, 0)
+        self.carriers_layout.setSpacing(4)
+        self.carrier_blocks: list[CarrierBlock] = []
+        self.levels_title = rich_label(render.section("每个等级的阵容和站位", render.LEVELS_HINT))
         self.level_boards = LevelBoards(icons)
         self.extra = rich_label()
-        for widget in (self.summary, self.final_title, self.final_strip, self.unlocks, self.builds,
-                       self.levels_title, self.detail_status, self.level_boards, self.extra):
+        for widget in (self.summary, self.final_title, self.final_strip, self.unlocks, self.builds_title, self.builds_box,
+                       self.priority_title, self.priority, self.detail_status, self.carriers_title, self.carriers_box,
+                       self.levels_title, self.level_boards, self.extra):
             v.addWidget(widget)
 
     def show_comp(self, snap: Snapshot, comp: Comp, detail: CompDetail | None, error: str = "") -> None:
@@ -221,19 +337,44 @@ class CompView(QWidget):
         unlocks = render.unlock_html(snap, comp.units)
         self.unlocks.setText(unlocks)
         self.unlocks.setVisible(bool(unlocks))
-        builds = render.builds_html(snap, comp, "装备怎么合" if self.compact else "主 C 出装")
-        self.builds.setText(builds)
-        self.builds.setVisible(bool(builds))
+        self.builds_title.setText(render.section("装备怎么合" if self.compact else "主 C 出装", render.BUILDS_HINT))
+        drop_widgets(self.builds_layout, self.build_rows)  # type: ignore[arg-type]
+        for build in comp.builds:
+            row = BuildRow(self.icons, snap, build, text=render.recommended_build_html(build),
+                           star=build.unit in comp.three_stars, recipe=True, size=26)
+            self.builds_layout.addWidget(row)
+            self.build_rows.append(row)
+        self.builds_title.setVisible(bool(comp.builds))
+        self.builds_box.setVisible(bool(comp.builds))
         self.set_detail(snap, comp, detail, error)
 
     def set_detail(self, snap: Snapshot, comp: Comp, detail: CompDetail | None, error: str = "") -> None:
+        ok = detail is not None and not error
+        # 装备优先级：详情到了就用详情里的（更全，带“谁带”），没到时先用阵容榜里的
+        priority = advisor.item_priority(snap, comp, detail if ok else None, top=self.PRIORITY_TOP)
+        self.priority.set_tiles([
+            ItemTile(self.icons, snap, i.item, size=28, recipe=True, caption=render.rate_text(i.rate),
+                     holder=i.holders[0].unit if i.holders else "", tooltip_lines=render.priority_tooltip(snap, i), min_width=40)
+            for i in priority
+        ])
+        self.priority_title.setVisible(bool(priority))
+        self.priority.setVisible(bool(priority))
         if error:
             self.detail_status.setText(p(span("没下载到这个阵容的详情：" + error, WARN)))
         elif detail is None:
-            self.detail_status.setText(p(dim("正在从 MetaTFT 下载这个阵容的详情…")))
-        self.detail_status.setVisible(bool(error) or detail is None)
-        self.level_boards.setVisible(detail is not None and not error)
-        if detail is not None and not error:
+            self.detail_status.setText(p(dim("正在从 MetaTFT 下载这个阵容的详情（优先给谁带装备、每个等级的阵容和站位）…")))
+        self.detail_status.setVisible(not ok)
+        drop_widgets(self.carriers_layout, self.carrier_blocks)  # type: ignore[arg-type]
+        if ok:
+            for carrier in advisor.item_carriers(detail):
+                block = CarrierBlock(self.icons, snap, comp, detail, carrier, builds=2 if self.compact else 3)
+                self.carriers_layout.addWidget(block)
+                self.carrier_blocks.append(block)
+        self.carriers_title.setVisible(bool(self.carrier_blocks))
+        self.carriers_box.setVisible(bool(self.carrier_blocks))
+        self.levels_title.setVisible(ok)
+        self.level_boards.setVisible(ok)
+        if ok:
             self.level_boards.set_data(snap, comp, detail)
         extra = ("" if self.compact else render.traits_html(snap, comp))
         extra += render.augments_html(snap, comp, "海克斯优先" if self.compact else "推荐海克斯")

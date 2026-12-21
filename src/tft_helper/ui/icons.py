@@ -1,7 +1,10 @@
-"""英雄头像：从 MetaTFT 的图床（cdn.metatft.com）下载，放在内存里，也存一份到硬盘缓存。
+"""英雄头像和装备图标：从 MetaTFT 的图床（cdn.metatft.com）下载，放在内存里，也存一份到硬盘缓存。
 
-地址和 MetaTFT 网页用的一样：.../champions/<英雄 id 小写>.png，经图床缩成 64×64（每张约 4 KB）。
-后台线程下载；下好一批后发 changed 信号，界面上的头像重画。没下好之前画一个带名字首字的方块。
+地址和 MetaTFT 网页用的一样：.../champions/<英雄 id 小写>.png、.../items/<装备 id 小写>.png，
+经图床缩成 64×64（每张约 4 KB）。后台线程下载；下好一批后发 changed 信号，界面上的图标重画。
+没下好之前画一个带名字首字的方块。
+
+缓存里的键：英雄就是英雄 id（DA_Thresh19），装备是 "items/" + 装备 id（items/DA_InfinityEdge，用 item_key()）。
 """
 
 from __future__ import annotations
@@ -21,10 +24,14 @@ CDN = "https://cdn.metatft.com"
 ICON_SIZE = 64
 
 
-def icon_urls(unit_id: str, size: int = ICON_SIZE) -> list[str]:
-    """先要图床缩好的小图，不行再要原图（128×128，约 23 KB）。"""
-    key = unit_id.lower()
-    original = f"{CDN}/file/metatft/champions/{key}.png"
+def item_key(item_id: str) -> str:
+    return f"items/{item_id}"
+
+
+def icon_urls(key: str, size: int = ICON_SIZE) -> list[str]:
+    """先要图床缩好的小图，不行再要原图（128×128，约 23 KB）。key 是英雄 id 或 item_key(装备 id)。"""
+    folder, _, name = key.rpartition("/")
+    original = f"{CDN}/file/metatft/{folder or 'champions'}/{name.lower()}.png"
     return [f"{CDN}/cdn-cgi/image/width={size},height={size},format=png/{original}", original]
 
 
@@ -108,6 +115,12 @@ class IconCache(QObject):
     def prefetch(self, unit_ids: list[str] | set[str] | tuple[str, ...]) -> None:
         for unit_id in unit_ids:
             self.request(unit_id)
+
+    def item_pixmap(self, item_id: str) -> QPixmap | None:
+        return self.pixmap(item_key(item_id))
+
+    def prefetch_items(self, item_ids: list[str] | set[str] | tuple[str, ...]) -> None:
+        self.prefetch([item_key(i) for i in item_ids])
 
     def retry_failed(self) -> None:
         """之前没下载到的，下次用到时再试（每次刷新数据时调用）。"""
