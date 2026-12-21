@@ -153,8 +153,9 @@ New-Link $linkOther $otherMui
 $procA = Start-Process -FilePath $exeA -WorkingDirectory $appA -PassThru
 Start-Sleep -Seconds 4
 Check (-not $procA.HasExited) "A 的程序打开了（进程 $($procA.Id)）"
+# cmd /c 后面有两对以上引号时会去掉第一个和最后一个引号，所以用 /s 再在整条命令外面多套一对引号
 Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -WorkingDirectory $appA -WindowStyle Hidden `
-    -ArgumentList '/c', "`"$(Join-Path $appA '卸载.bat')`" -Yes -Silent -DataDir `"$dataA`""
+    -ArgumentList '/s', '/c', "`"`"$(Join-Path $appA '卸载.bat')`" -Yes -Silent -DataDir `"$dataA`"`""
 Check (Wait-Until { -not (Test-Path -LiteralPath $parentA) }) 'A 的文件夹（连同外面以压缩包命名的那层）删掉了'
 Check ($procA.HasExited -or (Wait-Until { $procA.HasExited } 10)) 'A 的程序被关掉了'
 Check (-not (Test-Path -LiteralPath $linkA)) '指向 A 的桌面快捷方式删掉了'
@@ -178,13 +179,14 @@ Check (Test-Value $ua (ConvertTo-Rot13 $otherTft)) '别处同名 TftHelper.exe �
 Set-Content -LiteralPath (Join-Path $appB '我的笔记.txt') -Value '用户自己的文件'
 $procB = Start-Process -FilePath $exeB -WorkingDirectory $appB -PassThru
 Start-Sleep -Seconds 4
+Check (-not $procB.HasExited) "B 的程序打开了（进程 $($procB.Id)）"
 $tempScript = Join-Path ([System.IO.Path]::GetTempPath()) "tft-helper-uninstall-$($procB.Id).ps1"
 Copy-Item -LiteralPath (Join-Path $appB '_internal\tft_helper\assets\uninstall.ps1') -Destination $tempScript
 $uninstaller = Start-Process -FilePath powershell.exe -WorkingDirectory ([System.IO.Path]::GetTempPath()) -PassThru -WindowStyle Hidden `
     -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tempScript`"", '-AppDir', "`"$appB`"",
                   '-WaitPid', $procB.Id, '-Yes', '-Silent', '-CleanupScript', '-DataDir', "`"$dataB`""
 Start-Sleep -Seconds 1
-Stop-Process -Id $procB.Id -Force   # 程序启动卸载脚本后马上退出
+Stop-Process -Id $procB.Id -Force -ErrorAction SilentlyContinue   # 程序启动卸载脚本后马上退出
 Check ($uninstaller.WaitForExit(120000)) 'B 的卸载脚本跑完了'
 Check ($uninstaller.ExitCode -eq 0) "B 的卸载脚本退出码是 0（实际 $($uninstaller.ExitCode)）"
 Check (-not (Test-Path -LiteralPath $exeB)) 'B 的 TftHelper.exe 删掉了'
