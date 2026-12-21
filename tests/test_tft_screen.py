@@ -93,25 +93,34 @@ def test_find_game_window_is_none_off_windows():
 
 
 CHILD = r"""
-import sys
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
+
+class Box(QWidget):
+    def paintEvent(self, event):
+        QPainter(self).fillRect(self.rect(), QColor(230, 120, 30))
+
+
 app = QApplication([])
-w = QWidget()
+w = Box()
 w.setWindowTitle("Teamfight Tactics 测试窗口")
-w.setAutoFillBackground(True)
-palette = w.palette()
-palette.setColor(QPalette.ColorRole.Window, QColor(230, 120, 30))
-w.setPalette(palette)
 w.resize(640, 400)
 w.move(120, 120)
 w.show()
 w.raise_()
 w.activateWindow()
-print("ready", flush=True)
+# 事件循环跑起来、窗口画好以后再说准备好了
+QTimer.singleShot(800, lambda: print("ready", flush=True))
 app.exec()
 """
+
+ORANGE = (230, 120, 30)
+
+
+def close_to(color, expected, tolerance=20):
+    return all(abs(a - b) < tolerance for a, b in zip(color, expected))
 
 
 @pytest.mark.skipif(sys.platform != "win32" or os.environ.get("TFT_HELPER_WINDOWS_E2E") != "1",
@@ -137,15 +146,20 @@ def test_finds_a_window_of_the_tft_client_process(tmp_path):
         assert (window.rect.width, window.rect.height) == (640, 400)
         diag = screen.diagnose()
         assert any(w.pid == child.pid for w in diag.related) and diag.monitor is not None
+        # 窗口刚显示时可能还没画完：等它画好（最多 10 秒）
         grabber = screen.make_grabber()
         try:
-            image = grabber.grab(window.rect.sub(0.25, 0.25, 0.75, 0.75))
+            deadline = time.monotonic() + 10
+            while True:
+                image = grabber.grab(window.rect.sub(0.25, 0.25, 0.75, 0.75))
+                color = image.getpixel((image.width // 2, image.height // 2))
+                if close_to(color, ORANGE) or time.monotonic() > deadline:
+                    break
+                time.sleep(0.3)
         finally:
             grabber.close()
-        print("截到的颜色：", image.getpixel((image.width // 2, image.height // 2)), "前台：", window.foreground)
-        assert not is_blank(image)
-        r, g, b = image.getpixel((image.width // 2, image.height // 2))
-        assert abs(r - 230) < 20 and abs(g - 120) < 20 and abs(b - 30) < 20
+        print("截到的颜色：", color, "前台：", window.foreground)
+        assert not is_blank(image) and close_to(color, ORANGE)
     finally:
         child.kill()
         child.wait(10)
