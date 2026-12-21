@@ -21,7 +21,7 @@ from tft_helper import __main__ as entry  # noqa: E402
 from tft_helper import selftest  # noqa: E402
 from tft_helper.ui import app as tft_app  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(scope="module")
@@ -62,18 +62,31 @@ def test_app_icon_is_packaged_with_the_code():
     assert not tft_app.app_icon().isNull()
     # pip 安装和 PyInstaller 都要带上这个文件
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'tft_helper = ["assets/*.png"]' in pyproject
-    spec = (ROOT / "packaging" / "AramHexHelper.spec").read_text(encoding="utf-8")
-    assert "tft_helper" in spec and 'name="TftHelper"' in spec
+    assert 'tft_helper = ["assets/*.png", "assets/*.ps1"]' in pyproject
+    spec = (ROOT / "packaging" / "TftHelper.spec").read_text(encoding="utf-8")
+    assert '"tft_helper", "assets"' in spec and 'name="TftHelper"' in spec
+
+
+def test_packaging_files_for_users():
+    """程序文件夹里给用户看的两个文件：卸载.bat 只能是 ASCII（cmd 按系统代码页读），使用说明是带 BOM 的 UTF-8。"""
+    bat = (ROOT / "packaging" / "tft-uninstall.bat").read_bytes()
+    bat.decode("ascii")
+    assert b"tft_helper\\assets\\uninstall.ps1" in bat
+    readme = (ROOT / "packaging" / "README-tft.txt").read_bytes()
+    assert readme.startswith(b"\xef\xbb\xbf")
+    text = readme.decode("utf-8-sig")
+    assert "卸载.bat" in text and "%LOCALAPPDATA%\\tft-helper" in text and "强度档" in text
+    spec = (ROOT / "packaging" / "TftHelper.spec").read_text(encoding="utf-8")
+    assert '("tft-uninstall.bat", "卸载.bat", "ascii")' in spec and '("README-tft.txt", "使用说明.txt", "utf-8-sig")' in spec
+    # 开发者功能（认装备推荐阵容）不能打包进公开发布的版本
+    assert '"tft_helper.dev"' in spec
 
 
 def test_single_instance_name_is_per_user_and_stable():
     first = tft_app.instance_name()
     assert first == tft_app.instance_name() and first.startswith("tft-helper-")
-    # 不能和大乱斗助手的“只运行一个”撞名字，不然打开一个会把另一个叫出来
-    from aram_helper.ui import app as aram_app
-
-    assert first != aram_app._instance_name()
+    # 不能和海克斯大乱斗助手的“只运行一个”（aram-helper-…）撞名字，不然打开一个会把另一个叫出来
+    assert not first.startswith("aram")
 
 
 def test_nobody_listening_means_no_running_instance(qapp):

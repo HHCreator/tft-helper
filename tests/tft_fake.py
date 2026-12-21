@@ -1,6 +1,5 @@
-"""云顶之弈助手（tft_helper）测试用的假 MetaTFT 和 fixture。
+"""测试用的假 MetaTFT 和 fixture。
 
-不叫 conftest.py：tests/ 下的大乱斗测试会 `from conftest import ...`，同名会互相顶掉。
 测试模块里 `from tft_fake import fake, snap` 就能用这两个 fixture。
 
 tests/fixtures/metatft 里是 2026-12-20 从 MetaTFT（api-hc.metatft.com / data.metatft.com，S19 19.2b）取的真实数据，
@@ -24,7 +23,7 @@ import pytest
 from tft_helper.data.metatft import MetaTftClient
 from tft_helper.data.snapshot import Snapshot, build_snapshot
 
-FIXTURES = Path(__file__).parent.parent / "fixtures" / "metatft"
+FIXTURES = Path(__file__).parent / "fixtures" / "metatft"
 
 ROUTES = {
     "/tft-comps-api/comps_data": "comps_data",
