@@ -1,6 +1,6 @@
 """置顶小窗：阵容 / 装备 / 海克斯 / 目标 四页。
 
-- 独立的无边框窗口，总在最前；不嵌入、不改动游戏。游戏要设成“无边框”才能盖在上面。
+- 独立的无边框窗口，总在最前；不嵌入、不改动游戏。游戏要设成“窗口化”才能盖在上面（全屏时可能盖不到）。
 - 弹出来时不抢焦点；只有点搜索框打字时才会拿走键盘焦点（打完点回游戏即可）。
 - 拖空白处移动；右下角拖动改大小；– 缩成一个小按钮，× 退出；⋯ 是菜单（海克斯强度档开关、保存识别截图、
   检查更新、卸载），菜单里的事由 app.py 接着做，这里只发信号。
@@ -43,7 +43,7 @@ from tft_helper.ui import render
 from tft_helper.ui.compview import CompView
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.store import DataStore
-from tft_helper.ui.theme import DIM, STYLE, WARN, dim, span
+from tft_helper.ui.theme import DIM, STAR, STYLE, WARN, dim, span
 from tft_helper.ui.widgets import CopyCodeButton, ItemStrip, ItemTile, RankButton, UnitStrip, item_tooltip
 from tft_helper.vision.watcher import AugmentView
 
@@ -885,6 +885,8 @@ class Overlay(QWidget):
         self.setStyleSheet(STYLE)
         self._drag_from: QPoint | None = None
         self._press_at: QPoint | None = None
+        self._status_html = ""
+        self._notice: str | None = None   # 临时盖住底部状态的一句话（保存识别截图的倒计时）
         self._dragged = False
         self._collapsed = False
         self._expanded_size = None
@@ -976,7 +978,8 @@ class Overlay(QWidget):
         self.badges_action.setChecked(self.badges_enabled)
         self.badges_action.setToolTip("海克斯三选一时截取游戏画面认出三张海克斯，在卡片上方显示 MetaTFT 的强度档")
         self.badges_action.toggled.connect(self._on_badges_toggled)
-        self.capture_action = menu.addAction("保存识别截图")
+        self.capture_action = menu.addAction("保存识别截图（5 秒后截）")
+        self.capture_action.setToolTip("点了以后切回游戏画面，5 秒后截图，存到本机的 captures 文件夹，认不出来时发给作者")
         self.capture_action.triggered.connect(lambda _c=False: self.save_capture.emit())
         # 开发者功能（认装备推荐阵容）：只有从源码运行、打开了开发者模式时 app.py 才会显示
         self.dev_action = menu.addAction("认装备推荐阵容（开发者）")
@@ -1040,7 +1043,14 @@ class Overlay(QWidget):
 
     # ---- 数据 ----
     def _set_status(self, html: str) -> None:
-        self.status.setText(html)
+        self._status_html = html
+        if self._notice is None:
+            self.status.setText(html)
+
+    def set_notice(self, text: str | None) -> None:
+        """临时在底部显示一句话（保存识别截图的倒计时）；None 换回原来的状态。"""
+        self._notice = text or None
+        self.status.setText(span(text, STAR, size=10) if self._notice else self._status_html)
 
     def _on_ranks(self, ranks: str) -> None:
         self.settings.set("ranks", ranks)

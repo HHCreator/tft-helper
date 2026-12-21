@@ -17,6 +17,7 @@ from tft_helper.vision import augments as aug_mod
 from tft_helper.vision.augments import (
     AugmentIndex,
     Slot,
+    base_name,
     detect_cards,
     missing_slots,
     normalize_name,
@@ -24,16 +25,18 @@ from tft_helper.vision.augments import (
     title_band,
 )
 from tft_helper.vision.ocr import OcrLine, OcrUnavailable
-from tft_helper.vision.screen import GameWindow, Rect
+from tft_helper.vision.screen import CLIENT_LEAGUE, Diagnosis, GameWindow, Rect, WindowInfo
 from tft_helper.vision import watcher as watcher_mod
 from tft_helper.vision.watcher import (
     HOLD_S,
     IDLE_OCR_S,
     NOTE_BACKGROUND,
+    NOTE_BLANK,
     NOTE_LOOKING,
     NOTE_NO_DATA,
     NOTE_NO_WINDOW,
     NOTE_NOT_TFT,
+    NOTE_TOO_SMALL,
     RELEASE_S,
     AugmentWatcher,
     save_capture,
@@ -50,6 +53,8 @@ AUGS = [
     Augment("DA_Box2", "盲盒", "Gold", "", "S"),
     Augment("DA_Short", "远征", "Silver", "", "B"),
     Augment("DA_Untiered", "生日礼物", "Prismatic", "", ""),
+    Augment("DA_ElecI", "电火花", "Silver", "", "A"),
+    Augment("DA_ElecII", "电火花 II", "Gold", "", "B"),
 ]
 
 
@@ -132,6 +137,24 @@ def test_needs_two_cards_on_the_same_row(index):
     assert detect_cards([line("作弊码", 670, 136), line("恶意货币化", 700, 140)], index, 1080) == []
 
 
+def test_a_dropped_level_suffix_is_fixed_by_the_other_cards_rarity(index):
+    assert base_name("电火花 II") == base_name("电火花") == "电火花" and base_name("认知税+") == "认知税"
+    assert base_name("珠光莲花 Ⅱ") == "珠光莲花" and base_name("Kami") == "kami"
+    # 新客户端录像里“电火花 II”被读成“电火花”：另外两张是金色的，三选一品质一样，所以是金色的“电火花 II”
+    cards = detect_cards(scene_lines(("电火花", "珠光莲花", "恶意货币化")), index, 1080)
+    assert [c.match.augment.id for c in cards] == ["DA_ElecII", "DA_Lotus", "DA_Money"]
+    assert cards[0].match.text == "电火花"
+    cards = detect_cards(scene_lines(("认知税", "珠光莲花", "恶意货币化")), index, 1080)   # 漏了“+”
+    assert cards[0].match.augment.id == "DA_TaxPlus"
+    # 品质本来就一样、或者凑不出多数（只认出两张、三张各不一样）时不动
+    cards = detect_cards(scene_lines(("电火花", "作弊码", "认知税")), index, 1080)
+    assert [c.match.augment.id for c in cards] == ["DA_ElecI", "DA_Cheat", "DA_Tax"]
+    cards = detect_cards(scene_lines(("电火花", "", "恶意货币化")), index, 1080)
+    assert [c.match.augment.id for c in cards] == ["DA_ElecI", "DA_Money"]
+    cards = detect_cards(scene_lines(("珠光莲花 II", "作弊码", "恶意货币化")), index, 1080)
+    assert [c.match.augment.id for c in cards] == ["DA_Lotus2", "DA_Cheat", "DA_Money"]
+
+
 def test_infers_where_the_missing_card_is(index):
     cards = detect_cards(scene_lines(("珠光莲花 II", "", "恶意货币化")), index, 1080)
     assert [c.match.augment.id for c in cards] == ["DA_Lotus2", "DA_Money"]
@@ -187,6 +210,7 @@ class Scene:
     def __init__(self) -> None:
         self.window: GameWindow | None = GameWindow(Rect(100, 50, 1920, 1080), True)
         self.lines: list[OcrLine] = []
+        self.black = False                 # 截到全黑（游戏全屏时）
         self.titles: dict[int, int] = {}   # 标题中心横坐标（横带里）→ 颜色
         self.mode: str | None = "TFT"
         self.mode_calls = 0
@@ -203,6 +227,8 @@ class Scene:
         self.titles = {}
 
     def image(self, rect: Rect) -> Image.Image:
+        if self.black:
+            return Image.new("RGB", (rect.width, rect.height), (0, 0, 0))
         img = Image.new("RGB", (rect.width, rect.height), (20, 20, 30))
         draw = ImageDraw.Draw(img)
         for cx, color in self.titles.items():
@@ -303,8 +329,14 @@ def test_watcher_pauses_without_game_or_focus_or_outside_tft():
     assert w.poll().note == NOTE_NO_WINDOW
     scene.window = GameWindow(Rect(0, 0, 1920, 1080), False)
     assert w.poll().note == NOTE_BACKGROUND
+    # 云顶之弈自己的客户端：不用问是什么模式
     scene.window = GameWindow(Rect(0, 0, 1920, 1080), True)
     scene.mode = "ARAM"
+    scene.show(("珠光莲花 II", "作弊码", "恶意货币化"))
+    assert w.poll().visible and scene.mode_calls == 0
+    # 以前英雄联盟的游戏窗口：大乱斗也是这个窗口，要问一下模式
+    w = scene.watcher(clock=clock)
+    scene.window = GameWindow(Rect(0, 0, 1920, 1080), True, client=CLIENT_LEAGUE)
     scene.show(("珠光莲花 II", "作弊码", "恶意货币化"))
     assert w.poll().note == NOTE_NOT_TFT and w.ocr_count == 0
     # 模式不会每次都问（每 20 秒问一次）
@@ -341,18 +373,73 @@ def test_watcher_reports_missing_data_or_ocr():
     assert w.poll().note == "文字识别不可用：没有安装文字识别（rapidocr_onnxruntime）"
 
 
+def test_watcher_says_so_when_the_game_window_is_too_small():
+    scene = Scene()
+    w = scene.watcher()
+    scene.window = GameWindow(Rect(0, 0, 463, 264), True)
+    scene.show(("珠光莲花 II", "作弊码", "恶意货币化"))
+    view = w.poll()
+    assert view.note == NOTE_TOO_SMALL.format(height=264) and w.ocr_count == 0 and not scene.grabbers
+
+
+def test_watcher_says_so_when_the_screen_is_black():
+    scene = Scene()
+    clock = Clock()
+    w = scene.watcher(clock=clock)
+    scene.show(("珠光莲花 II", "作弊码", "恶意货币化"))
+    scene.black = True                     # 游戏用全屏：截到的是全黑
+    view = w.poll()
+    assert view.note == NOTE_BLANK and not view.visible and w.ocr_count == 0
+    clock.now += 0.5
+    assert w.poll().note == NOTE_BLANK and len(scene.grabbers[0].grabs) == 1   # 隔一会儿才再截
+    scene.black = False                    # 改成窗口化以后照常识别
+    clock.now += IDLE_OCR_S
+    assert w.poll().visible
+
+
+TFT_WINDOW = WindowInfo(42, 7, "TFTClient-Win64-Shipping.exe", "Teamfight Tactics", "UnrealWindow",
+                        Rect(100, 50, 1920, 1080), True, False)
+CHAT = WindowInfo(43, 8, "chat.exe", "私聊：某某", "ChatWindow", Rect(0, 0, 800, 600), True, False)
+
+
 def test_save_capture_writes_the_screen_and_what_was_read(tmp_path):
     scene = Scene()
+    scene.window = GameWindow(Rect(100, 50, 1920, 1080), True, title="Teamfight Tactics", class_name="UnrealWindow",
+                              exe="TFTClient-Win64-Shipping.exe")
     w = scene.watcher()
     scene.show(("珠光莲花 II", "作弊码", "恶意货币化"))
     view = w.poll()
-    path = save_capture(tmp_path / "captures", w, find_window=lambda: scene.window,
-                        grabber_factory=lambda: FakeGrabber(scene), view=view)
-    assert path.suffix == ".png" and Image.open(path).size == (1920, 1080)
-    text = path.with_suffix(".txt").read_text(encoding="utf-8")
+    diag = Diagnosis((TFT_WINDOW,), CHAT, Rect(0, 0, 2560, 1440))
+    result = save_capture(tmp_path / "captures", w, find_window=lambda: scene.window,
+                          grabber_factory=lambda: FakeGrabber(scene), diagnose=lambda: diag, view=view)
+    assert result.found and not result.blank and result.summary == "截到了游戏画面。"
+    assert result.png.suffix == ".png" and Image.open(result.png).size == (1920, 1080)
+    text = result.png.with_suffix(".txt").read_text(encoding="utf-8")
     assert "1920×1080" in text and "珠光莲花 II（B档" in text and "'作弊码'" in text
+    assert "云顶之弈客户端" in text and "TFTClient-Win64-Shipping.exe" in text and "截图全黑：否" in text
+    assert "和游戏有关的窗口（1 个）" in text
+    # 和游戏无关的前台窗口不写标题
+    assert "chat.exe" in text and "私聊" not in text
+
+
+def test_save_capture_without_the_game_saves_the_whole_screen(tmp_path):
+    scene = Scene()
+    w = scene.watcher()
+    grabber = FakeGrabber(scene)
+    result = save_capture(tmp_path, w, find_window=lambda: None, grabber_factory=lambda: grabber,
+                          diagnose=lambda: Diagnosis((), None, Rect(0, 0, 2560, 1440)))
+    assert not result.found and grabber.grabs == [Rect(0, 0, 2560, 1440)] and grabber.closed
+    assert "没找到云顶之弈的游戏窗口" in result.summary
+    text = result.png.with_suffix(".txt").read_text(encoding="utf-8")
+    assert "游戏窗口：没找到" in text and "2560×1440" in text and "和游戏有关的窗口（0 个）" in text
+    # 全屏时截到全黑：提示改成窗口化
+    scene.black = True
+    result = save_capture(tmp_path, w, find_window=lambda: scene.window, grabber_factory=lambda: FakeGrabber(scene),
+                          diagnose=lambda: Diagnosis(error="不是 Windows"))
+    assert result.found and result.blank and "窗口化" in result.summary
+    assert "窗口信息拿不到：不是 Windows" in result.png.with_suffix(".txt").read_text(encoding="utf-8")
     with pytest.raises(RuntimeError):
-        save_capture(tmp_path, w, find_window=lambda: None)
+        save_capture(tmp_path, w, find_window=lambda: None, diagnose=lambda: Diagnosis())
 
 
 def test_slot_is_a_plain_value():

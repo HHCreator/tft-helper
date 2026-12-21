@@ -32,6 +32,13 @@ PYTHONPATH=src python3 -m tft_helper --self-test    # 打包后 CI 跑的自检�
 `tests/tft_fake.py` 用 `tests/fixtures/metatft/` 里的小份数据假装 MetaTFT，测试不联网。
 Windows 才能跑的部分（截图、卸载脚本、打包）在 GitHub Actions 的 Windows 机器上跑：`.github/workflows/build.yml`。
 
+## 游戏窗口（2026 年 11 月起变了）
+
+云顶之弈 2026 年 8 月起换成虚幻引擎，11 月 4 日（18.6）起有自己的 PC 客户端：游戏程序是 `TFTClient-Win64-Shipping.exe`，
+显示模式只有“全屏”和“窗口化”，不再是英雄联盟的 `League of Legends (TM) Client` 窗口（英雄联盟游戏程序的 Live Client Data API
+也不一定还有）。`vision/screen.py` 按进程名找窗口；海克斯标题、装备栏的位置还是按旧客户端推算的，要用新客户端的截图
+（⋯ → 保存识别截图，存在 `%LOCALAPPDATA%\tft-helper\captures`，旁边的 .txt 有窗口信息）校准。
+
 ## 合规（改功能前先看）
 
 Riot 的 TFT 政策不允许对局中的应用根据玩家当前的对局状态给建议，也不允许局内显示海克斯胜率、平均名次。所以：

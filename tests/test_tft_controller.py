@@ -29,7 +29,7 @@ from tft_helper.ui.live import AugmentWorker  # noqa: E402
 from tft_helper.ui.overlay import Overlay  # noqa: E402
 from tft_helper.ui.store import DataStore  # noqa: E402
 from tft_helper.vision.screen import Rect  # noqa: E402
-from tft_helper.vision.watcher import AugmentView, SeenCard  # noqa: E402
+from tft_helper.vision.watcher import AugmentView, CaptureResult, SeenCard  # noqa: E402
 
 LOTUS = Augment("DA_Lotus", "珠光莲花", "Gold", "暴击", "A")
 CHEAT = Augment("DA_Cheat", "作弊码", "Silver", "刷新", "S")
@@ -140,7 +140,7 @@ def wait_until(qapp, condition, timeout=5.0):
 def test_menu_has_the_expected_items(setup):
     w = setup.window
     texts = [a.text() for a in w.menu.actions() if a.isVisible() and not a.isSeparator()]
-    assert texts == ["局内显示海克斯强度档", "保存识别截图", "检查更新…", "打开下载页", f"云顶之弈助手 {__version__}"]
+    assert texts == ["局内显示海克斯强度档", "保存识别截图（5 秒后截）", "检查更新…", "打开下载页", f"云顶之弈助手 {__version__}"]
     assert w.badges_action.isChecked()       # 默认开着
     w.show_menu()
     assert w.menu.isVisible()
@@ -221,27 +221,48 @@ def test_badges_window_paints(setup, qapp):
     assert not setup.badges.isVisible()
 
 
-def test_save_capture_reports_where_it_went(setup, monkeypatch):
+def test_save_capture_counts_down_then_reports_what_it_saved(setup, monkeypatch):
     saved = setup.tmp / "captures" / "tft-1.png"
     calls = []
 
     def fake_save(folder, watcher, view=None):
         calls.append((folder, view))
-        return saved
+        return CaptureResult(saved, found=True, blank=False)
 
     monkeypatch.setattr(controller_mod, "save_capture", fake_save)
-    setup.window.capture_action.trigger()
-    assert calls[0][0] == setup.tmp / "captures"
+    c, window = setup.controller, setup.window
+    window._set_status("数据已更新")
+    window.capture_action.trigger()
+    # 先倒数 5 秒（留时间切回游戏），倒计时显示在小窗底部
+    assert c.capture_timer.isActive() and not calls
+    assert "5 秒后保存识别截图" in window.status.text()
+    window._set_status("别的状态")             # 倒数时数据更新了：倒计时还显示着
+    assert "秒后保存识别截图" in window.status.text()
+    window.capture_action.trigger()             # 倒数时再点一次：不重新开始
+    for _ in range(4):
+        c._capture_tick()
+    assert "1 秒后保存识别截图" in window.status.text() and not calls
+    c._capture_tick()
+    assert not c.capture_timer.isActive() and calls == [(setup.tmp / "captures", setup.worker.view)]
+    assert window.status.text() == "别的状态"
     kind, text = setup.dialogs.shown[-1]
-    assert kind == "打开文件夹" and str(saved) in text
+    assert kind == "打开文件夹" and str(saved) in text and "截到了游戏画面" in text
     assert setup.opened and setup.opened[-1].startswith("file:")
 
+    # 没找到游戏窗口：存的是整个屏幕，提醒发之前先看一眼
+    c.capture_delay = 0
+    monkeypatch.setattr(controller_mod, "save_capture",
+                        lambda folder, watcher, view=None: CaptureResult(saved, found=False, blank=False))
+    window.capture_action.trigger()
+    text = setup.dialogs.shown[-1][1]
+    assert "没找到云顶之弈的游戏窗口" in text and "先看一眼" in text
+
     def broken(folder, watcher, view=None):
-        raise RuntimeError("没找到游戏窗口")
+        raise RuntimeError("拿不到屏幕的大小")
 
     monkeypatch.setattr(controller_mod, "save_capture", broken)
-    setup.window.capture_action.trigger()
-    assert setup.dialogs.shown[-1] == ("info", "没能保存识别截图：没找到游戏窗口")
+    window.capture_action.trigger()
+    assert setup.dialogs.shown[-1] == ("info", "没能保存识别截图：拿不到屏幕的大小")
 
 
 def run_check(setup, qapp):
