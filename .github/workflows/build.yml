@@ -1,0 +1,129 @@
+name: Build Windows app
+
+# 每次推送和 PR 都打包一次，并在 Windows 上运行 exe 自检（界面、卸载脚本、文字识别、开发者功能没打包进去）、
+# 实际跑一遍卸载；推送 v 开头的标签（例如 v0.4.0）时，另外发布到 GitHub Releases
+# （zip 里是 TftHelper 文件夹：TftHelper.exe、卸载.bat、使用说明.txt；有 docs/releases/<标签>.md 时用它当发布说明；
+# zip 旁边再放一个 <zip>.sha256，方便手动核对）。程序里的“检查更新”读的就是这里最新的发布。
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          # 固定版本：同一份源码每次打出来的 exe 一样（见 packaging/build-constraints.txt）
+          python -m pip install -c packaging/build-constraints.txt ".[build]"
+      - name: Build exe
+        run: python -m PyInstaller packaging/TftHelper.spec --noconfirm
+      - name: Self-test the exe
+        shell: pwsh
+        run: |
+          $env:TFT_HELPER_SELFTEST_REPORT = "$PWD\selftest.txt"
+          $p = Start-Process -FilePath "dist\TftHelper\TftHelper.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if (Test-Path selftest.txt) { Get-Content selftest.txt -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "exe self-test failed with exit code $($p.ExitCode)" }
+          $files = Get-ChildItem dist\TftHelper -Recurse -File
+          "Bundle size: {0:N0} MB" -f (($files | Measure-Object Length -Sum).Sum / 1MB)
+          $files | Sort-Object Length -Descending | Select-Object -First 20 |
+            ForEach-Object { "{0,8:N1} MB  {1}" -f ($_.Length / 1MB), $_.FullName.Substring($PWD.Path.Length + 1) }
+      - name: Check exe version info
+        # 右键 exe → 属性 → 详细信息：产品名称、版本号要对（以后做代码签名时也会检查）
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content src/tft_helper/__init__.py -Raw -Encoding utf8), '__version__ = "(.+?)"').Groups[1].Value
+          $info = (Get-Item "dist\TftHelper\TftHelper.exe").VersionInfo
+          $info | Format-List ProductName, ProductVersion, FileVersion, FileDescription, OriginalFilename, LegalCopyright
+          if ($info.ProductName -ne 'TFT Helper') { throw "ProductName is '$($info.ProductName)'" }
+          if ($info.ProductVersion -ne $version) { throw "ProductVersion is '$($info.ProductVersion)', expected '$version'" }
+          if ($info.FileVersion -ne $version) { throw "FileVersion is '$($info.FileVersion)', expected '$version'" }
+          if ($info.OriginalFilename -ne 'TftHelper.exe') { throw "OriginalFilename is '$($info.OriginalFilename)'" }
+      - name: Test uninstaller
+        # 在带中文、空格、括号的路径里真的跑一遍“卸载.bat”和程序里的“卸载…”
+        shell: pwsh
+        run: ./packaging/test_uninstall.ps1 -Dist dist/TftHelper
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TftHelper-win64
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check version
+        # 标签要和程序里显示的版本号一致
+        run: |
+          version=$(python3 -c "import re; print(re.search(r'__version__ = \"(.+?)\"', open('src/tft_helper/__init__.py', encoding='utf-8').read()).group(1))")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::标签 $GITHUB_REF_NAME 和程序版本 v$version 不一致"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: TftHelper-win64
+          path: dist
+      - name: Zip
+        # 用 Python 打包：中文文件名（卸载.bat、使用说明.txt）带 UTF-8 标记，Windows 解压不会乱码
+        run: |
+          python3 - "TftHelper-${GITHUB_REF_NAME}-win64.zip" <<'PY'
+          import sys, zipfile
+          from pathlib import Path
+          src = Path("dist/TftHelper")
+          with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+              for path in sorted(src.rglob("*")):
+                  z.write(path, Path("TftHelper") / path.relative_to(src))
+          names = zipfile.ZipFile(sys.argv[1]).namelist()
+          for need in ("TftHelper/TftHelper.exe", "TftHelper/卸载.bat", "TftHelper/使用说明.txt",
+                       "TftHelper/_internal/tft_helper/assets/uninstall.ps1"):
+              assert need in names, need
+          assert not any("tft_helper/dev" in name for name in names), "开发者功能不能打包进去"
+          print(f"{len(names)} entries")
+          PY
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip="TftHelper-${GITHUB_REF_NAME}-win64.zip"
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          sha=$(sha256sum "$zip" | cut -d' ' -f1)
+          printf '%s  %s\n' "$sha" "$zip" > "$zip.sha256"
+          {
+            echo
+            echo "---"
+            echo "SHA256（$zip）：\`$sha\`"
+          } > footer.md
+          if [ -f "$notes" ]; then
+            cat "$notes" footer.md > notes.md
+            notes_args=(--notes-file notes.md)
+          else
+            notes_args=(--generate-notes --notes-file footer.md)
+          fi
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # 已经发布过（把标签挪到新的提交上重新发布）：换掉 zip，发布说明也换成新的
+            gh release upload "$GITHUB_REF_NAME" "$zip" "$zip.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+            if [ -f "$notes" ]; then
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" --repo "$GITHUB_REPOSITORY" \
+              --title "云顶之弈助手 $GITHUB_REF_NAME" "${notes_args[@]}"
+          fi

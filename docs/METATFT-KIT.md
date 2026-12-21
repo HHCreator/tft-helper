@@ -1,6 +1,6 @@
 # MetaTFT 数据查询工具（mtft）
 
-给开发者和 Claude 线程查云顶之弈（TFT）的 MetaTFT 数据用，和大乱斗的 [kit](ARAMKIT-KIT.md) 一个思路：把几 MB 的原始 JSON
+给开发者和 Claude 线程查云顶之弈（TFT）的 MetaTFT 数据用，和海克斯大乱斗助手的 [kit](https://github.com/HHCreator/aram-hextech-helper/blob/main/docs/ARAMKIT-KIT.md) 一个思路：把几 MB 的原始 JSON
 （阵容 300 KB、名字说明 1.3 MB、一个阵容的详情 300 KB）整理成几十行的紧凑表格（或 JSON）。云顶之弈助手（`src/tft_helper`）本身不用它。
 
 ```

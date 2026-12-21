@@ -1,0 +1,41 @@
+# 给 Claude 线程的说明
+
+云顶之弈助手（TFT Helper）：PySide6 置顶小窗，代码在 `src/tft_helper`，说明在 [docs/TFT-HELPER.md](docs/TFT-HELPER.md)。
+以前在 HHCreator/aram-hextech-helper 仓库里（历史一起搬过来了，旧提交信息里的 `#数字` 已改成 `HHCreator/aram-hextech-helper#数字`）。
+代码注释、文档、界面都用中文。
+
+## 查 MetaTFT（云顶之弈）数据：用 tools/mtft.py
+
+数据来自 MetaTFT 网页自己的接口。查数据用工具，不要直接读原始 JSON（阵容 300 KB、名字说明 1.3 MB），也不要去浏览器里翻网页：
+
+```bash
+pip install httpx                                   # 新容器里第一次
+python3 tools/mtft.py comps --top 15                # 阵容榜（档位、平均名次、前四、升级节奏、最终阵容）
+python3 tools/mtft.py comps -q 锤石 烬               # 含这些英雄 / 羁绊的阵容
+python3 tools/mtft.py comp 锤石 --detail             # 一个阵容：出装、海克斯、升级节奏、每级搜牌、前期过渡、各等级阵容、站位、阵容代码、装备优先级、优先给谁带装备
+python3 tools/mtft.py comps --rank 大师以上          # 换段位（默认 铂金+，和网页一样；只影响阵容统计）
+python3 tools/mtft.py unit 烬 / item 无尽之刃 / aug 闪若金鳞 / augs --tier S / craft 暴风大剑 拳套
+python3 tools/mtft.py find 纹章 / raw comps_data --pick results.data.tft_set   # 其他任何数据
+```
+
+完整说明（接口、字段、连不上时怎么办）：[docs/METATFT-KIT.md](docs/METATFT-KIT.md)。云端默认环境已允许访问
+api-hc.metatft.com、data.metatft.com、cdn.metatft.com（www.metatft.com 不行）。
+
+## 测试和运行
+
+```bash
+pip install -e ".[dev]"
+QT_QPA_PLATFORM=offscreen python3 -m pytest -q      # 全部测试；界面测试不需要显示器
+PYTHONPATH=src python3 -m tft_helper --self-test    # 打包后 CI 跑的自检（界面、卸载脚本、文字识别）
+```
+
+`tests/tft_fake.py` 用 `tests/fixtures/metatft/` 里的小份数据假装 MetaTFT，测试不联网。
+Windows 才能跑的部分（截图、卸载脚本、打包）在 GitHub Actions 的 Windows 机器上跑：`.github/workflows/build.yml`。
+
+## 合规（改功能前先看）
+
+Riot 的 TFT 政策不允许对局中的应用根据玩家当前的对局状态给建议，也不允许局内显示海克斯胜率、平均名次。所以：
+
+- 局内认海克斯（`vision/`、`ui/badges.py`、`ui/live.py`）只显示 MetaTFT 的强度档；
+- 认装备推荐阵容在 `src/tft_helper/dev/`，只有 `--dev` 或 `TFT_HELPER_DEV=1` 时加载，`packaging/TftHelper.spec` 不打包它，
+  exe 自检会检查。不要把它挪到别的包里，也不要在公开版里默认打开。
