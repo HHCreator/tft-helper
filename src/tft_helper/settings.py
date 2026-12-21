@@ -1,7 +1,7 @@
 """小窗的设置和本地文件位置。
 
 - 设置（现在只有“段位”）存成 JSON：settings.json
-- 英雄头像的缓存：icons/
+- 英雄头像和装备图标的缓存：icons/（装备图标在 icons/items/ 里）
 都放在 %LOCALAPPDATA%\\tft-helper（Windows）或 ~/.local/share/tft-helper；环境变量 TFT_HELPER_HOME 可以改。
 删掉这个文件夹就恢复默认。阵容数据本身不落盘，每次启动重新下载。
 """

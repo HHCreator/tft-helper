@@ -447,7 +447,9 @@ def test_icon_cache_downloads_in_background_and_caches_on_disk(qapp, tmp_path):
     assert icons.pixmap("DA_Thresh19") is None              # 第一次：还没有，开始下载
     assert icons.pixmap("DA_Missing19") is None
     assert wait_until(qapp, lambda: icons.pixmap("DA_Thresh19") is not None and changed)
-    assert "width=64,height=64" in urls[0] and urls[0].endswith("/champions/da_thresh19.png")
+    # 两张图在不同的下载线程里同时下载，先后不一定：只看锤石的那个地址
+    thresh = [u for u in urls if "da_thresh19" in u]
+    assert "width=64,height=64" in thresh[0] and thresh[0].endswith("/champions/da_thresh19.png")
     assert (tmp_path / "da_thresh19.png").exists()
     assert wait_until(qapp, lambda: "DA_Missing19" in icons._failed)
     assert sum("da_missing19" in u for u in urls) == 2       # 小图不行再试原图，然后放弃
