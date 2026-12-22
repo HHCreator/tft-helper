@@ -75,7 +75,7 @@ def http_fetch(timeout: float = 15.0) -> Callable[[str], bytes]:
 
 
 class IconFiles:
-    """按 kind（items / augments）和 id 取图标（RGBA 数组）。取不到的就没有，不报错。"""
+    """按 kind（items / augments / champions）和 id 取图标（RGBA 数组）。取不到的就没有，不报错。"""
 
     def __init__(self, directory: Path, fetch: Callable[[str], bytes] | None = None, workers: int = 8) -> None:
         self.directory = directory
@@ -88,8 +88,20 @@ class IconFiles:
             images = list(pool.map(lambda i: self._one(kind, i), idents))
         return {i: im for i, im in zip(idents, images) if im is not None}
 
+    def file(self, kind: str, ident: str) -> Path:
+        return self.directory / kind / f"{ident.lower()}.png"
+
+    def png(self, kind: str, ident: str) -> bytes | None:
+        """原图的字节（网页里用）。没有就先下载；还是没有时 None。"""
+        if not self.file(kind, ident).is_file():
+            self._one(kind, ident)
+        try:
+            return self.file(kind, ident).read_bytes()
+        except OSError:
+            return None
+
     def _one(self, kind: str, ident: str) -> np.ndarray | None:
-        path = self.directory / kind / f"{ident.lower()}.png"
+        path = self.file(kind, ident)
         try:
             return _decode(path.read_bytes())
         except (OSError, ValueError):

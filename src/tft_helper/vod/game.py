@@ -1,0 +1,563 @@
+"""一串读数 → 一局一局、一回合一回合的数据：花了多少钱、刷了几次、买了谁、用了哪些装备、海克斯怎么选、棋盘怎么变。
+
+读数难免有认错的，所以这里处处留余地：只闪了一下又变回来的不算；回合只往前走，跳得太远的要停留够久才信；
+买牌既看“格子变空”，也用金币的变化补上“买完立刻刷新”漏掉的那一张。
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from itertools import combinations
+from typing import Any, Iterable, Sequence
+
+from tft_helper.data.snapshot import Snapshot
+from tft_helper.vod.board import BoardGuess, Clue, TraitCount, TraitPanel, TraitTable, solve_game
+from tft_helper.vod.reader import Reading
+
+BLIP = 1.6                    # 秒：只出现这么一会儿、前后又一样的读数当成认错
+FAR_STAGE = 3                 # 一下跳过这么多回合以上时，要停留 LONG_ENOUGH 秒才信
+LONG_ENOUGH = 6.0
+REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
+PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
+MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
+MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
+COMP_LIKENESS = 0.5
+ROLL_COST = 2
+
+
+@dataclass(frozen=True)
+class Span:
+    """一个值从 t0 到 t1 一直没变。"""
+
+    t0: float
+    t1: float
+    value: Any
+
+    @property
+    def seconds(self) -> float:
+        return self.t1 - self.t0
+
+
+@dataclass(frozen=True)
+class ShopEvent:
+    t: float
+    kind: str                        # roll 搜牌 / refresh 回合开始的自动刷新 / buy 买了一张 / maybe 买了其中一张，不知道是哪张
+    unit: str = ""
+    guessed: bool = False            # 没看到格子变空，是按金币推出来的
+    options: tuple[str, ...] = ()    # maybe：可能是哪几张
+
+
+@dataclass(frozen=True)
+class ItemEvent:
+    t: float
+    kind: str                        # gain 得到 / use 用掉 / craft 两个散件合成（直接合在英雄身上，或者在装备栏里合）
+    item: str
+    parts: tuple[str, ...] = ()
+
+
+@dataclass
+class AugmentPick:
+    """一次三选一（海克斯，或者几件装备）。"""
+
+    kind: str
+    t0: float
+    t1: float
+    offered: tuple[tuple[str, ...], ...]     # 每一格依次出现过哪些（换过的在后面）
+    picked: str | None = None
+    stage: str = ""
+
+    @property
+    def last(self) -> tuple[str, ...]:
+        return tuple(slot[-1] for slot in self.offered if slot)
+
+    @property
+    def rerolls(self) -> int:
+        return sum(len(slot) - 1 for slot in self.offered)
+
+
+@dataclass
+class Round:
+    stage: str
+    t0: float
+    t1: float
+    level: int | None = None
+    gold_start: int | None = None
+    gold_end: int | None = None
+    health: int | None = None
+    rank: int | None = None
+    rolls: int = 0
+    bought: list[ShopEvent] = field(default_factory=list)
+    items: list[ItemEvent] = field(default_factory=list)
+    bench: tuple[str, ...] | None = None         # 回合结束时装备栏里还剩什么
+    size: int | None = None                      # 场上人数
+    panel: TraitPanel | None = None
+    board: BoardGuess | None = None
+    entered: tuple[str, ...] = ()
+    left: tuple[str, ...] = ()
+    comp: str = ""                               # 最像 MetaTFT 的哪个阵容（id）
+    comp_hits: int = 0                           # 场上有几个是这个阵容里的
+    turn: bool = False                           # 大变阵
+
+    @property
+    def key(self) -> tuple[int, int]:
+        return stage_key(self.stage)
+
+
+@dataclass
+class Game:
+    rounds: list[Round]
+    picks: list[AugmentPick] = field(default_factory=list)
+    augments: tuple[str, ...] = ()               # 最后自己有哪些海克斯
+    copies: dict[str, int] = field(default_factory=dict)   # 整局一共买了几张
+    last_rank: int | None = None
+
+    @property
+    def t0(self) -> float:
+        return self.rounds[0].t0
+
+    @property
+    def t1(self) -> float:
+        return self.rounds[-1].t1
+
+
+def stage_key(stage: str) -> tuple[int, int]:
+    a, b = stage.split("-")
+    return int(a), int(b)
+
+
+def _position(stage: str) -> int:
+    """从 1-1 数起的第几回合。"""
+    a, b = stage_key(stage)
+    return b if a == 1 else 4 + (a - 2) * 7 + b
+
+
+# ---- 整理读数 ----------------------------------------------------------------
+
+
+def spans(readings: Iterable[Reading], kind: str, end: float) -> list[Span]:
+    points = [(r.t, r.value) for r in readings if r.kind == kind]
+    out = [Span(t, points[i + 1][0] if i + 1 < len(points) else max(end, t), value) for i, (t, value) in enumerate(points)]
+    return steady(out)
+
+
+def steady(found: list[Span]) -> list[Span]:
+    """去掉“闪了一下又变回来”的，把前后一样的接起来。"""
+    out: list[Span] = []
+    for i, span in enumerate(found):
+        after = found[i + 1].value if i + 1 < len(found) else None
+        if out and span.seconds <= BLIP and after is not None and after == out[-1].value:
+            out[-1] = Span(out[-1].t0, span.t1, out[-1].value)
+        elif out and out[-1].value == span.value:
+            out[-1] = Span(out[-1].t0, span.t1, span.value)
+        else:
+            out.append(span)
+    return out
+
+
+def at(found: Sequence[Span], t: float) -> Any:
+    """t 这一刻的值（还没有过读数时是 None）。"""
+    value = None
+    for span in found:
+        if span.t0 > t:
+            break
+        value = span.value
+    return value
+
+
+def longest(found: Sequence[Span], t0: float, t1: float) -> Any:
+    """t0 到 t1 之间占时间最长的值。"""
+    total: dict[str, float] = {}
+    values: dict[str, Any] = {}
+    for span in found:
+        overlap = min(span.t1, t1) - max(span.t0, t0)
+        if overlap > 0:
+            key = repr(span.value)
+            total[key] = total.get(key, 0.0) + overlap
+            values[key] = span.value
+    return values[max(total, key=lambda k: total[k])] if total else None
+
+
+def split_rounds(readings: Sequence[Reading], end: float) -> list[list[Span]]:
+    """每局的回合时间线。回合号变小就是新的一局。"""
+    games: list[list[Span]] = []
+    for span in spans(readings, "stage", end):
+        current = games[-1] if games else None
+        if current:
+            step = _position(span.value) - _position(current[-1].value)
+            if step == 0:
+                current[-1] = Span(current[-1].t0, span.t1, span.value)
+                continue
+            trusted = 0 < step <= FAR_STAGE or span.seconds >= LONG_ENOUGH
+            if not trusted:
+                current[-1] = Span(current[-1].t0, span.t1, current[-1].value)
+                continue
+            if step > 0:
+                current.append(span)
+                continue
+            if _position(span.value) >= _position(current[-1].value) - FAR_STAGE and _position(span.value) > 4:
+                continue      # 往回退一两个回合：认错了，或者主播在回放刚才那一段
+        games.append([span])
+    return [g for g in games if len(g) > 1 or g[0].seconds >= LONG_ENOUGH]
+
+
+# ---- 商店 --------------------------------------------------------------------
+
+
+def shop_events(readings: Sequence[Reading], starts: Sequence[float], cost: dict[str, int]) -> list[ShopEvent]:
+    """搜牌、自动刷新、买牌。starts 是每个回合开始的时间。"""
+    out: list[ShopEvent] = []
+    shop: list[str | None] | None = None
+    gold: int | None = None
+    waiting = list(starts)            # 还没见到自动刷新的回合
+    away_until = -1.0                 # 刚看完别人、选完海克斯回来
+    ticks: dict[float, dict[str, Any]] = {}
+    for r in readings:
+        if r.kind in ("shop", "gold", "bar"):
+            ticks.setdefault(r.t, {})[r.kind] = r.value
+    for t in sorted(ticks):
+        tick = ticks[t]
+        if tick.get("bar"):
+            away_until = t + REFRESH_AFTER
+        # 下一回合都开始了，或者回合开始已经很久、自己的界面也一直看得到，却没有刷新：商店锁着，不用再等
+        while len(waiting) > 1 and waiting[1] - REFRESH_BEFORE <= t:
+            waiting.pop(0)
+        if waiting and t > waiting[0] + REFRESH_AFTER and t > away_until:
+            waiting.pop(0)
+        now = tick.get("shop")
+        gold_now = tick.get("gold", gold)
+        if now is not None:
+            if shop is not None:
+                out += _shop_change(t, shop, now, gold, gold_now, waiting, cost, out)
+            shop = [n if n is not None else (shop[k] if shop else None) for k, n in enumerate(now)]
+        gold = gold_now
+    return out
+
+
+def _shop_change(t: float, old: list[str | None], new: list[str | None], gold: int | None, gold_now: int | None,
+                 waiting: list[float], cost: dict[str, int], sofar: list[ShopEvent]) -> list[ShopEvent]:
+    seen = [k for k in range(len(new)) if new[k] is not None and old[k] is not None]
+    emptied = [k for k in seen if old[k] and new[k] == ""]
+    filled = [k for k in seen if new[k] and new[k] != old[k]]
+    if not filled:
+        return [ShopEvent(t, "buy", old[k]) for k in emptied]
+    if len(filled) == 1 and len(seen) >= 4 and not emptied:
+        k = filled[0]
+        if old[k] == "" and sofar and sofar[-1].kind == "buy" and sofar[-1].unit == new[k]:
+            sofar.pop()             # 刚才那格不是真的空，是被挡了一下
+        return []                   # 只有一格变了：认错的改过来了，不是换了一批
+    paid = gold is not None and gold_now is not None and gold_now < gold
+    if waiting and t >= waiting[0] - REFRESH_BEFORE and not paid:     # 自动刷新不花钱，同时还会发钱
+        waiting.pop(0)
+        return [ShopEvent(t, "refresh")]
+    events: list[ShopEvent] = []
+    if gold is not None and gold_now is not None:
+        events = _missed(t, gold - gold_now - ROLL_COST, [u for u in old if u], cost)
+    return [*events, ShopEvent(t, "roll")]
+
+
+def _missed(t: float, extra: int, shop: Sequence[str], cost: dict[str, int]) -> list[ShopEvent]:
+    """刷新时多花了这些钱：正好能买旧商店里的哪一两张，就是买完立刻刷新、没拍到格子变空的那几张。"""
+    if extra <= 0:
+        return []
+    for n in (1, 2):
+        ways = {tuple(sorted(c)) for c in combinations(shop, n) if sum(cost.get(u, 99) for u in c) == extra}
+        if len(ways) == 1:
+            return [ShopEvent(t, "buy", u, guessed=True) for u in next(iter(ways))]
+        if ways:
+            return [ShopEvent(t, "maybe", options=tuple(sorted(set().union(*ways))))]
+    return []
+
+
+# ---- 装备 --------------------------------------------------------------------
+
+
+def item_events(readings: Sequence[Reading], snap: Snapshot, end: float) -> list[ItemEvent]:
+    made = {tuple(sorted(i.composition)): i.id for i in snap.items.values() if len(i.composition) == 2}
+    parts = {i.id for i in snap.items.values() if i.kind == "component"}
+    out: list[ItemEvent] = []
+    before: Counter[str] | None = None
+    for span in spans(readings, "items", end):
+        if not span.value["complete"]:
+            continue
+        now = Counter(span.value["ids"])
+        if before is None:
+            before = Counter()
+        gone, new = list((before - now).elements()), list((now - before).elements())
+        pair = tuple(sorted(gone))
+        result = made.get(pair) if len(pair) == 2 and set(pair) <= parts else None
+        if result and (not new or new == [result]):
+            out.append(ItemEvent(span.t0, "craft", result, pair))
+            new = []
+        else:
+            out += [ItemEvent(span.t0, "use", i) for i in gone]
+        out += [ItemEvent(span.t0, "gain", i) for i in new]
+        before = now
+    return out
+
+
+def emblem_traits(snap: Snapshot) -> dict[str, str]:
+    """纹章 → 它给的羁绊。"""
+    by_id = {t.id.lower(): t.id for t in snap.traits.values()}
+    out: dict[str, str] = {}
+    for item in snap.items.values():
+        if item.kind != "emblem":
+            continue
+        base = re.sub(r"_?emblem.*$", "", item.id.lower())
+        named = [t.id for t in snap.traits.values() if item.name.lower().startswith(t.name.lower())]
+        trait = by_id.get(base) or (max(named, key=lambda i: len(snap.name(i))) if named else None)
+        if trait:
+            out[item.id] = trait
+    return out
+
+
+# ---- 三选一 ------------------------------------------------------------------
+
+
+def choices(readings: Sequence[Reading], end: float) -> list[AugmentPick]:
+    out: list[AugmentPick] = []
+    current: AugmentPick | None = None
+    slots: list[list[str]] = []
+    found = [Span(r.t, 0, r.value) for r in readings if r.kind == "choice"]
+    for i, span in enumerate(found):
+        t1 = found[i + 1].t0 if i + 1 < len(found) else end
+        value = span.value
+        if not value:
+            current = None
+            continue
+        cards = value["cards"]
+        if current is None or current.kind != value["kind"]:
+            slots = [[] for _ in range(max(3, len(cards)))]
+            current = AugmentPick(value["kind"], span.t0, t1, ())
+            out.append(current)
+        if len(cards) == len(slots):
+            for slot, card in zip(slots, cards):
+                if not slot or slot[-1] != card:
+                    slot.append(card)
+        else:   # 有一张没认出来：能对上位置的照样更新
+            for card in cards:
+                if not any(card in slot for slot in slots):
+                    empty = next((s for s in slots if not s), None)
+                    if empty is not None:
+                        empty.append(card)
+        current.t1 = t1
+        current.offered = tuple(tuple(s) for s in slots if s)
+    return out
+
+
+def match_picks(picks: list[AugmentPick], readings: Sequence[Reading], end: float) -> tuple[str, ...]:
+    """每次选了哪张：之后棋盘边上多出来的那个图标，和最后三张里对得上的那张。返回最后拥有的海克斯。"""
+    owned = spans(readings, "augments", end)
+    rounds = [p for p in picks if p.kind == "augment"]
+    for i, pick in enumerate(rounds):
+        until = rounds[i + 1].t0 if i + 1 < len(rounds) else end + 1
+        before = at(owned, pick.t0) or []
+        for span in owned:
+            if span.t1 <= pick.t0 or span.t0 >= until or len(span.value) <= len(before):
+                continue
+            hits = [c for c in pick.last if any(c in ids for ids in span.value[len(before):])]
+            if len(hits) == 1:
+                pick.picked = hits[0]
+                break
+    final = max((s for s in owned if s.seconds > BLIP), key=lambda s: (len(s.value), s.t1), default=None)
+    if final is None:
+        return tuple(p.picked for p in rounds if p.picked)
+    chosen = {p.picked for p in rounds if p.picked}
+    return tuple(next((i for i in ids if i in chosen), ids[0]) for ids in final.value)
+
+
+# ---- 拼起来 ------------------------------------------------------------------
+
+
+def _panel(value: dict[str, Any]) -> TraitPanel:
+    return TraitPanel(tuple(TraitCount(t, c, bool(a)) for t, c, a in value["rows"]), int(value["hidden"]))
+
+
+def _panels(found: Sequence[Span], t0: float, t1: float) -> tuple[tuple[TraitPanel, float], ...]:
+    """这回合最像“打的时候那一套”的羁绊栏：越靠后、停留越久的越可信，最多给两份。"""
+    total: dict[TraitPanel, float] = {}
+    middle = t0 + 0.4 * (t1 - t0)
+    for span in found:
+        if not span.value["whole"]:
+            continue
+        late = max(0.0, min(span.t1, t1) - max(span.t0, middle))
+        early = max(0.0, min(span.t1, middle) - max(span.t0, t0))
+        weight = late + 0.1 * early
+        if weight > 0:
+            panel = _panel(span.value)
+            total[panel] = total.get(panel, 0.0) + weight
+    whole = sum(total.values())
+    best = sorted(total.items(), key=lambda kv: -kv[1])[:2]
+    return tuple((panel, round(w / whole, 3)) for panel, w in best if w >= 0.1 * whole)
+
+
+def likely_comp(units: Iterable[str], snap: Snapshot) -> tuple[str, int]:
+    """场上这些英雄最像 MetaTFT 的哪个阵容，有几个对得上。都不像时返回 ("", 0)。"""
+    board = set(units)
+    best: tuple[float, int, str] = (0.0, 0, "")
+    if len(board) < MIN_FOR_COMP:
+        return "", 0
+    for comp in snap.visible_comps():
+        hits = len(board & set(comp.units))
+        score = 0.6 * hits / len(board) + 0.4 * hits / max(1, len(set(comp.units)))
+        best = max(best, (round(score, 4), hits, comp.id))
+    return (best[2], best[1]) if best[0] >= COMP_LIKENESS else ("", 0)
+
+
+def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: float) -> list[Game]:
+    readings = sorted(readings, key=lambda r: r.t)
+    games = []
+    timelines = split_rounds(readings, end)
+    for i, timeline in enumerate(timelines):
+        start = timeline[0].t0
+        stop = timelines[i + 1][0].t0 if i + 1 < len(timelines) else end
+        part = [r for r in readings if start - 1 <= r.t < stop]
+        games.append(_build_one(timeline, part, snap, table, stop))
+    return games
+
+
+def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float) -> Game:
+    level, gold, health, traits, units, bar = (
+        spans(readings, k, end) for k in ("level", "gold", "health", "traits", "units", "bar"))
+    items = [s for s in spans(readings, "items", end) if s.value["complete"]]
+    events = shop_events(readings, [s.t0 for s in timeline], {u.id: u.cost for u in snap.units.values()})
+    used = item_events(readings, snap, end)
+    emblems = emblem_traits(snap)
+    rounds: list[Round] = []
+    clues: list[Clue | None] = []
+    pending: Counter[str] = Counter()            # 上一次推棋盘以后买的
+    maybe: list[ShopEvent] = []
+    worn: Counter[str] = Counter()
+    top_level = 0
+    for k, span in enumerate(timeline):
+        t0, t1 = span.t0, timeline[k + 1].t0 if k + 1 < len(timeline) else end
+        r = Round(span.value, t0, t1)
+        current = longest(level, t0, t1)
+        if current is not None:
+            top_level = max(top_level, current) if current <= top_level + 2 or not top_level else top_level
+        r.level = top_level or None
+        # 回合一开始发钱，手快的马上就花：取头几秒里最多的那个数。开头在选海克斯、选秀时看不到金币，从看得到时算起
+        seen = next((b.t0 for b in bar if b.value and b.t1 > t0), t0)
+        first = min(max(t0, seen) + REFRESH_AFTER, max(t0, t1 - REFRESH_BEFORE))
+        r.gold_start = max((g.value for g in gold if g.t0 <= first and g.t1 > t0), default=None)
+        r.gold_end = at(gold, t1 - REFRESH_BEFORE)
+        state = longest(health, t0, t1)
+        r.health, r.rank = state if state else (None, None)
+        mine = [e for e in events if t0 <= e.t < t1 or (k == 0 and e.t < t0)]
+        r.rolls = sum(e.kind == "roll" for e in mine)
+        r.bought = [e for e in mine if e.kind == "buy"]
+        r.items = [e for e in used if t0 <= e.t < t1 or (k == 0 and e.t < t0)]
+        left = at(items, t1 - 0.5)
+        r.bench = tuple(left["ids"]) if left else None
+        for event in r.items:
+            trait = emblems.get(event.item)
+            if trait and event.kind in ("gain", "craft"):
+                worn[trait] += 1
+        for item in r.bench or ():      # 从录像一半开始看时，装备栏里原来就有的
+            if item in emblems and not worn[emblems[item]]:
+                worn[emblems[item]] += 1
+
+        # 备战时的大字“6/6”最后一次出现以后买的，要到下一回合才能上场
+        shown = [s for s in units if s.t0 < t1 and s.t1 > t0]
+        r.size = shown[-1].value[0] if shown and shown[-1].value[0] else r.level
+        last_change = max((s.t0 for s in traits if t0 <= s.t0 < t1), default=t0)
+        deadline = max(t0 + PLANNING, last_change + 1)
+        pending += Counter(e.unit for e in r.bought if e.t <= deadline)
+        maybe += [e for e in mine if e.kind == "maybe" and e.t <= deadline]
+        panels = _panels(traits, t0, t1)
+        r.panel = panels[0][0] if panels else None
+        if panels and r.size:
+            clues.append(Clue(panels, r.size, dict(pending), tuple(worn.elements()),
+                              tuple(u for e in maybe for u in e.options)))
+            pending, maybe = Counter(), []
+        else:
+            clues.append(None)
+        pending += Counter(e.unit for e in r.bought if e.t > deadline)
+        maybe += [e for e in mine if e.kind == "maybe" and e.t > deadline]
+        rounds.append(r)
+
+    previous: BoardGuess | None = None
+    for r, guess in zip(rounds, solve_game(clues, table)):
+        r.board = guess
+        if guess is None:
+            continue
+        if previous is not None:
+            r.entered = tuple(u for u in guess.units if u not in previous.units)
+            r.left = tuple(u for u in previous.units if u not in guess.units)
+            r.turn = max(len(r.entered), len(r.left)) >= MIN_TURN and len(previous.units) >= MIN_TURN
+        r.comp, r.comp_hits = likely_comp(guess.units, snap)
+        previous = guess
+    _settle_maybe(rounds, events)
+
+    game = Game(rounds)
+    game.picks = choices(readings, end)
+    for pick in game.picks:      # 回合号一秒才看一次，取选到一半的时候
+        middle = (pick.t0 + pick.t1) / 2
+        pick.stage = next((r.stage for r in reversed(rounds) if r.t0 <= middle), rounds[0].stage)
+    game.augments = match_picks(game.picks, readings, end)
+    game.copies = dict(Counter(e.unit for r in rounds for e in r.bought))
+    game.last_rank = next((s.value[1] for s in reversed(health)), None)
+    return game
+
+
+def _settle_maybe(rounds: list[Round], events: Sequence[ShopEvent]) -> None:
+    """“买了其中一张”的：这回合（没有的话看下回合）新上场的正好是其中一个，就算买的是它。"""
+    for event in events:
+        if event.kind != "maybe":
+            continue
+        k = next((i for i in reversed(range(len(rounds))) if rounds[i].t0 <= event.t), 0)
+        for i in range(k, min(k + 2, len(rounds))):
+            board = rounds[i].board
+            fresh = (board.units if board else ()) if i == 0 else rounds[i].entered
+            hits = [u for u in event.options if u in fresh]
+            if len(hits) == 1:
+                rounds[k].bought.append(ShopEvent(event.t, "buy", hits[0], guessed=True))
+                rounds[k].bought.sort(key=lambda e: e.t)
+            if hits:
+                break
+
+
+# ---- 存成文件 ----------------------------------------------------------------
+
+
+def star_guess(copies: int) -> int:
+    """按买过几张估星级：3 张两星，9 张三星（野怪掉的、海克斯给的看不到，所以只会估低）。"""
+    return 3 if copies >= 9 else 2 if copies >= 3 else 1
+
+
+def to_dict(game: Game, snap: Snapshot) -> dict[str, Any]:
+    """给程序读的结果。id 后面都配了名字，方便直接看。"""
+    name = snap.name
+
+    def named(ids: Iterable[str]) -> list[dict[str, str]]:
+        return [{"id": i, "name": name(i)} for i in ids]
+
+    copies: Counter[str] = Counter()
+    rounds = []
+    for r in game.rounds:
+        copies.update(e.unit for e in r.bought)
+        rounds.append({
+            "stage": r.stage, "t0": round(r.t0, 1), "t1": round(r.t1, 1), "level": r.level,
+            "gold": [r.gold_start, r.gold_end], "health": r.health, "rank": r.rank, "rolls": r.rolls,
+            "bought": [{"id": e.unit, "name": name(e.unit), "t": e.t, **({"guessed": True} if e.guessed else {})}
+                       for e in r.bought],
+            "items": [{"kind": e.kind, "id": e.item, "name": name(e.item), "t": e.t} for e in r.items],
+            "bench": named(r.bench) if r.bench is not None else None,
+            "size": r.size,
+            "traits": [{"id": t.trait, "name": name(t.trait), "count": t.count, "active": t.active}
+                       for t in r.panel.rows] if r.panel else None,
+            "board": [{"id": u, "name": name(u), "chance": r.board.chance.get(u), "stars": star_guess(copies[u])}
+                      for u in r.board.units] if r.board else None,
+            "emblems": named(r.board.emblems) if r.board else [],
+            "entered": named(r.entered), "left": named(r.left), "turn": r.turn,
+            "comp": {"id": r.comp, "name": snap.comp(r.comp).name, "hits": r.comp_hits} if r.comp else None,
+        })
+    return {
+        "t0": round(game.t0, 1), "t1": round(game.t1, 1), "last_rank": game.last_rank,
+        "augments": named(game.augments),
+        "picks": [{"stage": p.stage, "kind": p.kind, "t0": p.t0, "seconds": round(p.t1 - p.t0, 1),
+                   "offered": [named(slot) for slot in p.offered], "rerolls": p.rerolls,
+                   "picked": {"id": p.picked, "name": name(p.picked)} if p.picked else None} for p in game.picks],
+        "rounds": rounds,
+    }

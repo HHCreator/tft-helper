@@ -1,0 +1,298 @@
+"""录像识别的测试用：照着游戏界面的位置画出假画面，拼成一段假录像。
+
+真实的主播画面不能放进仓库，所以画面全是画出来的：位置、颜色、字的大小照 hud.py 里量的来，字体是 Pillow 自带的，
+装备和海克斯的图标是随机图案。数据用 tests/fixtures/metatft 里的那一小份，名字换成英文（Pillow 自带的字体没有中文）。
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+from collections import Counter
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from typing import Generator, Sequence
+
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+
+from tft_fake import raw_data
+from tft_helper.data.models import pretty_id
+from tft_helper.data.snapshot import Snapshot, build_snapshot
+from tft_helper.vod import hud as H
+from tft_helper.vod.board import TraitCount, TraitPanel, TraitTable
+from tft_helper.vod.hud import Frame
+
+W, HEIGHT = H.REF_W, H.REF_H
+
+
+# ---- 数据 --------------------------------------------------------------------
+
+
+def english(snap: Snapshot) -> Snapshot:
+    """同一份数据，名字换成编号里的英文。"""
+
+    def plain(ident: str) -> str:
+        words = re.sub(r"\d+", "", pretty_id(ident)).replace("UniqueTrait", "Solo").replace("Emblem CHANGEME", "Prodigy Emblem")
+        words = words.replace(" Indie", "").strip()
+        return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", words)
+
+    out = dataclasses.replace(snap, lang="en_us")
+    for table in ("units", "traits", "items", "augments"):
+        setattr(out, table, {k: dataclasses.replace(v, name=plain(k)) for k, v in getattr(snap, table).items()})
+    return out
+
+
+@pytest.fixture(scope="session")
+def zh() -> Snapshot:
+    return build_snapshot(raw_data(), "zh_cn")
+
+
+@pytest.fixture(scope="session")
+def en(zh) -> Snapshot:
+    return english(zh)
+
+
+@pytest.fixture(scope="session")
+def table(zh) -> TraitTable:
+    return TraitTable.from_snapshot(zh)
+
+
+def unit(name: str) -> str:
+    return "DA_Seraphine19_Indie" if name == "Seraphine" else f"DA_{name}19"
+
+
+def units(names: str) -> tuple[str, ...]:
+    return tuple(unit(n) for n in names.split())
+
+
+def item(name: str) -> str:
+    return f"DA_Component_{name}" if name in (
+        "BFSword", "ChainVest", "FryingPan", "GiantsBelt", "NeedlesslyLargeRod", "NegatronCloak", "RecurveBow",
+        "SparringGloves", "Spatula", "TearOfTheGoddess") else f"DA_{name}"
+
+
+def trait_panel(board: Sequence[str], snap: Snapshot, table: TraitTable, *, emblems: Sequence[str] = (),
+                stars: dict[str, int] | None = None) -> TraitPanel:
+    """这套棋盘在游戏里会显示成什么羁绊栏：激活的在前（档位高的先），没激活的按差多少排，最多 9 行。"""
+    count = Counter(t for u in set(board) for t in table.units[u])
+    count.update(emblems)
+    rows = []
+    for trait, n in count.items():
+        if trait in table.starred:
+            n = sum((stars or {}).get(u, 1) for u in set(board) if trait in table.units[u])
+        points = snap.traits[trait].breakpoints
+        active = n >= points[0]
+        level = sum(n >= p for p in points)
+        order = (0, -level) if active else (1, -n / points[0])
+        rows.append((order, snap.name(trait), TraitCount(trait, n, active)))
+    rows.sort(key=lambda r: r[:2])
+    return TraitPanel(tuple(r[2] for r in rows[:H.TRAIT_ROWS]), max(0, len(rows) - H.TRAIT_ROWS))
+
+
+# ---- 图标 --------------------------------------------------------------------
+
+
+@lru_cache(maxsize=None)
+def pattern(ident: str, flat: bool = False) -> np.ndarray:
+    """一张随机图案（RGBA）。同一个 id 每次都一样；flat=True 时像海克斯图标，形状只在红色通道里。"""
+    rng = np.random.default_rng(int.from_bytes(ident.encode()[-7:], "big"))
+    if flat:
+        blocks = (rng.random((8, 8)) > 0.55).astype(np.uint8) * 255
+        big = np.asarray(Image.fromarray(blocks).resize((64, 64), Image.BICUBIC))
+        out = np.zeros((64, 64, 4), np.uint8)
+        out[..., 0], out[..., 3] = big, 255
+        return out
+    blocks = rng.integers(0, 255, (6, 6, 3), dtype=np.uint8)
+    out = np.full((64, 64, 4), 255, np.uint8)
+    out[..., :3] = np.asarray(Image.fromarray(blocks).resize((64, 64), Image.BICUBIC))
+    return out
+
+
+# ---- 画面 --------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Screen:
+    """一瞬间的界面。"""
+
+    stage: str = "2-1"
+    level: int = 4
+    xp: tuple[int, int] = (2, 10)
+    gold: int = 10
+    shop: tuple[str, ...] = ("",) * 5
+    panel: TraitPanel = TraitPanel(())
+    count: tuple[int, int] | None = None          # “6/6”，只有备战时才有
+    health: tuple[int, int] = (100, 1)
+    items: tuple[str, ...] = ()
+    augments: tuple[str, ...] = ()
+    away: str = ""                                 # "" 看自己；other 看别人；choice 三选一
+    cards: tuple[str, ...] = ()                    # 三选一的三张（海克斯或装备 id）
+
+
+@lru_cache(maxsize=None)
+def font(size: int):
+    return ImageFont.load_default(size)
+
+
+class Painter:
+    def __init__(self, snap: Snapshot, bar_dx: int = 0, width: int = W) -> None:
+        self.snap = snap
+        self.bar_dx = bar_dx
+        self.width = width
+        self.extra = width - W
+        rng = np.random.default_rng(7)
+        small = rng.integers(50, 95, (68, 120, 3), dtype=np.uint8)
+        self.arena = Image.fromarray(small).resize((width, HEIGHT), Image.BICUBIC)
+        self._memo: dict[Screen, np.ndarray] = {}
+
+    def __call__(self, screen: Screen) -> np.ndarray:
+        if screen not in self._memo:
+            if len(self._memo) > 40:
+                self._memo.clear()
+            self._memo[screen] = self._paint(screen)
+        return self._memo[screen]
+
+    def _x(self, x: float, anchor: str) -> float:
+        extra = {"left": 0, "right": self.extra}.get(anchor, self.extra / 2)
+        return x + extra + (self.bar_dx if anchor == "bar" else 0)
+
+    def _text(self, draw: ImageDraw.ImageDraw, x: float, y: float, text: str, size: int, anchor: str = "center",
+              at: str = "mm", fill=(240, 240, 240)) -> None:
+        draw.text((self._x(x, anchor), y), text, font=font(size), fill=fill, anchor=at)
+
+    def _digits(self, draw, x: float, y: float, value: int, height: int, anchor: str, fill=(240, 240, 240)) -> None:
+        """字高正好是 height 像素的数字。"""
+        size = next(s for s in range(8, 80) if font(s).getbbox("8")[3] - font(s).getbbox("8")[1] >= height)
+        self._text(draw, x, y, str(value), size, anchor, fill=fill)
+
+    def _paint(self, s: Screen) -> np.ndarray:
+        image = self.arena.copy()
+        d = ImageDraw.Draw(image)
+        d.rectangle([self._x(700, "center"), 0, self._x(1220, "center"), 36], fill=(18, 26, 30))
+        self._text(d, (H.STAGE.x0 + H.STAGE.x1) / 2, 17, s.stage, 22)
+        for k in range(H.PLAYERS):
+            own = k == s.health[1] - 1
+            value = s.health[0] if own else 77 - 6 * k
+            y = (H.HEALTH.y0 + H.HEALTH.y1) / 2 + k * H.HEALTH_PITCH
+            d.rectangle([self._x(1770, "right"), y - 24, self._x(1915, "right"), y + 24], fill=(20, 28, 32))
+            self._digits(d, (H.HEALTH.x0 + H.HEALTH.x1) / 2, y, value, 17 if own else 10, "right")
+        self._traits(d, s.panel if s.away != "other" else TraitPanel(()))
+        if s.away:
+            if s.away == "choice":
+                self._text(d, 960, 203, "Choose One", 38)
+                for k, card in enumerate(s.cards):
+                    x = 960 + (k - (len(s.cards) - 1) / 2) * 406
+                    d.rectangle([self._x(x - 180, "center"), 300, self._x(x + 180, "center"), 780], fill=(24, 30, 48))
+                    self._text(d, x, 572, self.snap.name(card), 26)
+            return np.asarray(image)
+        for k, ident in enumerate(s.items):
+            icon = Image.fromarray(pattern(ident)[..., :3]).resize((38, 38), Image.LANCZOS)
+            image.paste(icon, (round(H.BENCH_X - 19), round(H.BENCH_Y0 + k * H.BENCH_PITCH - 19)))
+        for k in range(len(s.items), H.BENCH_SLOTS):
+            y = H.BENCH_Y0 + k * H.BENCH_PITCH
+            d.rectangle([H.BENCH_X - 22, y - 22, H.BENCH_X + 22, y + 22], fill=(16, 20, 26))
+        for k, ident in enumerate(s.augments):
+            shape = np.asarray(Image.fromarray(pattern(ident, True)[..., 0]).resize((43, 43), Image.LANCZOS))
+            tint = (shape[..., None] / 255 * np.array([230, 190, 90])).astype(np.uint8)
+            x = H.AUGMENT_CENTER[0] + (k - (len(s.augments) - 1) / 2) * H.AUGMENT_PITCH
+            image.paste(Image.fromarray(tint), (round(self._x(x, "center") - 21.5), round(H.AUGMENT_CENTER[1] - 21.5)))
+        if s.count:
+            self._text(d, 1015, 260, f"{s.count[0]}/{s.count[1]}", 58)
+        self._bar(d, s)
+        return np.asarray(image)
+
+    def _traits(self, d: ImageDraw.ImageDraw, panel: TraitPanel) -> None:
+        for r, row in enumerate(panel.rows):
+            y = H.TRAIT_Y0 + r * H.TRAIT_PITCH
+            d.rectangle([60, y - 22, 300, y + 26], fill=(22, 28, 34))
+            x = H.TRAIT_ACTIVE_X if row.active else H.TRAIT_IDLE_X
+            self._text(d, x, y, self.snap.name(row.trait), 17, "left", "lm")
+            points = self.snap.traits[row.trait].breakpoints
+            if row.active:
+                d.rectangle([108, y - 14, 133, y + 24], fill=(120, 80, 30))
+                self._digits(d, 121, y + 7, row.count, 13, "left")
+            else:
+                self._text(d, x, y + 18, f"{row.count}/{points[0]}", 15, "left", "lm")
+        if panel.hidden:
+            self._text(d, 85, 759, f"{panel.hidden}+", 20, "left")
+
+    def _bar(self, d: ImageDraw.ImageDraw, s: Screen) -> None:
+        def box(b: H.Box, fill) -> None:
+            d.rectangle([self._x(b.x0, "bar"), b.y0, self._x(b.x1, "bar") - 1, b.y1 - 1], fill=fill)
+
+        box(H.Box(262, 872, H.SHOP_X0 + 5 * H.SHOP_PITCH + 6, 1080), (15, 30, 30))
+        box(H.Box(900, 876, 1010, 918), (22, 33, 34))
+        self._text(d, 281, 896, f"Lvl. {s.level}", 22, "bar", "lm")
+        self._text(d, 418, 896, f"{s.xp[0]}/{s.xp[1]}", 18, "bar")
+        self._digits(d, 976, 897, s.gold, 15, "bar")
+        for k, ident in enumerate(s.shop):
+            x = H.SHOP_X0 + k * H.SHOP_PITCH
+            box(H.Box(x - 11, 920, x + 192, 1080), (3, 5, 5))
+            if not ident:
+                continue
+            color = H.SHOP_COLORS[self.snap.units[ident].cost]
+            box(H.Box(x, 926, x + H.CARD_W, 1042), tuple(min(255, c + 50) for c in color))
+            box(H.Box(x, 1042, x + H.CARD_W, 1076), color)
+            self._text(d, x + 10, 1059, self.snap.name(ident), 20, "bar", "lm")
+
+
+# ---- 假录像 ------------------------------------------------------------------
+
+
+class FakeVideo:
+    """一连串 (停留几秒, 界面)，用起来和 video.Video 一样。"""
+
+    def __init__(self, steps: Sequence[tuple[float, Screen]], painter: Painter) -> None:
+        self.painter = painter
+        self.steps: list[tuple[float, Screen]] = []
+        t = 0.0
+        for seconds, screen in steps:
+            self.steps.append((t, screen))
+            t += seconds
+        self.duration = t
+
+    def frame(self, t: float) -> Frame:
+        screen = next(s for start, s in reversed(self.steps) if start <= t + 1e-9)
+        return Frame(self.painter(screen), t)
+
+    def frames(self) -> Generator[Frame, float, None]:
+        t = 0.0
+        while t < self.duration:
+            wait = yield self.frame(t)
+            t = round(t + (wait or 0.2), 3)
+
+
+class Script:
+    """一步一步写一局假对局：每次 wait() 说改了什么、停留几秒。买牌、刷新会自己算金币。"""
+
+    def __init__(self, snap: Snapshot, table: TraitTable, **start) -> None:
+        self.snap, self.table = snap, table
+        self.now = Screen(**start)
+        self.steps: list[tuple[float, Screen]] = []
+
+    def wait(self, seconds: float, **change) -> "Script":
+        self.now = replace(self.now, **change)
+        self.steps.append((seconds, self.now))
+        return self
+
+    def board(self, names: str, seconds: float = 1.0, *, fight: bool = False, emblems: Sequence[str] = (), **change) -> "Script":
+        on = units(names)
+        panel = trait_panel(on, self.snap, self.table, emblems=emblems)
+        return self.wait(seconds, panel=panel, count=None if fight else (len(on), self.now.level), **change)
+
+    def buy(self, slot: int, seconds: float = 0.6) -> "Script":
+        shop = list(self.now.shop)
+        price = self.snap.units[shop[slot]].cost
+        shop[slot] = ""
+        return self.wait(seconds, shop=tuple(shop), gold=self.now.gold - price)
+
+    def roll(self, names: str, seconds: float = 1.0, *, first_buy: int | None = None) -> "Script":
+        """刷新商店。first_buy：刷新前一瞬间买了第几格（快到录像里看不到格子变空）。"""
+        extra = self.snap.units[self.now.shop[first_buy]].cost if first_buy is not None else 0
+        return self.wait(seconds, shop=units(names), gold=self.now.gold - 2 - extra)
+
+
+__all__ = ["Script", "FakeVideo", "Painter", "Screen", "en", "english", "item", "pattern", "replace", "table", "trait_panel",
+           "unit", "units", "zh"]

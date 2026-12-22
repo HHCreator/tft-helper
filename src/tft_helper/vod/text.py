@@ -1,7 +1,7 @@
 """录像画面上的文字和数字识别，以及拿读出来的字去对名字表。
 
 界面上的字位置固定，所以大多数地方不用先“找字在哪”，直接把裁好的一小块交给识别模型，一块几毫秒。
-模型对单独一个数字（尤其是“1”）认不准，read_numbers() 另外用笔画帮忙：先数有几个亮的连通块，
+模型对单独一个数字（尤其是“1”）认不准，numbers() 另外用笔画帮忙：先数有几个亮的连通块，
 又细又高的就是 1；其余的把小图左右拼两份再认，两半读出来一样就算数，不一样再看单独一份读出来的位数对不对。
 """
 
@@ -21,6 +21,7 @@ from tft_helper.vision.ocr import OcrEngine, OcrLine, create_engine
 # 数字的高度（1080p 像素）：太矮的是标点、杂点，太高的是边框
 DIGIT_HEIGHT = (9, 30)
 ONE_MAX_ASPECT = 0.42
+MARGIN = 5                # 识别前把小图裁到离数字这么近（像素）：留太多空，6 会认成 5
 
 
 class TextReader:
@@ -55,9 +56,9 @@ class TextReader:
             if all(w <= ONE_MAX_ASPECT * h for _, _, w, h in shapes):
                 out[i] = int("1" * len(shapes))
                 continue
-            x0 = max(0, min(x for x, _, _, _ in shapes) - 4)
-            x1 = min(crop.shape[1], max(x + w for x, _, w, _ in shapes) + 4)
-            tight = crop[:, x0:x1]
+            x0, x1 = min(x for x, _, _, _ in shapes) - MARGIN, max(x + w for x, _, w, _ in shapes) + MARGIN
+            y0, y1 = min(y for _, y, _, _ in shapes) - MARGIN, max(y + h for _, y, _, h in shapes) + MARGIN
+            tight = crop[max(0, y0):y1, max(0, x0):x1]
             ask.append((i, len(shapes)))
             images += [np.concatenate([tight, tight], axis=1), tight]
         texts = [re.sub(r"\D", "", text) for text, _ in self.texts(images)]

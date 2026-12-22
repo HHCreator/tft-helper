@@ -29,6 +29,7 @@ from tft_helper.data.snapshot import Snapshot
 MAX_SOLUTIONS = 600
 MAX_STEPS = 60_000
 STARS = 3
+MAX_ON_BOARD = 12          # 最高一档比这还多的羁绊，数的肯定不是人（K/DA 最高 21）
 
 # 下面这些分数都是“对数几率”（几率取自然对数，0 = 一半一半），按 2026-12-21 的 8 局真实对局、约 3300 次
 # “这个英雄这回合在不在场”统计出来的：上回合在场的这回合 92% 还在，这回合刚买的 32% 直接上场，
@@ -36,6 +37,7 @@ STARS = 3
 KEEP = {0: 1.2, 1: 1.9, 2: 2.3, 3: 3.4, 6: 4.5}      # 上回合在场，按买过几张
 ENTER_NEW = {1: -0.8, 2: -0.6, 3: 0.2}               # 这回合刚买的，按买过几张
 ENTER_RECENT, ENTER_OLD, ENTER_NEVER = -2.9, -4.8, -6.2   # 一两回合前买的；更早买的；没见他买过
+ENTER_MAYBE = -1.8                                   # 这回合可能买过（几张里不知道是哪一张）
 RECENT_ROUNDS = 2
 TOO_DEAR = -1.0                                      # 没买过，而且这个等级还刷不出这么贵的：每贵一费
 BOUGHT_ON_BOARD, NOT_BOUGHT_ON_BOARD = 1.7, -0.1     # 场上有的更常继续买
@@ -71,6 +73,7 @@ class Clue:
     size: int                                                    # 场上人数，不知道时用等级
     bought: Mapping[str, int] = field(default_factory=dict)      # 上一次线索以后买了哪些、几张
     emblems: tuple[str, ...] = ()                                # 到这时为止见过的纹章（对应的羁绊）
+    maybe: tuple[str, ...] = ()                                  # 买过其中一张，但不知道是哪张
 
 
 @dataclass(frozen=True)
@@ -131,7 +134,7 @@ class TraitTable:
         for trait in snap.traits.values():
             table.first[trait.id] = trait.breakpoints[0]
             if members[trait.id] >= trait.breakpoints[0]:
-                if trait.breakpoints[-1] > 2 * members[trait.id]:
+                if trait.breakpoints[-1] > MAX_ON_BOARD:
                     table.starred.add(trait.id)
             elif _base(trait.id) in own and members[trait.id] == 0:
                 table.alias[trait.id] = own[_base(trait.id)]
@@ -325,6 +328,7 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
     last = np.full(len(names), -99)
     fresh = np.zeros(len(names), bool)       # 上一个推得出来的回合以后买的
     seen: set[str] = set()
+    hinted: set[str] = set()                 # 可能买过的
     known: Counter[str] = Counter()
 
     steps = []                               # 每个推得出来的回合：(第几回合, 组合, 0/1 矩阵, 自身分数, 留下, 买了)
@@ -338,7 +342,9 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
                     last[at[same]] = now
                     fresh[at[same]] = True
         known |= Counter(table.alias.get(t, t) for t in clue.emblems)
-        owned = {names[i] for i in np.flatnonzero(copies)} | seen
+        maybe = {same for unit in clue.maybe for same in table.same_name(unit)}
+        hinted |= maybe
+        owned = {names[i] for i in np.flatnonzero(copies)} | seen | hinted
         found: dict[tuple[frozenset[str], tuple[str, ...]], Candidate] = {}
         for panel, weight in clue.panels:
             for c in candidates(panel, table, size=clue.size, owned=owned, emblems=known.elements(), weight=weight):
@@ -359,6 +365,8 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
                 enter[i] = _by_copies(ENTER_NEW, int(copies[i]))
             elif copies[i]:
                 enter[i] = ENTER_RECENT if now - last[i] <= RECENT_ROUNDS else ENTER_OLD
+            elif unit in hinted:
+                enter[i] = ENTER_MAYBE if unit in maybe else ENTER_OLD
             else:
                 enter[i] = ENTER_NEVER + TOO_DEAR * max(0, table.cost[unit] - MAX_COST_AT.get(clue.size, 7))
         own = np.array([_size_fit(len(c.units) - clue.size) + float(np.log(max(c.weight, 0.02))) for c in options])
