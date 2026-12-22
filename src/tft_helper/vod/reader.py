@@ -10,11 +10,11 @@ HudReader 只管“把这一帧里的某样东西读出来”，Scanner 管“�
 - stage     "4-2"
 - level     等级；xp：[现有, 升级要]；gold：金币
 - shop      五格，英雄 id；空格是 ""，没认出来是 None
-- traits    {"rows": [[羁绊 id, 人数或 None, 是否激活], …], "hidden": 9 行以外还有几个}
+- traits    {"rows": [[羁绊 id, 人数或 None, 是否激活], …], "hidden": 9 行以外还有几个, "missing": 有几行没认出名字}
 - units     [场上人数, 人口]，备战时棋盘上的大字
 - health    [自己的血量, 排第几]
-- items     {"ids": 装备栏里的装备, "complete": 是不是全认出来了}
-- augments  自己已选的海克斯，每个是一组可能的 id（共用图标的分不开）
+- items     装备栏从上到下的装备 id，没认出来的格子是 ""
+- augments  自己已选的海克斯，每个是一组可能的 id（共用图标的分不开），没认出来的是 []
 - choice    {"kind": "augment" / "item", "cards": 从左到右的 id}；离开选择界面时是 None
 """
 
@@ -81,10 +81,10 @@ class Names:
         self.snap = snap
         self.table = TraitTable.from_snapshot(snap)
         units = [u for u in snap.units.values() if u.id in self.table.units]
-        self.units = NameIndex([(u.name, u.id) for u in units])
+        self.units = NameIndex([(u.name, u.id) for u in units], short=0.5)
         self.by_cost: dict[int, frozenset[str]] = {
             cost: frozenset(u.id for u in units if u.cost == cost) for cost in {u.cost for u in units}}
-        self.traits = NameIndex([(t.name, t.id) for t in snap.traits.values()])
+        self.traits = NameIndex([(t.name, t.id) for t in snap.traits.values()], short=0.5)
         self.augments = AugmentIndex(snap.augments.values())
         self.items = NameIndex([(i.name, i.id) for i in snap.items.values()], floor=0.75)
 
@@ -176,10 +176,11 @@ class HudReader:
             match = self.names.traits.match(line.text) if abs(offset) <= 9 else None
             if match and (row not in names or match.score > names[row][2]):
                 names[row] = (match.id, line.x > middle, match.score)
-            elif 10 <= offset <= 26:
+            elif 10 <= offset <= 26 and re.search(r"\d", line.text):
                 below[row] = line.text
         if not names:
             return None
+        shown = max([*names, *below]) + 1        # 名字没认出来、下面那行小字认出来了的，也算有这一行
         active = [r for r in names if names[r][1]]
         counts = dict(zip(active, self.text.numbers(
             [self.hud.crop(frame, TRAIT_COUNT.moved(dy=r * TRAIT_PITCH)) for r in active])))
@@ -190,12 +191,10 @@ class HudReader:
             count = counts.get(r) if is_active else _idle_count(below.get(r, ""), table.first.get(trait, 1))
             rows.append([trait, count, is_active])
         hidden = 0
-        if len(rows) == TRAIT_ROWS:
+        if shown == TRAIT_ROWS:
             found = re.search(r"(\d{1,2})\s*\+", self._text(frame, TRAIT_HIDDEN))
             hidden = int(found[1]) if found else 0
-        # 中间缺了一行（名字没认出来）：这份不完整，留着看趋势，但不拿来反推棋盘
-        whole = sorted(names) == list(range(len(names)))
-        return {"rows": rows, "hidden": hidden, "whole": whole}
+        return {"rows": rows, "hidden": hidden, "missing": shown - len(rows)}
 
     # ---- 选择界面 ----
 
@@ -389,9 +388,7 @@ class Scanner:
             self._calm = 0 if changed else min(self._calm + 1, CALM_TRAITS)
             self._due["traits"] = t + EVERY["traits"] * max(1, self._calm)
         if reader.items and self._is_due("items", t):
-            bench = reader.items.read(reader.hud, frame)
-            if bench is not None:
-                self._put(t, "items", {"ids": list(bench.items), "complete": bench.complete})
+            self._put(t, "items", list(reader.items.read(reader.hud, frame)))
         if reader.augments and self._is_due("augments", t):
             augments = reader.augments.read(reader.hud, frame)
             if augments:

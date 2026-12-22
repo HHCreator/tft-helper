@@ -24,7 +24,7 @@ from tft_helper.data.snapshot import Snapshot, load_snapshot
 from tft_helper.kit.cache import CachingClient, cache_dir
 from tft_helper.vision import ocr
 from tft_helper.vod.hud import Frame, Hud
-from tft_helper.vod.icons import AugmentIcons, IconFiles, ItemIcons, http_fetch
+from tft_helper.vod.icons import AugmentIcons, IconFiles, ItemIcons, http_fetch, item_order
 from tft_helper.vod.reader import HudReader, Names, Reading, calibrate, scan
 from tft_helper.vod.text import TextReader
 from tft_helper.vod.video import Video, VideoError
@@ -99,7 +99,7 @@ class Session:
                     "先用 --check 看看位置对不对")
             hud, best, _ = found
         snap = best.snap
-        items = ItemIcons(self.files.load("items", snap.items))
+        items = ItemIcons(self.files.load("items", item_order({i.id: i.kind for i in snap.items.values()})))
         augments = AugmentIcons(self.files.load("augments", snap.augments))
         if not items.ids or not augments.ids:
             print("提示：图标没下载到，这次不认装备栏和已选海克斯", file=sys.stderr)

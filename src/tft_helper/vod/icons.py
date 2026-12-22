@@ -3,6 +3,7 @@
 图标从 MetaTFT 的图床下载一次，存在缓存文件夹里（和 tools/mtft.py 的缓存放一起）。
 比对用归一化的相关系数（1 = 一模一样），位置和大小都是固定的，只在周围一两个像素里找最像的。
 
+装备的光明版和普通版共用一张图标，分不开，一律当成普通版。
 海克斯图标的原图把形状放在红色通道里，游戏里按品质上色（银、金、彩），所以只比形状。
 有些海克斯共用一个图标（例如 新纪元 和 新纪元+），比对结果给出所有可能的 id，再靠三选一时读到的名字分清。
 """
@@ -38,6 +39,9 @@ ITEM_SIZE, ITEM_CORE = 38, 30           # 装备图标在 1080p 画面上的边�
 ITEM_REACH = 2                          # 位置允许差几个像素
 ITEM_EMPTY = 22.0                       # 格子里亮度变化比这小就是空的（实测空格 11~12，有装备 50 以上）
 ITEM_SCORE, ITEM_LEAD = 0.55, 0.06
+ITEM_SAME = 0.97                        # 两张图标像到这个程度就是同一张图
+ITEM_ORDER = ("component", "craftable", "emblem", "artifact", "other", "radiant")
+UNKNOWN = ""                            # 格子里有东西，但没认出来
 
 AUGMENT_SIZES, AUGMENT_CORE = (42, 44), 34
 AUGMENT_REACH = 2
@@ -154,40 +158,35 @@ def _windows(area: np.ndarray, core: int, reach: int) -> np.ndarray:
     return np.asarray(rows, dtype=np.float32)
 
 
-@dataclass(frozen=True)
-class BenchRead:
-    """装备栏从上到下的装备 id；中间有没认出来的格子时 complete 是 False（比如被说明框挡住）。"""
-
-    items: tuple[str, ...]
-    complete: bool
+def item_order(kinds: Mapping[str, str]) -> list[str]:
+    """装备 id 按常见程度排（kinds：id → 种类）。图标一样的几件，ItemIcons 只认排在最前面的那件。"""
+    return sorted(kinds, key=lambda i: (ITEM_ORDER.index(kinds[i]) if kinds[i] in ITEM_ORDER else len(ITEM_ORDER), i))
 
 
 class ItemIcons:
     def __init__(self, icons: Mapping[str, np.ndarray]) -> None:
-        self.ids = sorted(icons)
-        rows = []
-        for ident in self.ids:
-            icon = icons[ident].astype(np.float32)
-            rgb = icon[..., :3] * (icon[..., 3:] / 255)
-            rows.append(_flat_rgb(_core(rgb, ITEM_SIZE, ITEM_CORE)))
+        self.ids: list[str] = []
+        rows: list[np.ndarray] = []
+        for ident, picture in icons.items():
+            icon = picture.astype(np.float32)
+            row = _flat_rgb(_core(icon[..., :3] * (icon[..., 3:] / 255), ITEM_SIZE, ITEM_CORE))
+            if not rows or float((np.stack(rows) @ row).max()) < ITEM_SAME:
+                self.ids.append(ident)
+                rows.append(row)
         self._bank = np.stack(rows) if rows else np.zeros((0, 1), np.float32)
 
-    def read(self, hud: Hud, frame: Frame) -> BenchRead | None:
-        """装备栏。装备总是从上往下连续放，遇到空格就到头了。图标没下载到时返回 None。"""
-        if not self.ids:
-            return None
+    def read(self, hud: Hud, frame: Frame) -> tuple[str, ...]:
+        """装备栏从上到下的装备 id，没认出来的格子是 UNKNOWN。装备总是从上往下连续放，遇到空格就到头了。"""
         items: list[str] = []
         half = ITEM_CORE / 2 + ITEM_REACH + 1
         for k in range(BENCH_SLOTS):
             y = BENCH_Y0 + k * BENCH_PITCH
             area = hud.crop(frame, Box(BENCH_X - half, y - half, BENCH_X + half, y + half, "left"))
             if float(area.std()) < ITEM_EMPTY:
-                return BenchRead(tuple(items), True)
+                break
             found = self.match(area)
-            if found is None:
-                return BenchRead(tuple(items), False)
-            items.append(found[0])
-        return BenchRead(tuple(items), True)
+            items.append(found[0] if found else UNKNOWN)
+        return tuple(items)
 
     def match(self, area: np.ndarray) -> tuple[str, float] | None:
         h, w = area.shape[:2]
@@ -223,22 +222,21 @@ class AugmentIcons:
         self._banks = [_unit(np.asarray(r, dtype=np.float32)) for r in rows.values() if r]
 
     def read(self, hud: Hud, frame: Frame) -> tuple[tuple[str, ...], ...]:
-        """自己已选的海克斯，从左到右；每个是一组可能的 id（共用图标的分不开）。看不到时是空的。"""
+        """自己已选的海克斯，从左到右；每个是一组可能的 id（共用图标的分不开），没认出来的那个是空的。
+
+        图标一直居中排，有几个，位置就不同：每种个数都试，取认出来最多的；一样多时取个数少的。"""
         if not self._banks:
             return ()
         cx, cy = AUGMENT_CENTER
         half = AUGMENT_CORE / 2 + AUGMENT_REACH + 1
-        for count in range(AUGMENT_MAX, 0, -1):
-            found = []
-            for k in range(count):
-                x = cx + (k - (count - 1) / 2) * AUGMENT_PITCH
-                ids = self.match(hud.crop(frame, Box(x - half, cy - half, x + half, cy + half)))
-                if not ids:
-                    break
-                found.append(ids)
-            else:
-                return tuple(found)
-        return ()
+        best: tuple[tuple[str, ...], ...] = ()
+        hits = 0
+        for count in range(1, AUGMENT_MAX + 1):
+            xs = [cx + (k - (count - 1) / 2) * AUGMENT_PITCH for k in range(count)]
+            found = tuple(self.match(hud.crop(frame, Box(x - half, cy - half, x + half, cy + half))) for x in xs)
+            if sum(map(bool, found)) > hits:
+                best, hits = found, sum(map(bool, found))
+        return best
 
     def match(self, area: np.ndarray) -> tuple[str, ...]:
         queries = _unit(_windows(area.max(axis=2).astype(np.float32), AUGMENT_CORE, AUGMENT_REACH))

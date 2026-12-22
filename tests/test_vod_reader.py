@@ -30,7 +30,7 @@ from tft_helper.vod.board import TraitPanel
 from tft_helper.vod.debug import annotate, describe, values
 from tft_helper.vod.game import build
 from tft_helper.vod.hud import Frame, Hud, find_bar, settle_bar
-from tft_helper.vod.icons import AugmentIcons, IconFiles, ItemIcons
+from tft_helper.vod.icons import AugmentIcons, IconFiles, ItemIcons, item_order
 from tft_helper.vod.reader import HudReader, Names, Reading, calibrate, scan
 from tft_helper.vod.text import NameIndex, TextReader
 from tft_helper.vod.video import Video, VideoError
@@ -114,11 +114,45 @@ def test_everything_on_one_frame(en, reader, screen):
     assert reader.stage(frame) == "4-2" and reader.level(frame) == 8 and reader.xp(frame) == (22, 68)
     assert reader.gold(frame) == 53 and reader.unit_count(frame) == (8, 8) and reader.health(frame) == (62, 3)
     assert reader.shop_names(frame, reader.hud.shop_costs(frame)) == [*units("Senna Draven Yone Taric"), ""]
-    assert reader.items.read(reader.hud, frame) .items == screen.items
+    assert reader.items.read(reader.hud, frame) == screen.items
     assert [ids[0] for ids in reader.augments.read(reader.hud, frame)] == list(screen.augments)
     seen = reader.traits(frame)
-    assert seen["whole"] and seen["hidden"] == screen.panel.hidden
+    assert seen["missing"] == 0 and seen["hidden"] == screen.panel.hidden
     assert seen["rows"] == [[r.trait, r.count, r.active] for r in screen.panel.rows]
+
+
+def test_things_missing_from_metatft_do_not_hide_the_rest(en, zh, text, icons, screen):
+    """一个羁绊的名字对不上、装备栏里和已选海克斯里各有一个没见过的图标：别的照样认，对不上的单独标出来。"""
+    lost = screen.panel.rows[1].trait
+    names = Names(en)
+    names.traits = NameIndex([(t.name, t.id) for t in en.traits.values() if t.id != lost])
+    reader = HudReader(names, text, Hud(), *icons)
+    odd = replace(screen, items=("DA_InfinityEdge", "DA_NewThing", item("BFSword")), augments=("DA_ClearMind", "DA_NewOne", "DA_BeltSmith1"))
+    frame = Frame(Painter(en)(odd))
+    assert reader.items.read(reader.hud, frame) == ("DA_InfinityEdge", "", item("BFSword"))
+    assert [ids[:1] for ids in reader.augments.read(reader.hud, frame)] == [("DA_ClearMind",), (), ("DA_BeltSmith1",)]
+    seen = reader.traits(frame)
+    assert seen["missing"] == 1 and lost not in [row[0] for row in seen["rows"]]
+    assert len(seen["rows"]) == len(screen.panel.rows) - 1
+
+
+def test_items_sharing_one_icon_are_read_as_the_ordinary_one(screen, en):
+    """光明版和普通版的图标一样：认成普通版，而不是因为分不清就当没认出来。"""
+    order = item_order({"DA_AEdge_Radiant": "radiant", "DA_InfinityEdge": "craftable", item("BFSword"): "component"})
+    assert order == [item("BFSword"), "DA_InfinityEdge", "DA_AEdge_Radiant"]
+    same = {"DA_AEdge_Radiant": pattern("DA_InfinityEdge")}
+    bank = ItemIcons({i: same.get(i, pattern(i)) for i in order})
+    assert bank.ids == order[:2]
+    frame = Frame(Painter(en)(replace(screen, items=("DA_InfinityEdge", item("BFSword")))))
+    assert bank.read(Hud(), frame) == ("DA_InfinityEdge", item("BFSword"))
+
+
+def test_two_character_names_survive_one_wrong_character():
+    names = NameIndex([("卡莎", "a"), ("卡尔萨斯", "b"), ("凯隐", "c"), ("凯南", "d"), ("Vi", "e")], short=0.5)
+    assert names.match("卡沙").id == "a" and names.match("卡莎").score == 1.0
+    assert names.match("凯") is None                     # 凯隐、凯南都像，不猜
+    assert names.match("Va") is None                     # 英文短名不放宽
+    assert NameIndex([("卡莎", "a")]).match("卡沙") is None
 
 
 @pytest.mark.parametrize("value", [1, 4, 10, 11, 17, 46, 100, 138])

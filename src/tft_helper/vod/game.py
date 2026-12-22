@@ -21,6 +21,7 @@ FAR_STAGE = 3                 # 一下跳过这么多回合以上时，要停留
 LONG_ENOUGH = 6.0
 REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
 PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
+MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就不拿来推棋盘
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
 COMP_LIKENESS = 0.5
@@ -273,17 +274,28 @@ def _missed(t: float, extra: int, shop: Sequence[str], cost: dict[str, int]) -> 
 # ---- 装备 --------------------------------------------------------------------
 
 
+def benches(readings: Sequence[Reading], end: float) -> list[Span]:
+    """装备栏的时间线，值是认出来的那些装备。
+
+    有格子突然认不出来，多半是说明框挡着，过几秒就好：这种不算。一直认不出来的那格就当它不存在。"""
+    out: list[Span] = []
+    blind = 0
+    for span in spans(readings, "items", end):
+        unknown = span.value.count("")
+        if unknown > blind and span.seconds < LONG_ENOUGH:
+            continue
+        blind = unknown
+        out.append(Span(span.t0, span.t1, tuple(i for i in span.value if i)))
+    return out
+
+
 def item_events(readings: Sequence[Reading], snap: Snapshot, end: float) -> list[ItemEvent]:
     made = {tuple(sorted(i.composition)): i.id for i in snap.items.values() if len(i.composition) == 2}
     parts = {i.id for i in snap.items.values() if i.kind == "component"}
     out: list[ItemEvent] = []
-    before: Counter[str] | None = None
-    for span in spans(readings, "items", end):
-        if not span.value["complete"]:
-            continue
-        now = Counter(span.value["ids"])
-        if before is None:
-            before = Counter()
+    before: Counter[str] = Counter()
+    for span in benches(readings, end):
+        now = Counter(span.value)
         gone, new = list((before - now).elements()), list((now - before).elements())
         pair = tuple(sorted(gone))
         result = made.get(pair) if len(pair) == 2 and set(pair) <= parts else None
@@ -360,33 +372,38 @@ def match_picks(picks: list[AugmentPick], readings: Sequence[Reading], end: floa
             if len(hits) == 1:
                 pick.picked = hits[0]
                 break
-    final = max((s for s in owned if s.seconds > BLIP), key=lambda s: (len(s.value), s.t1), default=None)
+    chosen = [p.picked for p in rounds if p.picked]
+    final = max((s for s in owned if s.seconds > BLIP), key=lambda s: (len(s.value), sum(map(bool, s.value)), s.t1), default=None)
     if final is None:
-        return tuple(p.picked for p in rounds if p.picked)
-    chosen = {p.picked for p in rounds if p.picked}
-    return tuple(next((i for i in ids if i in chosen), ids[0]) for ids in final.value)
+        return tuple(chosen)
+    seen = [next((i for i in ids if i in chosen), ids[0]) if ids else "" for ids in final.value]
+    spare = iter([i for i in chosen if i not in seen])       # 图标没认出来的位置，用选的时候认出来的补上
+    return tuple(i for i in (i or next(spare, "") for i in seen) if i)
 
 
 # ---- 拼起来 ------------------------------------------------------------------
 
 
 def _panel(value: dict[str, Any]) -> TraitPanel:
-    return TraitPanel(tuple(TraitCount(t, c, bool(a)) for t, c, a in value["rows"]), int(value["hidden"]))
+    return TraitPanel(tuple(TraitCount(t, c, bool(a)) for t, c, a in value["rows"]), int(value["hidden"]), int(value["missing"]))
 
 
 def _panels(found: Sequence[Span], t0: float, t1: float) -> tuple[tuple[TraitPanel, float], ...]:
-    """这回合最像“打的时候那一套”的羁绊栏：越靠后、停留越久的越可信，最多给两份。"""
+    """这回合最像“打的时候那一套”的羁绊栏：越靠后、停留越久的越可信，最多给两份。有完整的就不用缺行的。"""
     total: dict[TraitPanel, float] = {}
     middle = t0 + 0.4 * (t1 - t0)
-    for span in found:
-        if not span.value["whole"]:
-            continue
-        late = max(0.0, min(span.t1, t1) - max(span.t0, middle))
-        early = max(0.0, min(span.t1, middle) - max(span.t0, t0))
-        weight = late + 0.1 * early
-        if weight > 0:
-            panel = _panel(span.value)
-            total[panel] = total.get(panel, 0.0) + weight
+    for whole_only in (True, False):
+        for span in found:
+            if span.value["missing"] > (0 if whole_only else MAX_MISSING):
+                continue
+            late = max(0.0, min(span.t1, t1) - max(span.t0, middle))
+            early = max(0.0, min(span.t1, middle) - max(span.t0, t0))
+            weight = late + 0.1 * early
+            if weight > 0:
+                panel = _panel(span.value)
+                total[panel] = total.get(panel, 0.0) + weight
+        if total:
+            break
     kinds: list[tuple[TraitPanel, float]] = []
     for panel, weight in sorted(total.items(), key=lambda kv: -kv[1]):
         for k, (seen, so_far) in enumerate(kinds):
@@ -404,7 +421,7 @@ def _panels(found: Sequence[Span], t0: float, t1: float) -> tuple[tuple[TraitPan
 def _together(a: TraitPanel, b: TraitPanel) -> TraitPanel | None:
     """两份羁绊栏只差在有的数字没读出来：互相补全。哪里真的不一样就是 None。"""
     other = {row.trait: row for row in b.rows}
-    if a.hidden != b.hidden or len(a.rows) != len(b.rows):
+    if (a.hidden, a.missing, len(a.rows)) != (b.hidden, b.missing, len(b.rows)):
         return None
     rows = []
     for row in a.rows:
@@ -412,7 +429,7 @@ def _together(a: TraitPanel, b: TraitPanel) -> TraitPanel | None:
         if twin is None or twin.active != row.active or (None not in (row.count, twin.count) and row.count != twin.count):
             return None
         rows.append(twin if row.count is None else row)
-    return TraitPanel(tuple(rows), a.hidden)
+    return TraitPanel(tuple(rows), a.hidden, a.missing)
 
 
 def likely_comp(units: Iterable[str], snap: Snapshot) -> tuple[str, int]:
@@ -443,7 +460,7 @@ def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: f
 def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float) -> Game:
     level, gold, health, traits, units, bar = (
         spans(readings, k, end) for k in ("level", "gold", "health", "traits", "units", "bar"))
-    items = [s for s in spans(readings, "items", end) if s.value["complete"]]
+    items = benches(readings, end)
     events = shop_events(readings, [s.t0 for s in timeline], {u.id: u.cost for u in snap.units.values()})
     used = item_events(readings, snap, end)
     emblems = emblem_traits(snap)
@@ -472,7 +489,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         r.bought = [e for e in mine if e.kind == "buy"]
         r.items = [e for e in used if t0 <= e.t < t1 or (k == 0 and e.t < t0)]
         left = at(items, t1 - 0.5)
-        r.bench = tuple(left["ids"]) if left else None
+        r.bench = left
         for event in r.items:
             trait = emblems.get(event.item)
             if trait and event.kind in ("gain", "craft"):

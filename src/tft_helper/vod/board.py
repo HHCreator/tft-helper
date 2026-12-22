@@ -63,6 +63,7 @@ class TraitCount:
 class TraitPanel:
     rows: tuple[TraitCount, ...]
     hidden: int = 0          # 9 行以外还有几个（“3+”）
+    missing: int = 0         # 有几行看得见、但没认出是哪个羁绊
 
 
 @dataclass(frozen=True)
@@ -159,8 +160,8 @@ def _base(ident: str) -> str:
 class _Need:
     low: dict[str, int]       # 每个羁绊至少几个英雄
     high: dict[str, int]      # 最多几个
-    hidden: int               # 没显示出来的羁绊最多几个
-    hidden_active: bool       # 显示的 9 行全是激活的：没显示的里面也可能有激活的
+    hidden: int               # 没显示出来（或者没认出来）的羁绊最多几个
+    hidden_active: bool       # 它们里面会不会有激活的：显示的 9 行全是激活的，或者有一行没认出来
 
 
 def _needs(panel: TraitPanel, table: TraitTable, emblems: Counter[str]) -> _Need | None:
@@ -187,7 +188,7 @@ def _needs(panel: TraitPanel, table: TraitTable, emblems: Counter[str]) -> _Need
         low[trait], high[trait] = a, b
     if any(e not in high for e in emblems):
         return None
-    return _Need(low, high, panel.hidden, all(row.active for row in panel.rows))
+    return _Need(low, high, panel.hidden + panel.missing, panel.missing > 0 or all(row.active for row in panel.rows))
 
 
 def _search(need: _Need, table: TraitTable, size: int, owned: Collection[str], strangers: int) -> list[frozenset[str]]:

@@ -13,9 +13,11 @@ from tft_helper.vod.game import (
     Span,
     _panels,
     build,
+    choices,
     emblem_traits,
     item_events,
     likely_comp,
+    match_picks,
     shop_events,
     spans,
     split_rounds,
@@ -41,10 +43,10 @@ class Log:
         self.rows.append(Reading(t, "shop", [{"-": "", "?": None}.get(n, unit(n)) for n in names.split()]))
         return self(t, gold=gold) if gold is not None else self
 
-    def board(self, t: float, names: str, *, whole: bool = True, emblems=()) -> "Log":
+    def board(self, t: float, names: str, *, missing: int = 0, emblems=()) -> "Log":
         on = units(names)
         panel = trait_panel(on, self.snap, self.table, emblems=emblems)
-        self(t, traits={"rows": [[r.trait, r.count, r.active] for r in panel.rows], "hidden": panel.hidden, "whole": whole})
+        self(t, traits={"rows": [[r.trait, r.count, r.active] for r in panel.rows], "hidden": panel.hidden, "missing": missing})
         return self(t, units=[len(on), len(on)])
 
 
@@ -133,14 +135,14 @@ def test_covered_cards_are_not_purchases(costs):
 # ---- 装备 --------------------------------------------------------------------
 
 
-def bench(names: str, complete: bool = True) -> dict:
-    return {"ids": [item(n) for n in names.split()], "complete": complete}
+def bench(names: str) -> list[str]:
+    return ["" if n == "?" else item(n) for n in names.split()]
 
 
 def test_items_gained_used_and_crafted(zh):
     log = Log()(0, items=bench("BFSword"))(10, items=bench("BFSword SparringGloves ChainVest"))
     log(20, items=bench("ChainVest"))                       # 大剑 + 拳套一起没了：合成无尽
-    log(25, items=bench("", complete=False))                # 被说明框挡住，不算
+    log(25, items=bench("?"))                               # 被说明框挡住，过几秒就好：不算
     log(30, items=bench(""))                                # 给了英雄一件锁子甲
     log(40, items=bench("BFSword RecurveBow"))(50, items=bench("GiantSlayer"))   # 在装备栏里合
     events = [(e.kind, e.item) for e in item_events(log.rows, zh, 60)]
@@ -148,6 +150,15 @@ def test_items_gained_used_and_crafted(zh):
         ("gain", item("BFSword")), ("gain", item("SparringGloves")), ("gain", item("ChainVest")),
         ("craft", "DA_InfinityEdge"), ("use", item("ChainVest")),
         ("gain", item("BFSword")), ("gain", item("RecurveBow")), ("craft", "DA_GiantSlayer")]
+
+
+def test_a_slot_that_is_never_recognised_does_not_hide_the_others(zh):
+    """装备栏里一直有一件认不出来的东西：别的装备照样记。"""
+    log = Log()(0, items=bench("BFSword"))(20, items=bench("BFSword ?"))
+    log(40, items=bench("BFSword ? ChainVest"))(43, items=bench("? ChainVest"))      # 只停 3 秒也算，认不出来的还是那一格
+    log(46, items=bench("? ? ?"))(48, items=bench("? ChainVest"))                    # 说明框挡了 2 秒
+    events = [(e.t, e.kind, e.item) for e in item_events(log.rows, zh, 60)]
+    assert events == [(0, "gain", item("BFSword")), (40, "gain", item("ChainVest")), (43, "use", item("BFSword"))]
 
 
 def test_emblems_point_at_their_traits(zh):
@@ -210,6 +221,18 @@ def test_augment_choice_remembers_rerolls_and_the_pick(game):
     assert round(pick.t1 - pick.t0) == 14
 
 
+def test_an_augment_icon_lost_later_is_filled_in_from_the_pick(zh):
+    """图标后来认不出来的那个海克斯，用三选一时认出来的补上；从头到尾都没认出来的就空着，不影响别的。"""
+    cards = {"kind": "augment", "cards": ["DA_BeltSmith1", "DA_ClearMind", "DA_TheTraitTree"]}
+    log = Log()(0, augments=[["DA_EpicRolldown"]])(10, choice=cards)(20, choice=None)
+    log(22, augments=[["DA_EpicRolldown"], ["DA_ClearMind"]])(30, augments=[["DA_EpicRolldown"], []])
+    log(60, augments=[["DA_EpicRolldown"], [], ["DA_BeltSmith1"]])
+    picks = choices(log.rows, 100)
+    assert match_picks(picks, log.rows, 100) == ("DA_EpicRolldown", "DA_ClearMind", "DA_BeltSmith1")
+    assert picks[0].picked == "DA_ClearMind"
+    assert match_picks([], log.rows, 100) == ("DA_EpicRolldown", "DA_BeltSmith1")
+
+
 def test_result_is_plain_json_with_names(game, zh):
     data = json.loads(json.dumps(to_dict(game, zh), ensure_ascii=False))
     third = data["rounds"][2]
@@ -250,7 +273,7 @@ def test_trait_numbers_that_flicker_are_put_together(zh, table):
     def value(names: str, unread: int | None = None) -> dict:
         panel = trait_panel(units(names), zh, table)
         rows = [[r.trait, None if i == unread else r.count, r.active] for i, r in enumerate(panel.rows)]
-        return {"rows": rows, "hidden": panel.hidden, "whole": True}
+        return {"rows": rows, "hidden": panel.hidden, "missing": 0}
 
     before, after = "Olaf Taric Nasus Sett", "Olaf Taric Nasus Galio"
     found = [Span(0, 10, value(before))]
@@ -264,7 +287,7 @@ def test_trait_numbers_that_flicker_are_put_together(zh, table):
 
 def test_unreadable_rounds_are_kept_but_marked(zh, table):
     log = Log(zh, table)(0, stage="2-1", bar=True)(40, stage="2-2")
-    log.board(41, "Olaf Taric", whole=False)(80, stage="2-3").board(81, "Olaf Taric")
+    log.board(41, "Olaf Taric", missing=3)(80, stage="2-3").board(81, "Olaf Taric")
     (only,) = build(log.rows, zh, table, 120.0)
     assert [r.board is None for r in only.rounds] == [True, True, False]
     assert "没看清" in text(only, zh) and "这回合没看清羁绊栏" in render(only, zh, title="x")

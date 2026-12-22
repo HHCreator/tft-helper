@@ -100,10 +100,13 @@ class NameMatch:
 
 
 class NameIndex:
-    """名字 → id。认错一两个字也能对上；allow 限定只在这些 id 里找（比如商店里已经知道是几费）。"""
+    """名字 → id。认错一两个字也能对上；allow 限定只在这些 id 里找（比如商店里已经知道是几费）。
 
-    def __init__(self, names: Iterable[tuple[str, str]], floor: float = 0.6) -> None:
+    两个字的中文名认错一个字，相似度只剩 0.5：short 是这种名字的最低要求（默认和别的一样，认错就不算）。"""
+
+    def __init__(self, names: Iterable[tuple[str, str]], floor: float = 0.6, short: float | None = None) -> None:
         self.floor = floor
+        self.short = floor if short is None else short
         self._names: dict[str, list[str]] = {}
         for name, ident in names:
             key = normalize_name(name)
@@ -127,18 +130,21 @@ class NameIndex:
         wanted = normalize_name(text)
         if not wanted:
             return None
-        scored: list[tuple[float, str]] = []
+        scored: list[tuple[float, str, str]] = []
         for name, idents in self._names.items():
             usable = [i for i in idents if allow is None or i in allow]
             if not usable:
                 continue
             if name == wanted:
                 return NameMatch(usable[0], 1.0, text)
-            scored.append((SequenceMatcher(None, wanted, name, autojunk=False).ratio(), usable[0]))
+            scored.append((SequenceMatcher(None, wanted, name, autojunk=False).ratio(), usable[0], name))
+        if not scored:
+            return None
         scored.sort(reverse=True)
-        if not scored or scored[0][0] < self.floor:
+        score, ident, name = scored[0]
+        if score < (self.short if len(name) <= 2 and not name.isascii() else self.floor):
             return None
         # 差一点就分不清的不猜
-        if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.08:
+        if len(scored) > 1 and score - scored[1][0] < 0.08:
             return None
-        return NameMatch(scored[0][1], round(scored[0][0], 3), text)
+        return NameMatch(ident, round(score, 3), text)

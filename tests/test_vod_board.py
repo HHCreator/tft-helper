@@ -31,6 +31,17 @@ def test_every_real_comp_can_be_recovered_from_its_trait_panel(zh, table):
         assert out is not None and set(out.units) == set(board), comp.name
 
 
+def test_one_unreadable_trait_row_is_not_the_end(zh, table):
+    """羁绊栏有一行名字没认出来（可能是激活的）：靠其他几行和买过的牌照样推得出来。"""
+    for comp in zh.comps:
+        board = [u for u in comp.units if u in table.units]
+        whole = trait_panel(board, zh, table)
+        for k in range(len(whole.rows)):
+            panel = TraitPanel(whole.rows[:k] + whole.rows[k + 1:], whole.hidden, missing=1)
+            out = solve_game([Clue(((panel, 1.0),), len(board), Counter(board))], table)[0]
+            assert out is not None and set(out.units) == set(board), (comp.name, whole.rows[k])
+
+
 def test_units_come_back_from_high_cost_to_low(zh, table):
     out = solve_game([clue(units("Nasus Thresh KSante"), zh, table, bought=units("Nasus Thresh KSante"))], table)[0]
     assert out.units == units("Thresh KSante Nasus")
