@@ -224,7 +224,7 @@ def test_augment_choice_remembers_rerolls_and_the_pick(game):
 def test_it_says_so_when_the_board_has_more_units_than_it_found(zh, table):
     """羁绊栏说不出同一个英雄上了两个：人数对不上时写出来，不装作全认出来了。"""
     log = Log(zh, table)(0, stage="2-1", bar=True).shop(1, "Olaf Taric Vi - -").board(5, "Olaf Taric")
-    log(6, units=[3, 3])(40, stage="2-2").board(41, "Olaf Taric")
+    log(6, units=[3, 3])(39, units=[2, 2])(40, stage="2-2").board(41, "Olaf Taric")      # 39 秒的人数已经是下一回合的
     game = build(log.rows, zh, table, 80)[0]
     assert [r.unseen for r in game.rounds] == [1, 0] and to_dict(game, zh)["rounds"][0]["unseen"] == 1
     assert "还有 1 个没推出来" in text(game, zh) and render(game, zh, title="t").count("没推出来") == 1

@@ -21,6 +21,7 @@ FAR_STAGE = 3                 # 一下跳过这么多回合以上时，要停留
 LONG_ENOUGH = 6.0
 REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
 PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
+STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
 MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就不拿来推棋盘
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
@@ -501,7 +502,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
                 worn[emblems[item]] += 1
 
         # 备战时的大字“6/6”最后一次出现以后买的，要到下一回合才能上场
-        shown = [s for s in units if s.t0 < t1 and s.t1 > t0]
+        shown = [s for s in units if min(s.t1, t1) - max(s.t0, t0) > STAGE_LAG]
         counted.append(shown[-1].value[0] if shown else 0)
         r.size = counted[-1] or r.level
         last_change = max((s.t0 for s in traits if t0 <= s.t0 < t1), default=t0)
