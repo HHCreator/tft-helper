@@ -95,7 +95,7 @@ jobs:
           for need in ("TftHelper/TftHelper.exe", "TftHelper/卸载.bat", "TftHelper/使用说明.txt",
                        "TftHelper/_internal/tft_helper/assets/uninstall.ps1"):
               assert need in names, need
-          assert not any("tft_helper/dev" in name for name in names), "开发者功能不能打包进去"
+          assert not any(part in name for name in names for part in ("tft_helper/dev", "tft_helper/vod")), "开发者功能、录像识别不能打包进去"
           print(f"{len(names)} entries")
           PY
       - name: Publish release

@@ -6,6 +6,7 @@
     python tools/mtft.py comps --rank 大师+      # 换段位（默认和网页一样：铂金+）
     python tools/mtft.py unit 烬 / item 无尽之刃 / aug 远征 / augs --tier S
     python tools/mtft.py craft 暴风大剑 拳套 拳套 --built 莫雷洛秘典  # 推荐阵容、哪些散件留着、合什么过渡装
+    python tools/mtft.py check / check 锤石     # 和 tactics.tools、TFT Academy 互相核对
     python tools/mtft.py find 金铲 / raw comps_data --pick results.data.tft_set
 
 说明见 docs/METATFT-KIT.md。
@@ -444,6 +445,12 @@ def cmd_craft(kit: Kit, a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check(kit: Kit, a: argparse.Namespace) -> int:
+    from tft_helper.kit import check   # 公开版的 exe 里没有这个模块（packaging/TftHelper.spec），用到时才加载
+
+    return check.cmd_check(kit, a)
+
+
 def cmd_find(kit: Kit, a: argparse.Namespace) -> int:
     hits = advisor.find(kit.snap, " ".join(a.text), (a.type,) if a.type else ("unit", "trait", "item", "augment"))
     if a.json:
@@ -556,6 +563,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--built", nargs="*", help="已经合好的装备，如 --built 莫雷洛秘典 狂徒铠甲")
     sp.add_argument("--comp", help="再看这个阵容（名字、英雄名或 id）散件怎么分")
     sp.set_defaults(fn=cmd_craft)
+
+    sp = sub.add_parser("check", parents=[common], help="和别的阵容网站（tactics.tools、TFT Academy）互相核对")
+    sp.add_argument("name", nargs="*", help="只看一个阵容的详细对照（名字、英雄名、id 或 #序号）；不写就列总表")
+    sp.add_argument("--all", action="store_true", help="列出全部阵容，包括冷门的和别的网站没有的")
+    sp.set_defaults(fn=cmd_check)
 
     sp = sub.add_parser("find", parents=[common], help="按名字找 id")
     sp.add_argument("text", nargs="+")

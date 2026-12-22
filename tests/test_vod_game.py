@@ -1,0 +1,314 @@
+"""录像识别：一串读数 → 每回合的数据。读数是手写的，不做文字识别。"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from vod_fake import en, item, table, trait_panel, unit, units, zh  # noqa: F401 — zh / en / table 是 fixture
+from tft_helper.vod.game import (
+    AugmentPick,
+    ShopEvent,
+    Span,
+    _panels,
+    build,
+    choices,
+    emblem_traits,
+    item_events,
+    likely_comp,
+    match_picks,
+    shop_events,
+    spans,
+    split_rounds,
+    star_guess,
+    to_dict,
+)
+from tft_helper.vod.reader import Reading
+from tft_helper.vod.report import clock, render, text, tinted
+
+
+class Log:
+    """按时间写读数。shop() 里的名字用空格分开，- 是空格子，? 是没认出来。"""
+
+    def __init__(self, snap=None, table=None) -> None:
+        self.snap, self.table = snap, table
+        self.rows: list[Reading] = []
+
+    def __call__(self, t: float, **values) -> "Log":
+        self.rows += [Reading(t, kind, value) for kind, value in values.items()]
+        return self
+
+    def shop(self, t: float, names: str, gold: int | None = None) -> "Log":
+        self.rows.append(Reading(t, "shop", [{"-": "", "?": None}.get(n, unit(n)) for n in names.split()]))
+        return self(t, gold=gold) if gold is not None else self
+
+    def board(self, t: float, names: str, *, missing: int = 0, emblems=()) -> "Log":
+        on = units(names)
+        panel = trait_panel(on, self.snap, self.table, emblems=emblems)
+        self(t, traits={"rows": [[r.trait, r.count, r.active] for r in panel.rows], "hidden": panel.hidden, "missing": missing})
+        return self(t, units=[len(on), len(on)])
+
+
+def kinds(events: list[ShopEvent]) -> list[str]:
+    return [e.kind for e in events]
+
+
+@pytest.fixture()
+def costs(zh):
+    return {u.id: u.cost for u in zh.units.values()}
+
+
+# ---- 整理读数 ----------------------------------------------------------------
+
+
+def test_a_blip_is_ignored(zh):
+    log = Log()(0, level=5)(10, level=8)(11, level=5)(30, level=6)
+    assert [(s.t0, s.t1, s.value) for s in spans(log.rows, "level", 40)] == [(0, 30, 5), (30, 40, 6)]
+
+
+def test_rounds_only_move_forward():
+    log = Log()(0, stage="2-1")(30, stage="2-2")(45, stage="2-7")(46, stage="2-2")(60, stage="2-3")(75, stage="1-3")(77, stage="2-3")(90, stage="2-5")
+    assert [s.value for s in split_rounds(log.rows, 120)[0]] == ["2-1", "2-2", "2-3", "2-5"]
+    assert len(split_rounds(log.rows, 120)) == 1
+
+
+def test_a_new_game_starts_when_the_round_number_starts_over():
+    log = Log()(0, stage="5-6")(40, stage="5-7")(80, stage="1-1")(100, stage="1-2")(120, stage="1-3")
+    games = split_rounds(log.rows, 150)
+    assert [[s.value for s in g] for g in games] == [["5-6", "5-7"], ["1-1", "1-2", "1-3"]]
+
+
+def test_missing_rounds_are_accepted_when_they_last(zh):
+    """主播切走了几回合：跳过去的回合停留够久就信。"""
+    log = Log()(0, stage="2-1")(30, stage="3-3")(60, stage="3-5")
+    assert [s.value for s in split_rounds(log.rows, 90)[0]] == ["2-1", "3-3", "3-5"]
+
+
+# ---- 商店 --------------------------------------------------------------------
+
+
+def test_buying_rolling_and_the_free_refresh(costs):
+    log = Log().shop(1, "Sett Nasus Varus Kennen Elise", 20)
+    log.shop(3, "Sett - Varus Kennen Elise", 18)            # 买了一张
+    log.shop(5, "Galio Kayn KSante Taric Ziggs", 16)        # 搜牌
+    log.shop(6, "Galio Kayn - - Ziggs", 12)                 # 一眼买了两张
+    log.shop(41, "Lux Sett Annie Olaf Kayn", 19)            # 下一回合自动刷新
+    log.shop(43, "Ashe Lulu Annie Olaf Sett", 17)
+    events = shop_events(log.rows, [0, 40], costs)
+    assert kinds(events) == ["buy", "roll", "buy", "buy", "refresh", "roll"]
+    assert [e.unit for e in events if e.kind == "buy"] == list(units("Nasus KSante Taric"))
+
+
+def test_locked_shop_has_no_refresh(costs):
+    log = Log()(0, bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 20)
+    log.shop(50, "Galio Kayn KSante Taric Ziggs", 18)       # 第二回合开始 10 秒后才换：是搜牌
+    assert kinds(shop_events(log.rows, [0, 40], costs)) == ["roll"]
+
+
+def test_refresh_seen_late_after_looking_away(costs):
+    """选秀时看不到商店，回来时已经刷新过了。"""
+    log = Log()(0, bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 20)(35, bar=False)(70, bar=True)
+    log.shop(70, "Galio Kayn KSante Taric Ziggs", 25)
+    assert kinds(shop_events(log.rows, [0, 40], costs)) == ["refresh"]
+
+
+def test_purchase_hidden_by_a_fast_roll_is_found_from_the_gold(costs):
+    log = Log().shop(10, "Sett Nasus Varus Jhin Elise", 30)
+    log.shop(12, "Galio Kayn KSante Taric Ziggs", 24)       # 少了 6：刷新 2 + 4 费的烬
+    log.shop(14, "Annie Kayn Ashe Taric Olaf", 19)          # 少了 5：刷新 2 + 一张 3 费，有两张 3 费说不清
+    log.shop(16, "Lulu Lux Ashe Sett Olaf", 17)             # 只是刷新
+    events = shop_events(log.rows, [0], costs)
+    assert kinds(events) == ["buy", "roll", "maybe", "roll", "roll"]
+    assert events[0].unit == unit("Jhin") and events[0].guessed
+    assert set(events[2].options) == set(units("Galio KSante"))
+
+
+def test_covered_cards_are_not_purchases(costs):
+    log = Log().shop(10, "Sett Nasus Varus Jhin Elise", 30)
+    log.shop(12, "Sett Nasus Varus - Elise").shop(13, "Sett Nasus Varus Jhin Elise")    # 被挡了一下又出来
+    log.shop(14, "Sett ? Varus Jhin Elise").shop(15, "Sett Nasus Varus Jhin Elise")     # 一格没认出来
+    log.shop(16, "Sett Olaf Varus Jhin Elise").shop(17, "Sett Nasus Varus Jhin Elise")  # 一格认错了又改回来
+    assert shop_events(log.rows, [0], costs) == []
+
+
+# ---- 装备 --------------------------------------------------------------------
+
+
+def bench(names: str) -> list[str]:
+    return ["" if n == "?" else item(n) for n in names.split()]
+
+
+def test_items_gained_used_and_crafted(zh):
+    log = Log()(0, items=bench("BFSword"))(10, items=bench("BFSword SparringGloves ChainVest"))
+    log(20, items=bench("ChainVest"))                       # 大剑 + 拳套一起没了：合成无尽
+    log(25, items=bench("?"))                               # 被说明框挡住，过几秒就好：不算
+    log(30, items=bench(""))                                # 给了英雄一件锁子甲
+    log(40, items=bench("BFSword RecurveBow"))(50, items=bench("GiantSlayer"))   # 在装备栏里合
+    events = [(e.kind, e.item) for e in item_events(log.rows, zh, 60)]
+    assert events == [
+        ("gain", item("BFSword")), ("gain", item("SparringGloves")), ("gain", item("ChainVest")),
+        ("craft", "DA_InfinityEdge"), ("use", item("ChainVest")),
+        ("gain", item("BFSword")), ("gain", item("RecurveBow")), ("craft", "DA_GiantSlayer")]
+
+
+def test_a_slot_that_is_never_recognised_does_not_hide_the_others(zh):
+    """装备栏里一直有一件认不出来的东西：别的装备照样记。"""
+    log = Log()(0, items=bench("BFSword"))(20, items=bench("BFSword ?"))
+    log(40, items=bench("BFSword ? ChainVest"))(43, items=bench("? ChainVest"))      # 只停 3 秒也算，认不出来的还是那一格
+    log(46, items=bench("? ? ?"))(48, items=bench("? ChainVest"))                    # 说明框挡了 2 秒
+    events = [(e.t, e.kind, e.item) for e in item_events(log.rows, zh, 60)]
+    assert events == [(0, "gain", item("BFSword")), (40, "gain", item("ChainVest")), (43, "use", item("BFSword"))]
+
+
+def test_emblems_point_at_their_traits(zh):
+    found = emblem_traits(zh)
+    assert found["DA_Mosher19_Emblem"] == "DA_Mosher19"
+    assert found["TFT_Emblem_CHANGEME"] == "DA_Prodigy19"   # 编号里看不出来的，按名字“天才纹章”对
+    assert len(found) == sum(i.kind == "emblem" for i in zh.items.values())
+
+
+# ---- 一整局 ------------------------------------------------------------------
+
+
+@pytest.fixture()
+def game(zh, table):
+    log = Log(zh, table)(0, stage="2-1", bar=True, level=4, health=[100, 1]).shop(1, "Sett Nasus Varus Kennen Elise", 10)
+    log.board(1, "Olaf Taric").shop(4, "Sett - Varus Kennen Elise", 8).board(5, "Olaf Taric Nasus")
+    log(8, items=bench("BFSword"))
+    log(40, stage="2-2", health=[92, 3]).shop(40, "Galio Kayn KSante Taric Ziggs", 13)
+    log.shop(43, "Lux Sett Annie Olaf Kayn", 8)             # 买完一张 3 费立刻刷新，不知道是加里奥还是奎桑提
+    log.board(45, "Olaf Taric Nasus KSante")
+    log(80, stage="2-3")(80, bar=False)(81, choice={"kind": "augment", "cards": ["DA_BeltSmith1", "DA_EpicRolldown", "DA_TheTraitTree"]})
+    log(85, choice={"kind": "augment", "cards": ["DA_BeltSmith1", "DA_ClearMind", "DA_TheTraitTree"]})
+    log(95, bar=True, choice=None, level=6)(97, augments=[["DA_ClearMind", "DA_Cloning"]])
+    log.shop(96, "Thresh Mel Jhin Sett Olaf", 50).shop(100, "- - - Sett Olaf", 38)
+    log(101, items=bench("BFSword ChainVest"))(110, items=bench(""))
+    log.board(105, "KSante Nasus Thresh Mel Jhin Galio")
+    games = build(log.rows, zh, table, 140.0)
+    assert len(games) == 1
+    return games[0]
+
+
+def test_whole_game(game, zh):
+    first, second, third = game.rounds
+    assert [r.stage for r in game.rounds] == ["2-1", "2-2", "2-3"]
+    assert (first.level, first.gold_start, first.gold_end, first.health, first.rank) == (4, 10, 8, 100, 1)
+    assert set(first.board.units) == set(units("Olaf Taric Nasus"))
+    assert [e.unit for e in first.bought] == [unit("Nasus")]
+    assert [(e.kind, e.item) for e in first.items] == [("gain", item("BFSword"))]
+    assert first.bench == (item("BFSword"),)
+
+    # 说不清买的是加里奥还是奎桑提，但场上多出来的是奎桑提
+    assert second.rolls == 1 and [(e.unit, e.guessed) for e in second.bought] == [(unit("KSante"), True)]
+    assert second.entered == units("KSante") and second.left == () and not second.turn
+
+    assert third.level == 6 and third.gold_start == 50 and third.gold_end == 38
+    assert set(third.entered) == set(units("Thresh Mel Jhin Galio")) and set(third.left) == set(units("Olaf Taric"))
+    assert third.turn
+    assert third.comp == "431004" and third.comp_hits == 6       # 古典乐 锤石
+    assert [(e.kind, e.item) for e in third.items] == [("gain", item("ChainVest")), ("craft", "DA_EdgeOfNight")]
+    assert game.last_rank == 3
+    assert game.copies[unit("Nasus")] == 1
+
+
+def test_augment_choice_remembers_rerolls_and_the_pick(game):
+    (pick,) = game.picks
+    assert pick.stage == "2-3" and pick.kind == "augment"
+    assert pick.offered == (("DA_BeltSmith1",), ("DA_EpicRolldown", "DA_ClearMind"), ("DA_TheTraitTree",))
+    assert pick.last == ("DA_BeltSmith1", "DA_ClearMind", "DA_TheTraitTree") and pick.rerolls == 1
+    assert pick.picked == "DA_ClearMind" and game.augments == ("DA_ClearMind",)
+    assert round(pick.t1 - pick.t0) == 14
+
+
+def test_it_says_so_when_the_board_has_more_units_than_it_found(zh, table):
+    """羁绊栏说不出同一个英雄上了两个：人数对不上时写出来，不装作全认出来了。"""
+    log = Log(zh, table)(0, stage="2-1", bar=True).shop(1, "Olaf Taric Vi - -").board(5, "Olaf Taric")
+    log(6, units=[3, 3])(39, units=[2, 2])(40, stage="2-2").board(41, "Olaf Taric")      # 39 秒的人数已经是下一回合的
+    game = build(log.rows, zh, table, 80)[0]
+    assert [r.unseen for r in game.rounds] == [1, 0] and to_dict(game, zh)["rounds"][0]["unseen"] == 1
+    assert "还有 1 个没推出来" in text(game, zh) and render(game, zh, title="t").count("没推出来") == 1
+
+
+def test_an_augment_icon_lost_later_is_filled_in_from_the_pick(zh):
+    """图标后来认不出来的那个海克斯，用三选一时认出来的补上；从头到尾都没认出来的就空着，不影响别的。"""
+    cards = {"kind": "augment", "cards": ["DA_BeltSmith1", "DA_ClearMind", "DA_TheTraitTree"]}
+    log = Log()(0, augments=[["DA_EpicRolldown"]])(10, choice=cards)(20, choice=None)
+    log(22, augments=[["DA_EpicRolldown"], ["DA_ClearMind"]])(30, augments=[["DA_EpicRolldown"], []])
+    log(60, augments=[["DA_EpicRolldown"], [], ["DA_BeltSmith1"]])
+    picks = choices(log.rows, 100)
+    assert match_picks(picks, log.rows, 100) == ("DA_EpicRolldown", "DA_ClearMind", "DA_BeltSmith1")
+    assert picks[0].picked == "DA_ClearMind"
+    assert match_picks([], log.rows, 100) == ("DA_EpicRolldown", "DA_BeltSmith1")
+
+
+def test_result_is_plain_json_with_names(game, zh):
+    data = json.loads(json.dumps(to_dict(game, zh), ensure_ascii=False))
+    third = data["rounds"][2]
+    assert {u["name"] for u in third["board"]} == {"锤石", "梅尔", "烬", "加里奥", "奎桑提", "内瑟斯"}
+    assert third["comp"] == {"id": "431004", "name": "古典乐 锤石", "hits": 6} and third["turn"] is True
+    assert data["picks"][0]["picked"]["name"] == zh.name("DA_ClearMind")
+    assert data["rounds"][1]["bought"][0]["guessed"] is True
+
+
+def test_page_shows_the_story_and_escapes_text(game, zh):
+    page = render(game, zh, title="<我的> 录像 & 1")
+    assert "&lt;我的&gt; 录像 &amp; 1" in page and "<我的>" not in page
+    assert "大变阵" in page and "古典乐 锤石" in page and "海克斯三选一" in page and "换掉" in page and "选了" in page
+    assert page.count("<figure") == 4 and "http" not in page.replace("http-equiv", "")
+    lines = text(game, zh).splitlines()
+    assert len(lines) == 4 and "大变阵" in lines[2] and "选了" in lines[3]
+
+
+def test_page_embeds_each_icon_once(game, zh):
+    from io import BytesIO
+
+    from PIL import Image
+
+    data = BytesIO()
+    Image.new("RGBA", (8, 8), (200, 0, 0, 255)).save(data, "PNG")
+    page = render(game, zh, title="x", icon=lambda kind, ident: data.getvalue())
+    shown = {u for r in game.rounds for u in (*r.board.units, *r.left)}
+    assert page.count("background-image") >= len(shown)
+    assert page.count('class="icon champions') > len(shown)       # 出现很多次，图只放一份
+    with Image.open(BytesIO(tinted(data.getvalue(), (10, 20, 30)))) as image:
+        assert image.convert("RGBA").getpixel((0, 0)) == (10, 20, 30, 200)
+    assert tinted(b"not a png", (0, 0, 0)) == b"not a png"
+
+
+def test_trait_numbers_that_flicker_are_put_together(zh, table):
+    """羁绊栏里有的数字一会儿读得出、一会儿读不出：合成一份齐全的。真换了人才算另一份。"""
+
+    def value(names: str, unread: int | None = None) -> dict:
+        panel = trait_panel(units(names), zh, table)
+        rows = [[r.trait, None if i == unread else r.count, r.active] for i, r in enumerate(panel.rows)]
+        return {"rows": rows, "hidden": panel.hidden, "missing": 0}
+
+    before, after = "Olaf Taric Nasus Sett", "Olaf Taric Nasus Galio"
+    found = [Span(0, 10, value(before))]
+    found += [Span(t, t + 2, value(after, unread=t // 2 % 2)) for t in range(10, 30, 2)]
+    (late, share), = _panels(found, 0, 30)
+    assert late == trait_panel(units(after), zh, table) and share > 0.9
+
+    found = [Span(0, 20, value(before)), Span(20, 30, value(after))]
+    assert [panel for panel, _ in _panels(found, 0, 30)] == [trait_panel(units(n), zh, table) for n in (after, before)]
+
+
+def test_unreadable_rounds_are_kept_but_marked(zh, table):
+    log = Log(zh, table)(0, stage="2-1", bar=True)(40, stage="2-2")
+    log.board(41, "Olaf Taric", missing=3)(80, stage="2-3").board(81, "Olaf Taric")
+    (only,) = build(log.rows, zh, table, 120.0)
+    assert [r.board is None for r in only.rounds] == [True, True, False]
+    assert "没看清" in text(only, zh) and "这回合没看清羁绊栏" in render(only, zh, title="x")
+
+
+def test_nothing_recognised_gives_no_games(zh, table):
+    assert build([], zh, table, 10.0) == []
+
+
+def test_small_helpers(zh):
+    assert [clock(x) for x in (0, 65, 3725)] == ["0:00", "1:05", "1:02:05"]
+    assert [star_guess(n) for n in (1, 2, 3, 8, 9)] == [1, 1, 2, 2, 3]
+    assert likely_comp(units("Olaf Taric"), zh) == ("", 0)        # 人太少，说像谁都是瞎猜
+    assert likely_comp(units("Ashe Annie Lulu Taric Zac Yorick"), zh)[0] == "431000"
+    assert AugmentPick("augment", 0, 1, (("a", "b"), ("c",))).last == ("b", "c")

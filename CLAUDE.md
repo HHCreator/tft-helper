@@ -15,11 +15,19 @@ python3 tools/mtft.py comps -q 锤石 烬               # 含这些英雄 / 羁�
 python3 tools/mtft.py comp 锤石 --detail             # 一个阵容：出装、海克斯、升级节奏、每级搜牌、前期过渡、各等级阵容、站位、阵容代码、装备优先级、优先给谁带装备
 python3 tools/mtft.py comps --rank 大师以上          # 换段位（默认 铂金+，和网页一样；只影响阵容统计）
 python3 tools/mtft.py unit 烬 / item 无尽之刃 / aug 闪若金鳞 / augs --tier S / craft 暴风大剑 拳套
+python3 tools/mtft.py check / check 锤石             # 和 tactics.tools、TFT Academy 互相核对阵容强弱；看一个阵容差在哪
 python3 tools/mtft.py find 纹章 / raw comps_data --pick results.data.tft_set   # 其他任何数据
 ```
 
 完整说明（接口、字段、连不上时怎么办）：[docs/METATFT-KIT.md](docs/METATFT-KIT.md)。云端默认环境已允许访问
-api-hc.metatft.com、data.metatft.com、cdn.metatft.com（www.metatft.com 不行）。
+api-hc.metatft.com、data.metatft.com、cdn.metatft.com（www.metatft.com 不行），和核对用的 tactics.tools、api.tft.tools、tftacademy.com。
+TFTable（tftable.cc）的条款不许未经许可用自动工具取数据，不要写抓它的工具；加别的网站前先看条款和 robots.txt。
+
+## 录像识别：tools/vod.py
+
+一局录像 → 每回合的等级、金币、商店、羁绊、装备、海克斯，推出棋盘，出一页“变阵时间线”，用来学高手怎么变阵。
+代码在 `src/tft_helper/vod`，说明在 [docs/VOD-KIT.md](docs/VOD-KIT.md)。只离线用，不打包进公开版。
+录像留在用户自己的电脑上跑，不上传；主播的录像要先得到同意，主播画面和别人的名字不能进仓库（测试画面用 `tests/vod_fake.py` 画）。
 
 ## 测试和运行
 
@@ -46,3 +54,4 @@ Riot 的 TFT 政策不允许对局中的应用根据玩家当前的对局状态�
 - 局内认海克斯（`vision/`、`ui/badges.py`、`ui/live.py`）只显示 MetaTFT 的强度档；
 - 认装备推荐阵容在 `src/tft_helper/dev/`，只有 `--dev` 或 `TFT_HELPER_DEV=1` 时加载，`packaging/TftHelper.spec` 不打包它，
   exe 自检会检查。不要把它挪到别的包里，也不要在公开版里默认打开。
+- 录像识别 `src/tft_helper/vod/` 同样不打包，只处理录好的文件，不要接到小窗或正在进行的对局上。

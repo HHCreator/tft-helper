@@ -1,0 +1,248 @@
+"""小图标的比对：装备栏里的装备、棋盘边上自己已选的海克斯。
+
+图标从 MetaTFT 的图床下载一次，存在缓存文件夹里（和 tools/mtft.py 的缓存放一起）。
+比对用归一化的相关系数（1 = 一模一样），位置和大小都是固定的，只在周围一两个像素里找最像的。
+
+装备的光明版和普通版共用一张图标，分不开，一律当成普通版。
+海克斯图标的原图把形状放在红色通道里，游戏里按品质上色（银、金、彩），所以只比形状。
+有些海克斯共用一个图标（例如 新纪元 和 新纪元+），比对结果给出所有可能的 id，再靠三选一时读到的名字分清。
+"""
+
+from __future__ import annotations
+
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from io import BytesIO
+from pathlib import Path
+from typing import Callable, Iterable, Mapping
+
+import numpy as np
+from PIL import Image
+
+from tft_helper.vod.hud import (
+    AUGMENT_CENTER,
+    AUGMENT_PITCH,
+    BENCH_PITCH,
+    BENCH_SLOTS,
+    BENCH_X,
+    BENCH_Y0,
+    Box,
+    Frame,
+    Hud,
+)
+
+CDN = "https://cdn.metatft.com"
+ICON_SIZE = 64
+
+ITEM_SIZE, ITEM_CORE = 38, 30           # 装备图标在 1080p 画面上的边长；只比中间这么大一块（去掉边框）
+ITEM_REACH = 2                          # 位置允许差几个像素
+ITEM_EMPTY = 22.0                       # 格子里亮度变化比这小就是空的（实测空格 11~12，有装备 50 以上）
+ITEM_SCORE, ITEM_LEAD = 0.55, 0.06
+ITEM_SAME = 0.97                        # 两张图标像到这个程度就是同一张图
+ITEM_ORDER = ("component", "craftable", "emblem", "artifact", "other", "radiant")
+UNKNOWN = ""                            # 格子里有东西，但没认出来
+
+AUGMENT_SIZES, AUGMENT_CORE = (42, 44), 34
+AUGMENT_REACH = 2
+AUGMENT_SCORE = 0.66                    # 实测对的 0.82~0.93，错的最高 0.60
+AUGMENT_SAME = 0.03                     # 分数差这么点的是共用图标的几张
+AUGMENT_MAX = 5
+
+
+# ---- 图标文件 ----------------------------------------------------------------
+
+
+def icon_urls(kind: str, ident: str) -> list[str]:
+    original = f"{CDN}/file/metatft/{kind}/{ident.lower()}.png"
+    return [f"{CDN}/cdn-cgi/image/width={ICON_SIZE},height={ICON_SIZE},format=png/{original}", original]
+
+
+def http_fetch(timeout: float = 15.0) -> Callable[[str], bytes]:
+    import httpx
+
+    from tft_helper import __version__
+
+    local = threading.local()
+
+    def fetch(url: str) -> bytes:
+        client = getattr(local, "client", None)
+        if client is None:
+            client = local.client = httpx.Client(headers={"User-Agent": f"tft-helper-prototype/{__version__}"},
+                                                 timeout=timeout, follow_redirects=True)
+        resp = client.get(url)
+        if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image/"):
+            raise OSError(f"HTTP {resp.status_code}")
+        return resp.content
+
+    return fetch
+
+
+class IconFiles:
+    """按 kind（items / augments / champions）和 id 取图标（RGBA 数组）。取不到的就没有，不报错。"""
+
+    def __init__(self, directory: Path, fetch: Callable[[str], bytes] | None = None, workers: int = 8) -> None:
+        self.directory = directory
+        self._fetch = fetch
+        self._workers = workers
+
+    def load(self, kind: str, idents: Iterable[str]) -> dict[str, np.ndarray]:
+        idents = list(idents)
+        with ThreadPoolExecutor(self._workers) as pool:
+            images = list(pool.map(lambda i: self._one(kind, i), idents))
+        return {i: im for i, im in zip(idents, images) if im is not None}
+
+    def file(self, kind: str, ident: str) -> Path:
+        return self.directory / kind / f"{ident.lower()}.png"
+
+    def png(self, kind: str, ident: str) -> bytes | None:
+        """原图的字节（网页里用）。没有就先下载；还是没有时 None。"""
+        if not self.file(kind, ident).is_file():
+            self._one(kind, ident)
+        try:
+            return self.file(kind, ident).read_bytes()
+        except OSError:
+            return None
+
+    def _one(self, kind: str, ident: str) -> np.ndarray | None:
+        path = self.file(kind, ident)
+        try:
+            return _decode(path.read_bytes())
+        except (OSError, ValueError):
+            pass
+        for url in icon_urls(kind, ident) if self._fetch else ():
+            try:
+                data = self._fetch(url)
+                image = _decode(data)
+            except Exception:  # noqa: BLE001 — 连不上、404、不是图片：换下一个地址
+                continue
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(f".{threading.get_ident()}.tmp")
+                tmp.write_bytes(data)
+                tmp.replace(path)
+            except OSError:
+                pass
+            return image
+        return None
+
+
+def _decode(data: bytes) -> np.ndarray:
+    with Image.open(BytesIO(data)) as im:
+        return np.asarray(im.convert("RGBA").resize((ICON_SIZE, ICON_SIZE), Image.LANCZOS))
+
+
+# ---- 比对 --------------------------------------------------------------------
+
+
+def _unit(rows: np.ndarray) -> np.ndarray:
+    """每行（一张图）减去平均、长度变成 1：两行相乘就是相关系数。"""
+    rows = rows - rows.mean(axis=1, keepdims=True)
+    return rows / (np.linalg.norm(rows, axis=1, keepdims=True) + 1e-6)
+
+
+def _core(image: np.ndarray, size: int, core: int) -> np.ndarray:
+    import cv2
+
+    small = cv2.resize(image.astype(np.float32), (size, size), interpolation=cv2.INTER_AREA)
+    at = (size - core) // 2
+    return small[at:at + core, at:at + core]
+
+
+def _windows(area: np.ndarray, core: int, reach: int) -> np.ndarray:
+    """area 正中间那块，以及上下左右各挪几个像素的，摊平成一行一块。"""
+    h, w = area.shape[:2]
+    top, left = (h - core) // 2, (w - core) // 2
+    rows = [area[top + dy:top + dy + core, left + dx:left + dx + core].reshape(-1)
+            for dy in range(-reach, reach + 1) for dx in range(-reach, reach + 1)]
+    return np.asarray(rows, dtype=np.float32)
+
+
+def item_order(kinds: Mapping[str, str]) -> list[str]:
+    """装备 id 按常见程度排（kinds：id → 种类）。图标一样的几件，ItemIcons 只认排在最前面的那件。"""
+    return sorted(kinds, key=lambda i: (ITEM_ORDER.index(kinds[i]) if kinds[i] in ITEM_ORDER else len(ITEM_ORDER), i))
+
+
+class ItemIcons:
+    def __init__(self, icons: Mapping[str, np.ndarray]) -> None:
+        self.ids: list[str] = []
+        rows: list[np.ndarray] = []
+        for ident, picture in icons.items():
+            icon = picture.astype(np.float32)
+            row = _flat_rgb(_core(icon[..., :3] * (icon[..., 3:] / 255), ITEM_SIZE, ITEM_CORE))
+            if not rows or float((np.stack(rows) @ row).max()) < ITEM_SAME:
+                self.ids.append(ident)
+                rows.append(row)
+        self._bank = np.stack(rows) if rows else np.zeros((0, 1), np.float32)
+
+    def read(self, hud: Hud, frame: Frame) -> tuple[str, ...]:
+        """装备栏从上到下的装备 id，没认出来的格子是 UNKNOWN。装备总是从上往下连续放，遇到空格就到头了。"""
+        items: list[str] = []
+        half = ITEM_CORE / 2 + ITEM_REACH + 1
+        for k in range(BENCH_SLOTS):
+            y = BENCH_Y0 + k * BENCH_PITCH
+            area = hud.crop(frame, Box(BENCH_X - half, y - half, BENCH_X + half, y + half, "left"))
+            if float(area.std()) < ITEM_EMPTY:
+                break
+            found = self.match(area)
+            items.append(found[0] if found else UNKNOWN)
+        return tuple(items)
+
+    def match(self, area: np.ndarray) -> tuple[str, float] | None:
+        h, w = area.shape[:2]
+        top, left = (h - ITEM_CORE) // 2, (w - ITEM_CORE) // 2
+        queries = np.stack([
+            _flat_rgb(area[top + dy:top + dy + ITEM_CORE, left + dx:left + dx + ITEM_CORE].astype(np.float32))
+            for dy in range(-ITEM_REACH, ITEM_REACH + 1) for dx in range(-ITEM_REACH, ITEM_REACH + 1)])
+        scores = (queries @ self._bank.T).max(axis=0)
+        order = np.argsort(-scores)
+        best = float(scores[order[0]])
+        second = float(scores[order[1]]) if len(order) > 1 else -1.0
+        if best < ITEM_SCORE or best - second < ITEM_LEAD:
+            return None
+        return self.ids[int(order[0])], round(best, 3)
+
+
+def _flat_rgb(image: np.ndarray) -> np.ndarray:
+    """每个通道各自减平均再摊平、归一化：整体偏亮偏暗不影响。"""
+    image = image - image.mean(axis=(0, 1), keepdims=True)
+    row = image.reshape(-1)
+    return row / (float(np.linalg.norm(row)) + 1e-6)
+
+
+class AugmentIcons:
+    def __init__(self, icons: Mapping[str, np.ndarray]) -> None:
+        self.ids = sorted(icons)
+        rows = {size: [] for size in AUGMENT_SIZES}
+        for ident in self.ids:
+            icon = icons[ident].astype(np.float32)
+            shape = icon[..., 0] * (icon[..., 3] / 255)
+            for size in AUGMENT_SIZES:
+                rows[size].append(_core(shape, size, AUGMENT_CORE).reshape(-1))
+        self._banks = [_unit(np.asarray(r, dtype=np.float32)) for r in rows.values() if r]
+
+    def read(self, hud: Hud, frame: Frame) -> tuple[tuple[str, ...], ...]:
+        """自己已选的海克斯，从左到右；每个是一组可能的 id（共用图标的分不开），没认出来的那个是空的。
+
+        图标一直居中排，有几个，位置就不同：每种个数都试，取认出来最多的；一样多时取个数少的。"""
+        if not self._banks:
+            return ()
+        cx, cy = AUGMENT_CENTER
+        half = AUGMENT_CORE / 2 + AUGMENT_REACH + 1
+        best: tuple[tuple[str, ...], ...] = ()
+        hits = 0
+        for count in range(1, AUGMENT_MAX + 1):
+            xs = [cx + (k - (count - 1) / 2) * AUGMENT_PITCH for k in range(count)]
+            found = tuple(self.match(hud.crop(frame, Box(x - half, cy - half, x + half, cy + half))) for x in xs)
+            if sum(map(bool, found)) > hits:
+                best, hits = found, sum(map(bool, found))
+        return best
+
+    def match(self, area: np.ndarray) -> tuple[str, ...]:
+        queries = _unit(_windows(area.max(axis=2).astype(np.float32), AUGMENT_CORE, AUGMENT_REACH))
+        scores = np.max([(queries @ bank.T).max(axis=0) for bank in self._banks], axis=0)
+        best = float(scores.max())
+        if best < AUGMENT_SCORE:
+            return ()
+        # 按 id 排，不按分数：图标一样的几个，分数谁高谁低每帧都不同
+        return tuple(self.ids[int(i)] for i in np.flatnonzero(scores >= best - AUGMENT_SAME))

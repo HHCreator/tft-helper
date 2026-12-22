@@ -1,0 +1,147 @@
+"""录像识别：用羁绊栏的数字反推棋盘上是谁。"""
+
+from __future__ import annotations
+
+from collections import Counter
+
+import pytest
+
+from vod_fake import en, table, trait_panel, unit, units, zh  # noqa: F401 — zh / en / table 是 fixture
+from tft_helper.vod.board import Clue, TraitCount, TraitPanel, TraitTable, candidates, solve_game
+
+
+def clue(board, snap, table, *, bought=(), size=None, emblems=(), known=None, stars=None, maybe=()):
+    panel = trait_panel(board, snap, table, emblems=emblems, stars=stars)
+    return Clue(((panel, 1.0),), size or len(board), Counter(bought), tuple(emblems if known is None else known), tuple(maybe))
+
+
+def test_table_knows_the_special_traits(zh, table):
+    assert "DA_KDA19" in table.starred                  # 数星级，不数人
+    assert table.starred == {"DA_KDA19"}
+    assert unit("Thresh") in table.units and table.cost[unit("Thresh")] == 4
+    assert all(table.units.values())                    # 没有羁绊的（召唤物之类）不算
+    assert table.same_name(unit("Thresh")) == (unit("Thresh"),)
+
+
+def test_every_real_comp_can_be_recovered_from_its_trait_panel(zh, table):
+    """五套真实阵容：只给羁绊栏、人数和买过的牌，要能推回原样。"""
+    for comp in zh.comps:
+        board = [u for u in comp.units if u in table.units]
+        out = solve_game([clue(board, zh, table, bought=board)], table)[0]
+        assert out is not None and set(out.units) == set(board), comp.name
+
+
+def test_one_unreadable_trait_row_is_not_the_end(zh, table):
+    """羁绊栏有一行名字没认出来（可能是激活的）：靠其他几行和买过的牌照样推得出来。"""
+    for comp in zh.comps:
+        board = [u for u in comp.units if u in table.units]
+        whole = trait_panel(board, zh, table)
+        for k in range(len(whole.rows)):
+            panel = TraitPanel(whole.rows[:k] + whole.rows[k + 1:], whole.hidden, missing=1)
+            out = solve_game([Clue(((panel, 1.0),), len(board), Counter(board))], table)[0]
+            assert out is not None and set(out.units) == set(board), (comp.name, whole.rows[k])
+
+
+def test_units_come_back_from_high_cost_to_low(zh, table):
+    out = solve_game([clue(units("Nasus Thresh KSante"), zh, table, bought=units("Nasus Thresh KSante"))], table)[0]
+    assert out.units == units("Thresh KSante Nasus")
+
+
+def test_same_traits_are_told_apart_by_when_they_were_bought(zh, table):
+    """塔里克（1 费）和扎克（4 费）羁绊一模一样：前面一直是塔里克，大搜一波又接着买扎克以后，应该换成扎克。"""
+    early = units("Taric Annie Ashe Nasus")
+    late = units("Zac Mel Vladimir Thresh Jhin Galio Lucian")
+    clues = [clue(early, zh, table, bought=early)] + [clue(early, zh, table) for _ in range(3)]
+    clues += [clue(late, zh, table, bought=late), clue(late, zh, table, bought=units("Zac")), clue(late, zh, table)]
+    out = solve_game(clues, table)
+    assert unit("Taric") in out[0].units and unit("Taric") in out[3].units
+    for guess in out[4:]:
+        assert unit("Zac") in guess.units and unit("Taric") not in guess.units
+
+
+def test_unclear_twins_are_reported_as_doubtful(zh, table):
+    """7 级时两个都可能刷出来，又都没见买过：说不清是谁，把握要低，不能装作确定。"""
+    rest = units("Nasus Mel Thresh Jhin Galio KSante")
+    out = solve_game([clue((*rest, unit("Taric")), zh, table, bought=rest)], table)[0]
+    assert not out.sure
+    assert len(out.doubtful()) == 1 and out.doubtful()[0] in (unit("Taric"), unit("Zac"))
+    # 2 级时 4 费的扎克还刷不出来，那就是塔里克
+    small = solve_game([clue(units("Taric Nasus"), zh, table, bought=units("Nasus"))], table)[0]
+    assert small.sure and unit("Taric") in small.units
+
+
+def test_a_unit_never_bought_can_still_be_on_the_board(zh, table):
+    """野怪掉的、选秀拿的：没有买牌记录，但羁绊栏说得很清楚。"""
+    board = units("Olaf Sett Amumu")
+    out = solve_game([clue(board, zh, table, bought=units("Olaf Sett"))], table)[0]
+    assert set(out.units) == set(board)
+
+
+def test_emblems_count_as_one_more_member(zh, table):
+    board = units("Thresh Jhin Mel Galio KSante Nasus")
+    worn = ("DA_Mosher19",)
+    seen = solve_game([clue(board, zh, table, bought=board, emblems=worn)], table)[0]
+    assert set(seen.units) == set(board) and seen.emblems == worn
+    # 没见过这个纹章也推得出来
+    guessed = solve_game([clue(board, zh, table, bought=board, emblems=worn, known=())], table)[0]
+    assert set(guessed.units) == set(board) and guessed.emblems == worn
+
+
+def test_star_counting_trait_is_not_read_as_head_count(zh, table):
+    """K/DA 写着 5，可能只是两个英雄（两星 + 三星）。"""
+    board = units("Evelynn Gragas Nasus")
+    stars = {unit("Evelynn"): 2, unit("Gragas"): 3}
+    out = solve_game([clue(board, zh, table, bought=board, stars=stars)], table)[0]
+    assert set(out.units) == set(board)
+
+
+def test_unread_counts_only_loosen_the_search(zh, table):
+    board = units("Thresh Jhin KSante Nasus")
+    panel = trait_panel(board, zh, table)
+    blind = TraitPanel(tuple(TraitCount(r.trait, None, r.active) for r in panel.rows), panel.hidden)
+    out = solve_game([Clue(((blind, 1.0),), 4, Counter(board))], table)[0]
+    assert set(out.units) == set(board)
+
+
+def test_hidden_rows_may_be_active_when_all_nine_are(zh, table):
+    """激活的羁绊超过 9 个时，“3+”里也有激活的，不能当成都没激活。"""
+    board = units("Thresh Galio KSante Rell Smeech Swain Vladimir Zeri Nasus")
+    panel = trait_panel(board, zh, table)
+    assert all(r.active for r in panel.rows) and panel.hidden
+    found = candidates(panel, table, size=len(board), owned=board)
+    assert frozenset(board) in {c.units for c in found}
+
+
+def test_rounds_without_a_panel_are_skipped(zh, table):
+    board = units("Olaf Sett Nasus")
+    out = solve_game([None, clue(board, zh, table, bought=board), None, clue(board, zh, table)], table)
+    assert out[0] is None and out[2] is None
+    assert set(out[1].units) == set(out[3].units) == set(board)
+    assert solve_game([], table) == [] and solve_game([None], table) == [None]
+
+
+def test_impossible_panel_gives_no_answer(zh, table):
+    panel = TraitPanel((TraitCount("DA_Amumu19_UniqueTrait", 1, True), TraitCount("DA_Virtuosos19", 9, True)))
+    assert solve_game([Clue(((panel, 1.0),), 2)], table) == [None]
+
+
+def test_maybe_bought_is_better_than_never_seen(zh, table):
+    """刷新太快、不知道买的是哪张：两个候选里正好有一个对得上。"""
+    board = units("Taric Nasus")
+    out = solve_game([clue(board, zh, table, bought=units("Nasus"), maybe=units("Taric Galio"))], table)[0]
+    assert unit("Taric") in out.units
+
+
+def test_table_from_a_snapshot_without_traits():
+    from tft_helper.data.snapshot import Snapshot
+
+    empty = Snapshot("TFTSet19", "Set 19", "19.2b", "zh_cn", 0, 0)
+    assert TraitTable.from_snapshot(empty).units == {}
+
+
+@pytest.mark.parametrize("size", [6, 8])
+def test_wrong_team_size_does_not_break_the_answer(zh, table, size):
+    """人数读错一个，羁绊栏对得上的还是那一套。"""
+    board = units("Thresh Jhin Mel Galio KSante Nasus Lucian")
+    out = solve_game([clue(board, zh, table, bought=board, size=size)], table)[0]
+    assert set(out.units) == set(board)
