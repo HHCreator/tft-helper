@@ -16,7 +16,8 @@ MetaTFT Set 19 19.2b（排位，铂金以上，近 3 天，4,346,960 个阵容�
 
 只需要 Python 3.11+ 和 `httpx`，不用安装本项目。
 
-**云端线程**：默认环境从 2026-12-20 起允许访问 `api-hc.metatft.com`、`data.metatft.com`、`cdn.metatft.com`。
+**云端线程**：默认环境从 2026-12-20 起允许访问 `api-hc.metatft.com`、`data.metatft.com`、`cdn.metatft.com`，
+从 2026-12-22 起也允许 `check` 要用的 `tactics.tools`、`api.tft.tools`、`tftacademy.com`。
 
 ```bash
 pip install httpx
@@ -25,11 +26,11 @@ python3 tools/mtft.py comps
 
 **Hao 的电脑**（Windows）：`py tools\mtft.py comps`，或装过 `pip install -e .` 后 `py -m tft_helper kit comps`。
 
-**连不上时**（云端被代理拒绝，返回 403）：先用 `get_environment` 看默认环境的白名单里还有没有上面三个地址。
+**连不上时**（云端被代理拒绝，返回 403）：先用 `get_environment` 看默认环境的白名单里还有没有上面这些地址。
 不行的话，在 Hao 电脑上的内置浏览器里打开 `https://www.metatft.com/comps`，用页面里的 JavaScript `fetch` 下面的接口
 （网页自己就在调，跨域没问题），只把算好的小结果返回，不要把整份 JSON 读进对话。
 
-下载会缓存：名字说明 12 小时，其余 30 分钟（`TFT_KIT_CACHE` 改位置，默认 Linux `~/.cache/tft-helper/kit`、
+下载会缓存：名字说明 12 小时，别的网站 6 小时，其余 30 分钟（`TFT_KIT_CACHE` 改位置，默认 Linux `~/.cache/tft-helper/kit`、
 Windows `%LOCALAPPDATA%\tft-helper\kit-cache`）。加 `--fresh` 重新下载。
 
 ## 命令
@@ -47,12 +48,73 @@ Windows `%LOCALAPPDATA%\tft-helper\kit-cache`）。加 `--fresh` 重新下载。
 | `craft 暴风大剑 拳套 拳套 [--built 莫雷洛秘典 狂徒铠甲] [--comp 锤石]` | 这些散件（和已经合好的装备）能合成什么、推荐哪些阵容，每个阵容现在合什么、哪些散件留着、剩下的合什么过渡装；`--comp` 再看指定阵容（小窗“装备”页同样的算法，见 [TFT-HELPER.md](TFT-HELPER.md#装备页怎么推荐阵容)） |
 | `augs [--tier S] [--rarity 金] [-q 金币]` | 海克斯强度榜（MetaTFT 人工整理） |
 | `aug 闪若金鳞` | 海克斯：品质、档位、说明、推荐它的阵容 |
+| `check [--all] [--top 20]` / `check 锤石` | 和 tactics.tools、TFT Academy 互相核对：总表，或者一个阵容的详细对照，见下面“和别的网站核对” |
 | `find 纹章 [--type item]` | 按名字找 id |
 | `raw <接口> [--pick a.b.0] [--full]` | 原始接口；默认只列结构和每个键的大小，`--pick` 往下走 |
 
 通用参数：`--json` 输出 JSON，`--top N`，`--lang en_us` 英文名字，`--fresh`，
 `--rank` 段位（默认 `铂金+`，和网页默认一样；也可以写 `钻石+`、`大师以上`、`全部`、`王者,宗师`、`MASTER,GRANDMASTER`）。
 段位只影响阵容统计（平均名次、前四、选取率、档位），见下面“段位”。
+
+## 和别的网站核对
+
+`check` 把 MetaTFT 的阵容和另外两个网站的对起来，看哪些阵容大家都说好，哪些只有一家说好：
+
+- **[tactics.tools](https://tactics.tools/team-compositions)**：另一家自动统计，和 MetaTFT 一个类型，也有平均名次、选取率，能选段位；
+- **[TFT Academy](https://tftacademy.com/tierlist/comps)**：高手（Dishsoap、Frodan 等）人工排的档，每个阵容有一篇攻略。
+
+```
+$ python tools/mtft.py check
+#  综合  MetaTFT      tactics      差     攻略 名字 | 看法
+1  S4.18 S4.22  5.2%  S4.13  4.6%  -0.08  S   非主流 奇亚娜 [431010]（Renegade Reroll） | 都看好
+6  A4.31 S4.18  7.3%  A4.45  5.9%  +0.27! B   古典乐 锤石 [431004]（Jazz Jhin） | 数据好，攻略只排 B；两家数据差 0.27，MetaTFT 给得好
+```
+
+- **综合**：两家平均名次的平均，按它排序。字母是按同一把尺子（MetaTFT 的分档界线）换算的档；tactics.tools 没有这个阵容时只用 MetaTFT 的。
+- **差**：tactics.tools 减 MetaTFT。差 0.2 以上、而且不是样本少造成的（超过两倍误差）才标 `!`。
+- **攻略**：TFT Academy 的档。X = 要有特定的海克斯或装备才玩；`*` = 没排进网页榜单、只能直接打开的变体。这个榜的 S、A 档给得比较少。
+- 表后面列出别的网站有、MetaTFT 没有单独列的，和只有 MetaTFT 有、没法核对的。
+- `--rank 大师+` 时两家都换成大师以上。tactics.tools 只有铂金以上、翡翠以上、钻石以上、大师以上，别的写法用最接近的，会写明。
+
+**为什么两家数据会差**：分阵容的办法不一样。MetaTFT 把每一局都归到最像的阵容里（选取率加起来约 100%），tactics.tools 有
+大约 28% 的局不归类，所以同一个阵容，没成型就出局的、换掉几个人冲 10 级的算不算进来，平均名次就不同。
+`check 锤石` 会列出停在每一级时两家的平均名次：2026-12-22 古典乐 锤石 总的差 0.27，停在 8、9、10 级时却都只差 0.03 左右，
+说明同样发展到这一步时强度没有争议，差在 MetaTFT 这一组里升到 10 级的局更多（13% 对 8%）。
+
+### 怎么认出是同一个阵容
+
+三家名字不一样（古典乐 锤石 = Jazz Jhin），英雄 id 是同一套（个别大小写不同），所以按共同英雄对（`tft_helper/kit/check.py`）：
+
+- 相似度 = 共同英雄 ÷ 两边全部英雄，带装备的主力算 2~3 份。0.7 以上算同一个。2026-12-22 用 19.2b 的真实数据逐个看过：
+  0.7 以上的都对，0.6~0.67 的有对有错。
+- MetaTFT 和 tactics.tools 一对一，像的先配；一样像时选取率接近的先配（心之钢 厄斐琉斯 选取率 6%、心之钢 瑟提 0.2%，英雄几乎一样，
+  tactics.tools 5% 的那一组归前者）。选取率不到 0.2% 的组不用。tactics.tools 的大组里有子组时用子组。
+- 攻略可以几篇对一个阵容。主角英雄正好在 MetaTFT 的名字里的优先。
+
+### 能用哪些网站
+
+条款和 robots.txt 2026-12-22 看过；再加网站前先看这两样。
+
+| 网站 | 有什么 | 能不能用 |
+| --- | --- | --- |
+| tactics.tools | 阵容统计 | 条款没有提自动抓取，robots.txt 不限制 |
+| TFT Academy | 高手排的档、攻略 | 条款没有提自动抓取；robots.txt 不让碰 `/dashboard/`、`/_app/`、`/tools/tierlist_maker/`，用的 `/api/tierlist/comps` 不在里面。攻略原文有版权，只留档位、阵容、装备和链接 |
+| TFTable（tftable.cc） | 阵容、攻略 | **不能用**：条款第 4 条不许未经许可用自动工具取数据，要先写信征得同意 |
+| Little Buddy Bot | 商店概率、掉落表、升级和伤害表 | 没有阵容强弱，核对用不上 |
+
+请求里不带 MetaTFT 的来源，也不带用户和项目的信息；一份数据缓存 6 小时。tactics.tools 的原始数据里有上榜玩家的名字，不存。
+
+### 接口
+
+都是两个网站的网页自己在用的，不是公开 API（2026-12-22 在网页里确认）。
+
+| 接口 | 内容 |
+| --- | --- |
+| `tactics.tools/team-compositions` | 只用来取当前版本的编号：`__NEXT_DATA__` 里的 `aperture.patch._0`（19.2b 是 16251），网页标题里有 `Patch 19.2b` |
+| `api.tft.tools/team-compositions/<段位>/<版本编号>` | 段位：3 铂金以上、2 翡翠以上、1 钻石以上（网页默认）、0 大师以上（4 是宗师以上，但给的就是大师以上的数据）。`groups[].full` 或 `groups[].children[]` 是一个阵容：`count`、`place` 平均名次、`top4`、`win`、`comps[0].units` 最常见的棋盘、`carryUnits` 每人平均带几件装备、`units` 每个英雄每个星级的局数、`levels` `[等级, 局数, 名次之和]`、`unitItems` 谁带什么。选取率 = `count` ÷ 最外层的 `count` |
+| `tftacademy.com/api/tierlist/comps?set=19` | `guides[]`：`tier`、`title`、`metaTitle`、`compSlug`（网页地址的最后一段）、`style`、`finalComp`（英雄、装备、站位）、`mainChampion`、`updated`。`isPublic` 是 false 的跳过，`displayIndex` ≥ 1000 的没排进网页榜单 |
+
+`check.py`、`sites.py` 不打包进公开版（`packaging/TftHelper.spec` 的 `excludes`，exe 自检会确认）。
 
 ## 数据接口
 

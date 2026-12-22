@@ -70,16 +70,21 @@ def _checks(report: list[str]) -> None:
 
 
 def _check_no_dev(report: list[str]) -> None:
-    """公开发布的 exe 里不能有开发者功能（认装备推荐阵容）和录像识别，见 packaging/TftHelper.spec 的 excludes。"""
+    """公开发布的 exe 里不能有开发者功能（认装备推荐阵容）、录像识别和多网站核对，见 packaging/TftHelper.spec 的 excludes。"""
     import importlib.util
 
     if not getattr(sys, "frozen", False):
         report.append("开发者功能：从源码运行，不检查（打包时会去掉）")
         return
-    for name, what in (("tft_helper.dev", "开发者功能"), ("tft_helper.vod", "录像识别")):
+    for name, what in (
+        ("tft_helper.dev", "开发者功能"),
+        ("tft_helper.vod", "录像识别"),
+        ("tft_helper.kit.check", "多网站核对"),
+        ("tft_helper.kit.sites", "多网站核对"),
+    ):
         if importlib.util.find_spec(name) is not None:
             raise RuntimeError(f"{what}（{name}）被打包进去了")
-    report.append("开发者功能、录像识别：没有打包进来")
+    report.append("开发者功能、录像识别、多网站核对：没有打包进来")
 
 
 def _check_windows(report: list[str]) -> None:
