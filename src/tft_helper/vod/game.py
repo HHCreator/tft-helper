@@ -95,6 +95,7 @@ class Round:
     size: int | None = None                      # 场上人数
     panel: TraitPanel | None = None
     board: BoardGuess | None = None
+    unseen: int = 0                              # 场上人数比推出来的多几个
     entered: tuple[str, ...] = ()
     left: tuple[str, ...] = ()
     comp: str = ""                               # 最像 MetaTFT 的哪个阵容（id）
@@ -466,6 +467,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     emblems = emblem_traits(snap)
     rounds: list[Round] = []
     clues: list[Clue | None] = []
+    counted: list[int] = []        # 看到的场上人数，没看到是 0
     pending: Counter[str] = Counter()            # 上一次推棋盘以后买的
     maybe: list[ShopEvent] = []
     worn: Counter[str] = Counter()
@@ -500,7 +502,8 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
 
         # 备战时的大字“6/6”最后一次出现以后买的，要到下一回合才能上场
         shown = [s for s in units if s.t0 < t1 and s.t1 > t0]
-        r.size = shown[-1].value[0] if shown and shown[-1].value[0] else r.level
+        counted.append(shown[-1].value[0] if shown else 0)
+        r.size = counted[-1] or r.level
         last_change = max((s.t0 for s in traits if t0 <= s.t0 < t1), default=t0)
         deadline = max(t0 + PLANNING, last_change + 1)
         pending += Counter(e.unit for e in r.bought if e.t <= deadline)
@@ -518,10 +521,11 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         rounds.append(r)
 
     previous: BoardGuess | None = None
-    for r, guess in zip(rounds, solve_game(clues, table)):
+    for r, guess, count in zip(rounds, solve_game(clues, table), counted):
         r.board = guess
         if guess is None:
             continue
+        r.unseen = max(0, count - len(guess.units))
         if previous is not None:
             r.entered = tuple(u for u in guess.units if u not in previous.units)
             r.left = tuple(u for u in previous.units if u not in guess.units)
@@ -589,6 +593,7 @@ def to_dict(game: Game, snap: Snapshot) -> dict[str, Any]:
                        for t in r.panel.rows] if r.panel else None,
             "board": [{"id": u, "name": name(u), "chance": r.board.chance.get(u), "stars": star_guess(copies[u])}
                       for u in r.board.units] if r.board else None,
+            "unseen": r.unseen,
             "emblems": named(r.board.emblems) if r.board else [],
             "entered": named(r.entered), "left": named(r.left), "turn": r.turn,
             "comp": {"id": r.comp, "name": snap.comp(r.comp).name, "hits": r.comp_hits} if r.comp else None,

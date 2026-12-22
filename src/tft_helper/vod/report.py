@@ -170,6 +170,8 @@ class _Page:
                 units.append(self.unit(u, stars=star_guess(copies[u]), note=f"（{round(chance * 100)}% 把握）" if doubt else "",
                                        extra=" ".join(filter(None, ("new" if u in r.entered else "", "doubt" if doubt else "")))))
             board = f'<div class="board">{"".join(units)}</div>'
+            if r.unseen:
+                board += f'<p class="missing">场上有 {r.size} 个，还有 {r.unseen} 个没推出来（也可能是同一个英雄上了两个）</p>'
             if r.left:
                 gone = "".join(self.unit(u) for u in r.left)
                 board += f'<div class="board left"><span class="label">换下</span>{gone}</div>'
@@ -390,6 +392,8 @@ def text(game: Game, snap: Snapshot) -> str:
             bits.append("没看清棋盘")
         elif not r.board.sure:
             bits.append("不确定 " + _names(r.board.doubtful(), snap))
+        if r.unseen:
+            bits.append(f"还有 {r.unseen} 个没推出来")
         lines.append(f"{clock(r.t0):>7}  {r.stage}  " + "  ".join(bits) + ("  ← 大变阵" if r.turn else ""))
         for p in game.picks:
             if p.stage == r.stage and p.kind == "augment":
