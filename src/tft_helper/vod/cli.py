@@ -106,6 +106,10 @@ class Session:
         return HudReader(best, text, hud, items if items.ids else None, augments if augments.ids else None)
 
 
+def _language(reader: HudReader) -> str:
+    return "中文" if reader.names.snap.lang == LANGS["zh"] else "英文"
+
+
 def _named(frames: Sequence[Frame], reader: HudReader) -> int:
     """这几帧的商店里认出几个名字（手动指定偏移时，用来判断语言）。"""
     return sum(bool(n) for f in frames for n in reader.shop_names(f, reader.hud.shop_costs(f)))
@@ -158,7 +162,7 @@ def recognize(session: Session, args: argparse.Namespace) -> tuple[list[Reading]
         print("提示：画面高度不到 720，商店和羁绊的小字可能认不准，最好用 1080p 的录像", file=sys.stderr)
     reader = session.reader(video, args.lang, args.bar)
     lang = next(k for k, v in LANGS.items() if v == reader.names.snap.lang)
-    print(f"客户端语言：{'中文' if lang == 'zh' else '英文'}，底部那一条偏移 {reader.hud.bar_dx:.0f} 像素。开始认，可以去做别的事。",
+    print(f"客户端语言：{_language(reader)}，底部那一条偏移 {reader.hud.bar_dx:.0f} 像素。开始认，可以去做别的事。",
           file=sys.stderr, flush=True)
     end = args.end if args.end is not None else video.duration
     began = time.monotonic()
@@ -206,13 +210,15 @@ def check(session: Session, args: argparse.Namespace, folder: Path, stem: str) -
     reader: HudReader | None = None
     try:
         reader = session.reader(video, args.lang, args.bar)
-        print(f"底部那一条偏移 {reader.hud.bar_dx:.0f} 像素，客户端语言 {reader.names.snap.lang}")
+        print(f"客户端语言：{_language(reader)}，底部那一条偏移 {reader.hud.bar_dx:.0f} 像素")
     except VideoError as exc:
         print(f"没对准：{exc}")
         lang = "zh" if args.lang == "auto" else args.lang
         reader = HudReader(Names(session.snap(lang)), session.text(), Hud(args.bar or 0.0))
     out = []
-    shown = [f for f in video.at(video.spread(12)) if reader.hud.bar_visible(f)][:3] or list(video.at(video.spread(3)))
+    good = [f for f in video.at(video.spread(12)) if reader.hud.bar_visible(f)]
+    # 前期、中期、后期各一张：后期羁绊多、数字大，最容易看出问题
+    shown = [good[k] for k in sorted({0, len(good) // 2, len(good) - 1})] if good else list(video.at(video.spread(3)))
     for frame in shown:
         path = folder / f"{stem}_核对_{int(frame.t // 60)}m{int(frame.t % 60):02d}s.png"
         read = values(frame, reader)
