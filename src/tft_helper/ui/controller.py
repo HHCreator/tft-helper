@@ -2,7 +2,7 @@
 
 - 局内显示海克斯强度档：后台线程认海克斯（ui/live.py），认出来就在游戏上画强度档（ui/badges.py），
   “海克斯”页最上面也列出来；菜单里可以关掉（记在设置里），关掉时线程停下、放掉文字识别引擎；
-- 保存识别截图：存到 %LOCALAPPDATA%\\tft-helper\\captures，排查认不出来时用；
+- 保存识别截图：等 CAPTURE_DELAY_S 秒（先切回游戏）再截，存到 %LOCALAPPDATA%\\tft-helper\\captures，排查认不出来时用；
 - 检查更新：后台线程问 GitHub，结果用对话框告诉用户，有新版本时可以打开下载页；
 - 卸载（只有打包后的程序才有）：问一下，确定就交给 uninstall.ps1，程序马上退出。
 - 开发者功能（认装备推荐阵容，tft_helper.dev）：只有从源码运行、打开了开发者模式时才有，公开发布的版本里没有。
@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QUrl, Signal
+from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -31,6 +31,8 @@ from tft_helper.vision.watcher import AugmentView, save_capture
 logger = logging.getLogger(__name__)
 
 TITLE = "云顶之弈助手"
+# “保存识别截图”点了以后等几秒再截：点菜单时游戏不在前台（全屏的游戏还会缩下去），留时间切回游戏
+CAPTURE_DELAY_S = 5
 
 
 class Dialogs:
@@ -72,6 +74,7 @@ class Controller(QObject):
         captures: Path | None = None,
         quit: Callable[[], None] | None = None,
         dev: object | None = None,
+        capture_delay: int = CAPTURE_DELAY_S,
     ) -> None:
         super().__init__(window)
         self.window = window
@@ -86,6 +89,11 @@ class Controller(QObject):
         self._quit = quit or QApplication.quit
         self.dev = dev                       # 开发者功能（tft_helper.dev 里的认装备），没有时是 None
         self.checking = False
+        self.capture_delay = capture_delay
+        self.capture_left = 0                # 保存识别截图还剩几秒
+        self.capture_timer = QTimer(self)
+        self.capture_timer.setInterval(1000)
+        self.capture_timer.timeout.connect(self._capture_tick)
 
         window.badges_toggled.connect(self.set_badges)
         window.save_capture.connect(self.save_capture)
@@ -123,14 +131,40 @@ class Controller(QObject):
         self.window.set_live_augments(view)
 
     def save_capture(self) -> None:
+        """⋯ → 保存识别截图：倒数 capture_delay 秒（显示在小窗底部）再截，留时间切回游戏。"""
+        if self.capture_timer.isActive():
+            return
+        if self.capture_delay <= 0:
+            self._save_capture_now()
+            return
+        self.capture_left = self.capture_delay
+        self._show_countdown()
+        self.capture_timer.start()
+
+    def _show_countdown(self) -> None:
+        self.window.set_notice(f"{self.capture_left} 秒后保存识别截图，请切回游戏画面…")
+
+    def _capture_tick(self) -> None:
+        self.capture_left -= 1
+        if self.capture_left > 0:
+            self._show_countdown()
+            return
+        self.capture_timer.stop()
+        self.window.set_notice(None)
+        self._save_capture_now()
+
+    def _save_capture_now(self) -> None:
         try:
-            path = save_capture(self.captures, self.worker.watcher, view=self.worker.view)
-        except Exception as exc:  # noqa: BLE001 — 没找到游戏窗口、截图失败、写不了文件
+            result = save_capture(self.captures, self.worker.watcher, view=self.worker.view)
+        except Exception as exc:  # noqa: BLE001 — 拿不到屏幕大小、截图失败、写不了文件
             self.dialogs.info(f"没能保存识别截图：{exc}")
             return
-        if self.dialogs.ask(f"已保存：\n{path}\n\n同名的 .txt 里是这时读到的文字。认不出来时把这两个文件发给给你这个程序的人。",
-                            "打开文件夹", "关闭"):
-            self._open_url(QUrl.fromLocalFile(str(path.parent)).toString())
+        text = (f"{result.summary}\n\n已保存：\n{result.png}\n\n同名的 .txt 里是游戏窗口的信息和这时读到的文字。"
+                "认不出来时把这两个文件发给给你这个程序的人。")
+        if not result.found:
+            text += "\n截的是整个屏幕，发之前可以先看一眼。"
+        if self.dialogs.ask(text, "打开文件夹", "关闭"):
+            self._open_url(QUrl.fromLocalFile(str(result.png.parent)).toString())
 
     # ---- 检查更新 ----
     def check_update(self) -> None:
