@@ -78,8 +78,10 @@ def test_packaging_files_for_users():
     assert "卸载.bat" in text and "%LOCALAPPDATA%\\tft-helper" in text and "强度档" in text
     spec = (ROOT / "packaging" / "TftHelper.spec").read_text(encoding="utf-8")
     assert '("tft-uninstall.bat", "卸载.bat", "ascii")' in spec and '("README-tft.txt", "使用说明.txt", "utf-8-sig")' in spec
-    # 开发者功能（认装备推荐阵容）不能打包进公开发布的版本
-    assert '"tft_helper.dev"' in spec
+    # 开发者功能（认装备推荐阵容）和录像识别不能打包进公开发布的版本；发布时再查一遍压缩包
+    workflow = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+    for name in ("dev", "vod"):
+        assert f'"tft_helper.{name}",' in spec and f'"tft_helper/{name}"' in workflow
 
 
 def test_single_instance_name_is_per_user_and_stable():

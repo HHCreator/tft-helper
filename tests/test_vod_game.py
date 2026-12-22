@@ -10,6 +10,8 @@ from vod_fake import en, item, table, trait_panel, unit, units, zh  # noqa: F401
 from tft_helper.vod.game import (
     AugmentPick,
     ShopEvent,
+    Span,
+    _panels,
     build,
     emblem_traits,
     item_events,
@@ -240,6 +242,24 @@ def test_page_embeds_each_icon_once(game, zh):
     with Image.open(BytesIO(tinted(data.getvalue(), (10, 20, 30)))) as image:
         assert image.convert("RGBA").getpixel((0, 0)) == (10, 20, 30, 200)
     assert tinted(b"not a png", (0, 0, 0)) == b"not a png"
+
+
+def test_trait_numbers_that_flicker_are_put_together(zh, table):
+    """羁绊栏里有的数字一会儿读得出、一会儿读不出：合成一份齐全的。真换了人才算另一份。"""
+
+    def value(names: str, unread: int | None = None) -> dict:
+        panel = trait_panel(units(names), zh, table)
+        rows = [[r.trait, None if i == unread else r.count, r.active] for i, r in enumerate(panel.rows)]
+        return {"rows": rows, "hidden": panel.hidden, "whole": True}
+
+    before, after = "Olaf Taric Nasus Sett", "Olaf Taric Nasus Galio"
+    found = [Span(0, 10, value(before))]
+    found += [Span(t, t + 2, value(after, unread=t // 2 % 2)) for t in range(10, 30, 2)]
+    (late, share), = _panels(found, 0, 30)
+    assert late == trait_panel(units(after), zh, table) and share > 0.9
+
+    found = [Span(0, 20, value(before)), Span(20, 30, value(after))]
+    assert [panel for panel, _ in _panels(found, 0, 30)] == [trait_panel(units(n), zh, table) for n in (after, before)]
 
 
 def test_unreadable_rounds_are_kept_but_marked(zh, table):

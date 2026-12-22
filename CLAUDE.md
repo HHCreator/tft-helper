@@ -21,6 +21,12 @@ python3 tools/mtft.py find 纹章 / raw comps_data --pick results.data.tft_set  
 完整说明（接口、字段、连不上时怎么办）：[docs/METATFT-KIT.md](docs/METATFT-KIT.md)。云端默认环境已允许访问
 api-hc.metatft.com、data.metatft.com、cdn.metatft.com（www.metatft.com 不行）。
 
+## 录像识别：tools/vod.py
+
+一局录像 → 每回合的等级、金币、商店、羁绊、装备、海克斯，推出棋盘，出一页“变阵时间线”，用来学高手怎么变阵。
+代码在 `src/tft_helper/vod`，说明在 [docs/VOD-KIT.md](docs/VOD-KIT.md)。只离线用，不打包进公开版。
+录像留在用户自己的电脑上跑，不上传；主播的录像要先得到同意，主播画面和别人的名字不能进仓库（测试画面用 `tests/vod_fake.py` 画）。
+
 ## 测试和运行
 
 ```bash
@@ -39,3 +45,4 @@ Riot 的 TFT 政策不允许对局中的应用根据玩家当前的对局状态�
 - 局内认海克斯（`vision/`、`ui/badges.py`、`ui/live.py`）只显示 MetaTFT 的强度档；
 - 认装备推荐阵容在 `src/tft_helper/dev/`，只有 `--dev` 或 `TFT_HELPER_DEV=1` 时加载，`packaging/TftHelper.spec` 不打包它，
   exe 自检会检查。不要把它挪到别的包里，也不要在公开版里默认打开。
+- 录像识别 `src/tft_helper/vod/` 同样不打包，只处理录好的文件，不要接到小窗或正在进行的对局上。

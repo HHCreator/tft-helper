@@ -387,9 +387,32 @@ def _panels(found: Sequence[Span], t0: float, t1: float) -> tuple[tuple[TraitPan
         if weight > 0:
             panel = _panel(span.value)
             total[panel] = total.get(panel, 0.0) + weight
+    kinds: list[tuple[TraitPanel, float]] = []
+    for panel, weight in sorted(total.items(), key=lambda kv: -kv[1]):
+        for k, (seen, so_far) in enumerate(kinds):
+            both = _together(seen, panel)
+            if both:
+                kinds[k] = both, so_far + weight
+                break
+        else:
+            kinds.append((panel, weight))
     whole = sum(total.values())
-    best = sorted(total.items(), key=lambda kv: -kv[1])[:2]
+    best = sorted(kinds, key=lambda kv: -kv[1])[:2]
     return tuple((panel, round(w / whole, 3)) for panel, w in best if w >= 0.1 * whole)
+
+
+def _together(a: TraitPanel, b: TraitPanel) -> TraitPanel | None:
+    """两份羁绊栏只差在有的数字没读出来：互相补全。哪里真的不一样就是 None。"""
+    other = {row.trait: row for row in b.rows}
+    if a.hidden != b.hidden or len(a.rows) != len(b.rows):
+        return None
+    rows = []
+    for row in a.rows:
+        twin = other.get(row.trait)
+        if twin is None or twin.active != row.active or (None not in (row.count, twin.count) and row.count != twin.count):
+            return None
+        rows.append(twin if row.count is None else row)
+    return TraitPanel(tuple(rows), a.hidden)
 
 
 def likely_comp(units: Iterable[str], snap: Snapshot) -> tuple[str, int]:

@@ -8,7 +8,7 @@
 启动慢，也更容易被杀毒软件误报。
 
 开发者功能（tft_helper.dev：认装备推荐阵容）不打包进来：公开发布的版本里没有，只能从源码运行时打开
-（见 docs/TFT-HELPER.md 的“开发者功能”）。
+（见 docs/TFT-HELPER.md 的“开发者功能”）。录像识别（tft_helper.vod，见 docs/VOD-KIT.md）是命令行工具，也不打包。
 """
 
 import importlib.util
@@ -67,7 +67,7 @@ datas = [
 ]
 binaries = collect_dynamic_libs("onnxruntime")
 
-# 用不到的大模块，不打进去；开发者功能（认装备）也不打进去
+# 用不到的大模块，不打进去；开发者功能（认装备）和录像识别也不打进去
 excludes = [
     "tkinter", "matplotlib", "IPython", "pytest", "setuptools", "pip",
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
@@ -75,6 +75,7 @@ excludes = [
     "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization",
     "PySide6.QtPdf", "PySide6.QtSql", "PySide6.QtTest",
     "tft_helper.dev",
+    "tft_helper.vod",
 ]
 
 a = Analysis(

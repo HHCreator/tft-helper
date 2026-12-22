@@ -37,6 +37,7 @@ pip install -e ".[dev]"
 python -m pytest -q                 # 界面测试在没有显示器的机器上用 QT_QPA_PLATFORM=offscreen
 python -m tft_helper                # 打开小窗；加 --dev 打开开发者功能（认装备推荐阵容，公开版没有）
 python tools/mtft.py comps --top 15 # 查 MetaTFT 数据（见 docs/METATFT-KIT.md）
+python tools/vod.py 录像.mp4        # 一局录像 → 每回合的变阵时间线（研究用，公开版没有，见 docs/VOD-KIT.md）
 ```
 
 打包：`pip install -e ".[build]"` 后 `python -m PyInstaller packaging/TftHelper.spec --noconfirm`。

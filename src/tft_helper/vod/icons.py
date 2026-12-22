@@ -246,4 +246,5 @@ class AugmentIcons:
         best = float(scores.max())
         if best < AUGMENT_SCORE:
             return ()
-        return tuple(self.ids[int(i)] for i in np.argsort(-scores) if scores[i] >= best - AUGMENT_SAME)
+        # 按 id 排，不按分数：图标一样的几个，分数谁高谁低每帧都不同
+        return tuple(self.ids[int(i)] for i in np.flatnonzero(scores >= best - AUGMENT_SAME))

@@ -1,7 +1,7 @@
 """打包后的自检：`TftHelper.exe --self-test`。
 
 在没有界面的环境里（GitHub Actions）检查 exe 里该带的东西都带上了：图标、界面能建出来、
-英雄头像用的 PNG 能读、联网用的 httpx 在、卸载脚本在、开发者功能没打包进来、
+英雄头像用的 PNG 能读、联网用的 httpx 在、卸载脚本在、开发者功能和录像识别没打包进来、
 文字识别模型能加载并认出一行中文海克斯名称。
 不联网，不写任何文件（除非设置了 TFT_HELPER_SELFTEST_REPORT，把结果写到那个文件里方便 CI 查看）。
 返回 0 表示通过。
@@ -69,15 +69,16 @@ def _checks(report: list[str]) -> None:
 
 
 def _check_no_dev(report: list[str]) -> None:
-    """公开发布的 exe 里不能有开发者功能（认装备推荐阵容，见 packaging/TftHelper.spec 的 excludes）。"""
+    """公开发布的 exe 里不能有开发者功能（认装备推荐阵容）和录像识别，见 packaging/TftHelper.spec 的 excludes。"""
     import importlib.util
 
     if not getattr(sys, "frozen", False):
         report.append("开发者功能：从源码运行，不检查（打包时会去掉）")
         return
-    if importlib.util.find_spec("tft_helper.dev") is not None:
-        raise RuntimeError("开发者功能（tft_helper.dev）被打包进去了")
-    report.append("开发者功能：没有打包进来")
+    for name, what in (("tft_helper.dev", "开发者功能"), ("tft_helper.vod", "录像识别")):
+        if importlib.util.find_spec(name) is not None:
+            raise RuntimeError(f"{what}（{name}）被打包进去了")
+    report.append("开发者功能、录像识别：没有打包进来")
 
 
 def _check_ocr(report: list[str]) -> None:

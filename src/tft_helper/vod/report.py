@@ -366,10 +366,6 @@ def render(game: Game, snap: Snapshot, *, title: str, icon: IconSource | None = 
     )
 
 
-def file_name(title: str) -> str:
-    return "".join(c if c.isalnum() or c in "-_. " else "_" for c in title).strip() or "game"
-
-
 def _names(ids: Iterable[str], snap: Snapshot) -> str:
     return "、".join(snap.short_name(i) for i in ids)
 
