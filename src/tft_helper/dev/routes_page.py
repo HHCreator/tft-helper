@@ -106,10 +106,10 @@ class RouteCard(ClickableRow):
 
 
 def card_title_html(route: Route, *, picked: bool, locked: bool) -> str:
-    """picked：是首选；locked：首选已经该锁了，别的路就只是备选。"""
+    """picked：是首选；locked：首选已经该锁了，别的路就只是备选。首选到了定阵的回合却不划算时，写先别锁。"""
     when = "" if route.ready else f"，{round_text(route.lock_at)} 定"
     if picked:
-        what = span(("现在锁" if route.ready else "首选") + when, STAR, bold=True)
+        what = span(("现在锁" if locked else "先别锁" if route.ready else "首选") + when, STAR, bold=True)
     else:
         what = dim(("备选" if locked or route.ready else "先留着") + when)
     return f"{span(f'{route.place:.2f}', STAR if picked else DIM, bold=True, size=13)}　<b>{route.comp.name}</b>　{what}"

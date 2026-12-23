@@ -1,7 +1,7 @@
 """一局压成几行，很多局汇总成一张表。分析大量录像时先看这些，有疑问的回合再去看画面。
 
 每局只留四个定阵点（3-2、3-5、4-2、5-1）：这回合开始时手里有什么装备、几张牌，选路的思路（dev/routes.py）会选哪条，
-他最后走了哪条。选得一样的只计数，不一样的才列出来。另外写上名次、从哪一回合起定下最后的阵容，
+他最后走了哪条。选得一样的只计数，不一样的才列出来。另外写上名次、哪回合升几级、搜了几次牌、从哪一回合起定下最后的阵容，
 和程序自己查出来的疑点（回合缺了、血量变多……）、哪些回合的棋盘没把握：这些多的局先别拿来下结论。
 """
 
@@ -9,17 +9,19 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from statistics import mean, median
+from statistics import mean, median, median_low
 from typing import Any, Iterable, Mapping, Sequence
 
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import LOCK, START, TIE, Hand, Planner, round_text
-from tft_helper.vod.game import Game, ItemEvent, Round, likely_comp, position, stage_key
+from tft_helper.vod.game import Game, ItemEvent, Round, likely_comp, position, stage_at, stage_key
 
 POINTS = tuple(round_text(start) for start, _ in LOCK.values())    # 3-2、3-5、4-2、5-1
 SHOWN_ROUTES = 3
 SETTLED = 0.5                 # 场上一半以上是最后那个阵容的英雄，就算已经在走它
 MANY_DOUBTS, MANY_UNSURE = 4, 0.3     # 疑点到这么多处、或者棋盘没把握的回合到这么大比例的局，汇总时单独列出来
+FIRST_LEVEL = 5               # 从升 5 开始写：前面的都是自动升的
+BIG_ROLL = 3                  # 一回合搜这么多次以上才单独写出来
 REFORGER = "DA_Reforger"      # 装备重铸器：英雄身上的装备换成别的
 REFORGED = 3.0                # 用了重铸器以后这么多秒内得到的，就是换来的
 
@@ -132,6 +134,35 @@ class Point:
 
 
 @dataclass(frozen=True)
+class Tempo:
+    """升级、搜牌、存钱的节奏。"""
+
+    levels: tuple[tuple[str, int], ...] = ()     # (回合, 这回合升到几级)
+    rolls: tuple[tuple[str, int], ...] = ()      # (回合, 花钱搜了几次)
+    richest: tuple[str, int] | None = None       # 哪回合开始时金币最多、有多少
+
+    @property
+    def rolled(self) -> int:
+        return sum(n for _, n in self.rolls)
+
+    def reached(self, level: int) -> str:
+        """哪回合升到 level 级以上；没升到、没看到是空。"""
+        return next((stage for stage, now in self.levels if now >= level), "")
+
+
+def tempo(game: Game) -> Tempo:
+    levels: list[tuple[str, int]] = []
+    now = None
+    for r in game.rounds:
+        if r.level is not None and (now is None or r.level > now):
+            if now is not None and r.level >= FIRST_LEVEL:      # 录像一开始就有的等级，不知道是哪回合升的
+                levels.append((r.stage, r.level))
+            now = r.level
+    gold = [(r.stage, r.gold_start) for r in game.rounds if r.gold_start is not None]
+    return Tempo(tuple(levels), tuple((r.stage, r.rolls) for r in game.rounds if r.rolls), max(gold, key=lambda x: x[1], default=None))
+
+
+@dataclass(frozen=True)
 class Digest:
     label: str
     place: int | None                   # 最后第几
@@ -146,6 +177,7 @@ class Digest:
     doubts: tuple[str, ...]             # 前后对不上的地方：“回合 原因”
     unsure: tuple[str, ...]             # 棋盘没推出来、没推全、或者有两个以上英雄拿不准的回合
     rounds: int                         # 一共几回合
+    tempo: Tempo = Tempo()
 
     @property
     def shaky(self) -> bool:
@@ -196,7 +228,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         label, game.place or game.last_rank, comp_id, hits, size, settled_at(game.rounds, comp.units) if comp else "",
         game.rounds[-1].stage,
         game.augments, tuple(points), tuple(r.stage for r in game.rounds if r.turn), tuple(doubts(game)),
-        tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds),
+        tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
     )
 
 
@@ -248,6 +280,8 @@ def point_text(p: Point, final: str, snap: Snapshot) -> str:
     """一个定阵点一行。"""
     text = hand_text(p, snap)
     comp = lambda i: snap.comp(i).name if snap.comp(i) else "?"  # noqa: E731
+    if p.like and p.like != final:
+        text += f"｜这时场上像 {comp(p.like)}"
     if not p.pick:
         return text + "｜选路：装备还定不了方向"
     routes = "、".join(f"{comp(i)} {place:.2f}" for i, place in p.routes)
@@ -267,11 +301,24 @@ def line(d: Digest, snap: Snapshot) -> str:
     return head + (f"，{len(d.unsure)} 回合棋盘没把握" if d.unsure else "")
 
 
+def tempo_text(t: Tempo) -> str:
+    """节奏一行：哪回合升几级、哪几回合大搜、最多存到多少。"""
+    parts = ["、".join(f"{stage} 升 {level}" for stage, level in t.levels)]
+    if t.rolls:
+        big = "、".join(f"{stage} {n} 次" for stage, n in t.rolls if n >= BIG_ROLL)
+        parts.append(f"一共搜 {t.rolled} 次" + (f"（{big}）" if big else ""))
+    if t.richest:
+        parts.append(f"最多有 {t.richest[1]} 金（{t.richest[0]}）")
+    return "，".join(x for x in parts if x)
+
+
 def text(d: Digest, snap: Snapshot) -> str:
     """一局几行。"""
     lines = [line(d, snap)]
     if d.augments:
         lines.append("  海克斯 " + "、".join(snap.name(a) for a in d.augments))
+    if tempo_text(d.tempo):
+        lines.append("  节奏 " + tempo_text(d.tempo))
     lines += ["  " + point_text(p, d.comp, snap) for p in d.points]
     if d.turns:
         lines.append("  大变阵 " + "、".join(d.turns))
@@ -324,13 +371,25 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
         got = [d.place for d in group if d.place]
         since = Counter(d.settled for d in group if d.settled)
         lines.append(f"  {comp(comp_id)}：{len(group)} 局" + (f"，平均第 {mean(got):.2f}" if got else "")
-                     + (f"，{'、'.join(f'{s} 起 {n} 局' if n > 1 else f'{s} 起' for s, n in since.most_common(3))}" if since else ""))
+                     + (f"，{'、'.join(f'{s} 起 {n} 局' if n > 1 else f'{s} 起' for s, n in since.most_common(3))}" if since else "")
+                     + _pace(group, snap, planner))
     lines += _starts(digests, snap, planner)
     bad = [d for d in digests if d.shaky]
     if bad:
         lines.append(f"没看清的地方多、先别拿来下结论的 {len(bad)} 局：" + "、".join(
             f"{d.label}（疑点 {len(d.doubts)} 处，{d.rounds} 回合里 {len(d.unsure)} 回合棋盘没把握）" for d in bad))
     return "\n".join(lines)
+
+
+def _pace(group: Sequence[Digest], snap: Snapshot, planner: Planner | None) -> str:
+    """同一个阵容的几局，中位哪回合升到大搜的等级、一局搜几次。"""
+    comp = snap.comp(group[0].comp) if group[0].comp else None
+    if comp is None or planner is None or comp.id not in planner.stats:
+        return ""
+    level = planner.level(comp)
+    when = [position(stage) for d in group if (stage := d.tempo.reached(level))]
+    out = f"，{'中位 ' if len(when) > 1 else ''}{stage_at(median_low(when))} 升 {level}" if when else ""
+    return out + f"，一局搜 {median(d.tempo.rolled for d in group):g} 次"
 
 
 def _starts(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None) -> list[str]:
@@ -359,6 +418,7 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
         "label": d.label, "place": d.place, "comp": comp(d.comp), "hits": d.hits, "size": d.size, "settled": d.settled,
         "last": d.last, "augments": [{"id": a, "name": snap.name(a)} for a in d.augments], "turns": list(d.turns),
         "doubts": list(d.doubts), "unsure": list(d.unsure), "rounds": d.rounds,
+        "levels": dict(d.tempo.levels), "rolls": dict(d.tempo.rolls), "richest": list(d.tempo.richest or ()),
         "points": [{
             "stage": p.stage, "level": p.level, "gold": p.gold, "health": p.health,
             "built": [snap.name(i) for i in p.stock.built], "parts": [snap.name(i) for i in p.stock.parts],

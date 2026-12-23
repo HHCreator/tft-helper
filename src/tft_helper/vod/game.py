@@ -140,6 +140,13 @@ def position(stage: str) -> int:
     return b if a == 1 else 4 + (a - 2) * 7 + b
 
 
+def stage_at(place: int) -> str:
+    """position 反过来：第几回合 → “4-2”。"""
+    if place <= 4:
+        return f"1-{place}"
+    return f"{(place - 5) // 7 + 2}-{(place - 5) % 7 + 1}"
+
+
 # ---- 整理读数 ----------------------------------------------------------------
 
 

@@ -14,7 +14,7 @@ from vod_fake import FakeVideo, Painter, Script, en, item, pattern, table, units
 from tft_helper.vod import cli
 from tft_helper.vod import digest as D
 from tft_helper.vod import hud as H
-from tft_helper.vod.game import build
+from tft_helper.vod.game import build, position, stage_at
 from tft_helper.vod.hud import Hud
 from tft_helper.vod.icons import IconFiles
 from tft_helper.vod.reader import VERSION, Reading
@@ -82,8 +82,9 @@ def test_one_game_in_a_few_lines(game, zh, planner):
     assert [p.stage for p in d.points] == ["3-2", "3-5", "4-2", "5-1"]
     assert all(p.routes and p.pick for p in d.points) and all(len(p.routes) <= D.SHOWN_ROUTES for p in d.points)
     lines = D.text(d, zh).splitlines()
-    assert "第 2" in lines[0] and "古典乐 锤石" in lines[0] and "4-2 起" in lines[0] and len(lines) <= 8
-    assert "散件" in lines[1] and "内瑟斯 3" in lines[1] and "选路首选" in lines[1]
+    assert "第 2" in lines[0] and "古典乐 锤石" in lines[0] and "4-2 起" in lines[0] and len(lines) <= 9
+    assert lines[1].startswith("  节奏 4-2 升 8") and "最多有 50 金（4-2）" in lines[1]
+    assert "散件" in lines[2] and "内瑟斯 3" in lines[2] and "选路首选" in lines[2]
     assert len(D.line(d, zh)) < 100
     plain = json.loads(json.dumps(D.to_dict(d, zh), ensure_ascii=False))
     assert plain["comp"]["name"] == "古典乐 锤石" and plain["points"][0]["copies"]["内瑟斯"] == 3
@@ -100,6 +101,21 @@ def test_verdict_allows_a_route_that_is_as_good(game, zh, planner):
     assert point.verdict(ASHE) == "same" and point.verdict(QIYANA) == "near"
     assert D.Point("3-2", 6, 40, 80, D.Stock(), "", point.routes, ASHE, 4.4).verdict(DRAVEN) == "other"
     assert D.Point("3-2", 6, 40, 80, D.Stock(), "", point.routes, ASHE, None).verdict(THRESH) == "other"
+
+
+def test_tempo_says_when_it_levels_and_rolls(zh, table):
+    log = Log(zh, table)(0, stage="2-7", bar=True, level=5, health=[90, 2]).board(5, "Olaf Taric Nasus")
+    log.shop(1, "Nasus Ashe Olaf Taric Sett", 30)(40, stage="3-1")(80, stage="3-2")(90, level=6)
+    shops = ("Mel Ashe Olaf Taric Sett", "Jhin Galio Lulu Nasus Annie")
+    for k in range(5):                           # 82 秒是自动刷新，后面 4 次是花钱搜的
+        log.shop(82 + 4 * k, shops[k % 2], 40 - 2 * k)
+    game = build(log.rows, zh, table, 120.0)[0]
+    t = D.tempo(game)
+    assert t.levels == (("3-2", 6),) and t.reached(6) == "3-2" and t.reached(7) == ""      # 一开始就是 5 级，不知道哪回合升的
+    assert t.rolls == (("3-2", 4),) and t.richest == ("3-2", 40)
+    assert D.tempo_text(t) == "3-2 升 6，一共搜 4 次（3-2 4 次），最多有 40 金（3-2）"
+    assert D.tempo_text(D.Tempo()) == ""
+    assert [stage_at(position(s)) for s in ("1-1", "1-4", "2-1", "2-7", "3-1", "6-3")] == ["1-1", "1-4", "2-1", "2-7", "3-1", "6-3"]
 
 
 def test_doubts_name_the_rounds_that_do_not_add_up(zh, table):
@@ -122,7 +138,7 @@ def test_summary_lists_only_what_differs(zh, table, planner):
     digests = [D.digest(g, zh, planner, f"对局 {i}") for i, g in enumerate(games, 1)]
     said = D.summary(digests, zh, planner)
     assert said.startswith("3 局，平均第 3.00。定阵点 ") and "最后的阵容：" in said
-    assert "古典乐 锤石：2 局，平均第 4.00，4-2 起 2 局" in said and "主宰 艾希：1 局，平均第 1.00" in said
+    assert "古典乐 锤石：2 局，平均第 4.00，4-2 起 2 局，中位 4-2 升 8，一局搜 0 次" in said and "主宰 艾希：1 局，平均第 1.00" in said
     differing = [d for d in digests if any(p.verdict(d.comp) == "other" for p in d.points)]
     assert said.count("选路要") == len(differing) >= 1 and "选得不一样的局" in said
     assert "追二费的到定阵回合时，主 C 手里中位 0 张（1 局" in said

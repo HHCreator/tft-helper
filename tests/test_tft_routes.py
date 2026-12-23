@@ -21,7 +21,7 @@ import pytest  # noqa: E402
 from tft_fake import ASHE, DRAVEN, QIYANA, THRESH, details, fake, planner, snap  # noqa: E402,F401  （fixture）
 from tft_helper.data.metatft import MetaTftError  # noqa: E402
 from tft_helper.dev import routes, routes_load  # noqa: E402
-from tft_helper.dev.routes import Hand, Planner, hit_chance  # noqa: E402
+from tft_helper.dev.routes import Advice, Hand, Planner, hit_chance  # noqa: E402
 from tft_helper.kit import cli  # noqa: E402
 from tft_helper.kit.cache import CachingClient  # noqa: E402
 from tft_helper.kit.sites import SiteError  # noqa: E402
@@ -112,6 +112,19 @@ def test_too_few_copies_or_a_rival_make_it_switch(planner, name):
     assert good.pick.comp.id == DRAVEN and good.pick.crowd < 0
     assert few.pick.comp.id == THRESH and next(r for r in few.routes if r.comp.id == DRAVEN).cards > 0.5
     assert crowded.pick.comp.id == THRESH and next(r for r in crowded.routes if r.comp.id == DRAVEN).crowd > 0.3
+
+
+@pytest.mark.parametrize(("copies", "rivals", "why"), [(4, 3, "有人抢"), (0, 0, "牌不够")])
+def test_nothing_is_locked_when_every_route_is_bad(planner, name, copies, rivals, why):
+    draven = name["德莱文"]
+    now = hand(name, "无尽之刃", copies={draven: copies}, rivals={draven: rivals}, now=(3, 5))
+    bad = next(r for r in planner.advise(now).routes if r.comp.id == DRAVEN)
+    only = Advice((bad,), bad, ())                                # 能接这些装备的只剩这一条
+    assert bad.place > routes.MAX_AVG and only.lock is None and not only.worth
+    text = planner.headline(only, now)
+    assert "都不划算" in text and why in text and "先别锁，可以改看 古典乐 锤石" in text
+    early = Advice((bad,), replace(bad, ready=False), ())         # 还没到定阵的回合，不用说先别锁
+    assert "都不划算" in planner.headline(early, now) and "先别锁" not in planner.headline(early, now)
 
 
 def test_one_more_copy_is_expected_before_the_roll(planner, name):

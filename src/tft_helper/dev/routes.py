@@ -9,6 +9,7 @@
    （按商店各费概率、牌池、手里几张、别人拿走几张、一共看几次商店，一格一格算）。
 3. 同行的影响再乘一个校准系数：MetaTFT 实测的“同一个阵容撞车掉几名” ÷ 算出来的，按在几级大搜分开。
 4. 到了定阵的回合就锁：和第一名差 TIE 以内的里面，挑装备更合适的。过了定阵回合还没起步的阵容不再列。
+   剩下的路预计都比 MAX_AVG 差（牌不够，或者被抢光了）就不锁，说该换哪边。
 
 预计名次只用来排先后：追到三星的人本来就可能更顺，所以它偏乐观。
 """
@@ -210,9 +211,14 @@ class Advice:
     doubted: tuple[Comp, ...]        # 接得上、但两家网站的数据对不上，所以没列
 
     @property
+    def worth(self) -> bool:
+        """首选划不划算：手牌、同行算进去以后，预计名次比能列进来的最差的阵容还差，就不划算。"""
+        return self.pick is not None and self.pick.place <= MAX_AVG
+
+    @property
     def lock(self) -> Route | None:
-        """该锁的那条；还没到它定阵的回合时是 None。"""
-        return self.pick if self.pick is not None and self.pick.ready else None
+        """该锁的那条；还没到它定阵的回合，或者没有划算的路时是 None。"""
+        return self.pick if self.worth and self.pick.ready else None
 
     @property
     def units(self) -> tuple[KeyUnit, ...]:
@@ -415,11 +421,17 @@ class Planner:
             if not any(self.items(c, hand) for c in self.comps):
                 return "手里还没有能定方向的装备（肉装、重伤这些通用装备不算），先合过渡装保血。"
             return "没有强阵容接得上手里这些装备。"
-        text = (f"{round_text(pick.lock_at)} 到了，锁 {pick.comp.name}。" if pick.ready
-                else f"先按 {pick.comp.name} 走，{round_text(pick.lock_at)} 再定。")
-        spare = self.fallbacks(advice)
+        if advice.worth:
+            text = (f"{round_text(pick.lock_at)} 到了，锁 {pick.comp.name}。" if pick.ready
+                    else f"先按 {pick.comp.name} 走，{round_text(pick.lock_at)} 再定。")
+            spare, words = self.fallbacks(advice), "走不成就换"
+        else:
+            text = (f"接得上手里装备的路都不划算，最好的 {pick.comp.name} 也只有 {pick.place:.1f} 名"
+                    f"（{'有人抢' if pick.crowd > pick.cards else '牌不够'}）。")
+            spare = [c for _, c in self.switch_to(pick.comp)][:2]
+            words = ("先别锁，" if pick.ready else "") + "可以改看"
         if spare:
-            text += f"走不成就换 {'、'.join(c.name for c in spare)}。"
+            text += f"{words} {'、'.join(c.name for c in spare)}。"
         return text
 
     def switch_to(self, comp: Comp) -> list[tuple[float, Comp]]:
