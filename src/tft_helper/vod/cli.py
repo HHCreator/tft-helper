@@ -78,6 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help=f"另外出核对拼图：每个录像抽几个回合（默认 {SHEET_ROUNDS}），画面上的几小块和读数放一起，不含别人的名字")
     p.add_argument("--again", action="store_true", help="认过的录像也从头再认一遍（默认用存下来的读数）")
     p.add_argument("--summary", action="store_true", help="只汇总认过的录像，不认新的，也不重新出网页")
+    p.add_argument("--round", nargs="+", default=[], metavar="回合", help="只打印这几个回合的流水账，比如 --round 3-2 4-2")
     p.add_argument("--fresh", action="store_true", help="重新下载 MetaTFT 的名字和阵容，不用缓存")
     return p
 
@@ -352,6 +353,18 @@ def single(session: Session, path: Path, args: argparse.Namespace) -> list[Path]
     return [*out, saved_of(path, args)]
 
 
+def stories(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> None:
+    """只打印要看的那几回合。"""
+    from tft_helper.vod.detail import story
+
+    snap = session.snap("zh")
+    for path in paths:
+        readings, meta = readings_of(session, path, args)
+        games, digests = games_of(session, readings, meta, stem_of(path))
+        for game, d in zip(games, digests):
+            print("\n" + "\n".join([d.label, *(story(game, stage, readings, snap) for stage in args.round)]))
+
+
 def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> list[Path]:
     """一个个认，出错的跳过，每局只打一行；最后出一张汇总。随时可以按 Ctrl+C 停下，下次接着认。"""
     from tft_helper.vod import digest as D
@@ -416,6 +429,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise VideoError(f"这个文件夹里没有录像：{args.video[0]}")
         if args.out:
             args.out.mkdir(parents=True, exist_ok=True)
+        if args.round:
+            stories(session, paths, args)
+            return 0
         if args.check:
             out = [file for path in paths for file in check(session, path, args, args.out or path.parent)]
         elif len(paths) == 1 and not args.video[0].is_dir() and not args.summary:

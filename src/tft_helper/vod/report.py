@@ -327,7 +327,7 @@ padding:6px 10px;font-size:13px;box-shadow:0 4px 14px rgb(0 0 0/.18);display:non
 .new .name::after{content:"（新）";color:var(--soft)}
 .doubt .icon.champions{border-style:dashed;opacity:.75}.doubt .name::before{content:"？"}
 .left{margin-top:8px;opacity:.65}.left .icon.champions{width:30px;height:30px}.left .unit{width:46px}.left .label{align-self:center}
-.worn{width:62px;text-align:center}.worn .unit{width:62px}.worn .icon.items{width:19px;height:19px;margin:2px 1px 0}
+.worn{width:64px;text-align:center;line-height:1}.worn .unit{display:block;width:64px}.worn .icon.items{width:19px;height:19px;margin:3px 1px 0}
 .label{color:var(--soft);font-size:13px;margin-right:6px}
 .extra{margin-top:8px;font-size:14px}.extra .group{margin-right:16px;display:inline-block}.extra .icon{margin-right:4px}
 .like{margin-top:6px;font-size:13px;color:var(--soft)}.missing{color:var(--soft)}

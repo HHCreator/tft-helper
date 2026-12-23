@@ -14,6 +14,7 @@ from vod_fake import FakeVideo, Painter, Script, en, item, pattern, table, units
 from tft_helper.vod import cli
 from tft_helper.vod import digest as D
 from tft_helper.vod import hud as H
+from tft_helper.vod.detail import story
 from tft_helper.vod.game import build, position, stage_at
 from tft_helper.vod.hud import Hud
 from tft_helper.vod.icons import IconFiles
@@ -164,6 +165,33 @@ def test_doubts_name_the_rounds_that_do_not_add_up(zh, table):
     assert len(said) == 2 and said[-1] == "没看到最后第几名"
 
 
+# ---- 一回合的流水账 --------------------------------------------------------------
+
+
+def test_one_round_step_by_step(zh, table):
+    """升级、每批商店买了谁、装备、海克斯按先后写；没见格子变空、按金币推出来的写明白。"""
+    log = Log(zh, table)(0, stage="4-1", bar=True, level=7, health=[60, 4]).shop(1, "Ashe Olaf Sett Kennen Taric", 50)
+    log.board(5, "Olaf Taric Nasus Sett Kennen")(40, stage="4-2", bar=False)(40, choice={"kind": "augment", "cards": ["DA_BeltSmith1", "DA_ClearMind", "DA_TheTraitTree"]})
+    log(46, choice=None, bar=True).shop(46.5, "Mel Jhin Olaf Sett Nasus", 54).shop(50, "- Jhin Olaf Sett Nasus", 50)
+    log(52, level=8, gold=46)(53, items=bench("BFSword"))(54, augments=[["DA_ClearMind"]])
+    log.shop(60, "Thresh Ashe Taric Annie Lulu", 44).shop(64, "Galio KSante Vi Ashe Olaf", 38).board(66, "Mel Thresh Jhin Galio Nasus")
+    log.team(76, "Mel2 Jhin Nasus Galio")(80, stage="4-3")
+    (game,) = build(log.rows, zh, table, 100.0)
+    said = story(game, "4-2", log.rows, zh).splitlines()
+    assert said[0] == "4-2（0:40 起 40 秒）8 级 54 金 60 血"
+    assert said[1:7] == [
+        "  +0 秒 海克斯 腰带铁匠 / 清晰头脑 / 羁绊之树，选了 清晰头脑（想了 6 秒）".replace("腰带铁匠", zh.name("DA_BeltSmith1")).replace(
+            "清晰头脑", zh.name("DA_ClearMind")).replace("羁绊之树", zh.name("DA_TheTraitTree")),
+        "  +6 秒 自动刷新 梅尔、烬、奥拉夫、瑟提、内瑟斯｜买 梅尔｜剩 46 金",
+        "  +12 秒 升 8",
+        "  +13 秒 装备栏多了 暴风大剑",
+        "  +20 秒 搜牌 锤石、艾希、塔里克、安妮、璐璐｜买 锤石（按金币推的）｜剩 44 金",
+        "  +24 秒 搜牌 加里奥、奎桑提、蔚、艾希、奥拉夫｜剩 38 金",
+    ]
+    assert said[7].startswith("  棋盘 ") and "梅尔 2 星" in said[7] and said[-1] == "  伤害从高到低 梅尔、烬、内瑟斯、加里奥"
+    assert story(game, "5-5", log.rows, zh) == "5-5：没有这一回合"
+
+
 # ---- 很多局 --------------------------------------------------------------------
 
 
@@ -293,6 +321,13 @@ def test_old_readings_are_used_with_a_hint(folder, capsys):
     assert cli.main([str(place / "a.mp4")]) == 0
     assert asked == [] and "要重认加 --again" in capsys.readouterr().err
     assert cli.main([str(place / "a.mp4"), "--end", "2:00"]) == 0 and asked == ["a.mp4"]      # 要看的不是同一段
+
+
+def test_only_the_asked_rounds_are_printed(folder, capsys):
+    place, _ = folder
+    assert cli.main([str(place / "a.mp4"), "--round", "4-2", "9-9"]) == 0
+    said = capsys.readouterr().out
+    assert "4-2（" in said and "9-9：没有这一回合" in said and "3-3" not in said and not (place / "a.html").exists()
 
 
 def test_an_empty_folder_and_a_missing_file_say_so(folder, tmp_path, capsys):
