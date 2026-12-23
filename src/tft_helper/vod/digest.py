@@ -9,13 +9,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import mean, median, median_low
 from typing import Any, Iterable, Sequence
 
+from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.routes import LOCK, START, TIE, Hand, Planner, round_text
-from tft_helper.vod.game import Game, Round, likely_comp, position, stage_at, stage_key
+from tft_helper.dev.routes import LOCK, START, TIE, Advice, Hand, Planner, round_text, strong_comps
+from tft_helper.vod.game import Game, Round, likely_comp, position, same_line, stage_at, stage_key
 from tft_helper.vod.stock import Stock, stocks
 
 POINTS = tuple(round_text(start) for start, _ in LOCK.values())    # 3-2、3-5、4-2、5-1
@@ -41,17 +42,34 @@ class Point:
     like: str                                        # 这时棋盘最像哪个阵容（id）
     routes: tuple[tuple[str, float], ...] = ()       # 选路排的前几条：(阵容, 预计名次)
     pick: str = ""                                   # 选路的首选
-    went: float | None = None                        # 他最后走的阵容在选路里的预计名次；接不上装备时没有
+    went: float | None = None                        # 他最后走的那条路在选路里的预计名次；接不上装备时没有
+    verdict: str = ""                                # 选路和他：same 一样，near 差不多一样好，other 不一样；没法比是空
+    listed: bool = False                             # 他最后走的在不在选路的前几条（SHOWN_ROUTES）里
     top: str = ""                                    # 上回合打完时伤害最高的英雄
 
-    def verdict(self, final: str) -> str:
-        """same 选得一样，near 差不多一样好，other 不一样；没法比时是空。"""
-        if not self.pick or not final:
-            return ""
-        if self.pick == final:
-            return "same"
-        best = min(place for _, place in self.routes)
-        return "near" if self.went is not None and self.went <= best + TIE else "other"
+
+def judge(point: Point, advice: Advice, comp: Comp | None) -> Point:
+    """把选路给的建议写进定阵点，和他最后走的阵容 comp 比。"""
+    point = replace(point, routes=tuple((r.comp.id, round(r.place, 2)) for r in advice.routes[:SHOWN_ROUTES]),
+                    pick=advice.pick.comp.id if advice.pick else "")
+    if comp is None or advice.pick is None:
+        return point
+    k = next((k for k, r in enumerate(advice.routes) if same_line(r.comp, comp)), None)
+    went = None if k is None else advice.routes[k].place
+    if same_line(advice.pick.comp, comp):
+        verdict = "same"
+    else:
+        verdict = "near" if went is not None and went <= advice.routes[0].place + TIE else "other"
+    return replace(point, went=None if went is None else round(went, 2), verdict=verdict, listed=k is not None and k < SHOWN_ROUTES)
+
+
+def ladder(planner: Planner) -> list[Comp]:
+    """不看手里有什么，只按平均名次推荐的话是哪几条路：拿来比选路有没有用。同一条路只算一次。"""
+    out: list[Comp] = []
+    for comp in [c for _, c in strong_comps(planner)] or sorted(planner.comps, key=lambda c: c.avg):
+        if not any(same_line(comp, c) for c in out):
+            out.append(comp)
+    return out[:SHOWN_ROUTES]
 
 
 @dataclass(frozen=True)
@@ -143,6 +161,7 @@ class Digest:
     tempo: Tempo = Tempo()
     faces: tuple[int, int] = (0, 0)     # 自查：几回合在伤害统计里看到了自己的英雄，其中几回合和羁绊栏对得上
     final: tuple[tuple[str, int, tuple[str, ...]], ...] = ()     # 结算页上：(英雄, 几星, 带着什么)
+    ladder: bool = False                # 他最后走的在不在榜单前几名里
 
     @property
     def shaky(self) -> bool:
@@ -150,12 +169,13 @@ class Digest:
 
 
 def final_comp(game: Game, snap: Snapshot) -> tuple[str, int, int]:
-    """(最后的阵容, 对上几个, 场上几个)：从后往前找第一个像某个阵容的棋盘。棋盘没推出来时，用结算页上看到的那几个。"""
+    """(最后的阵容, 对上几个, 场上几个)：从后往前找第一个像某个阵容的棋盘，看装备最后给了谁。
+    棋盘没推出来时，用结算页上看到的那几个。"""
     boards = [r.board.units for r in reversed(game.rounds) if r.board]
     if game.rounds[-1].board is None and game.final:
         boards.insert(0, game.final)
     for units in boards:
-        comp, hits = likely_comp(units, snap)
+        comp, hits = likely_comp(units, snap, game.carriers)
         if comp:
             return comp, hits, len(units)
     return "", 0, 0
@@ -182,14 +202,11 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         before, top = top, next(iter(r.fought), "")
         if r.stage not in POINTS:
             continue
-        routes: tuple[tuple[str, float], ...] = ()
-        pick, went = "", None
+        point = Point(r.stage, r.level, r.gold_start, r.health, stock, r.comp, top=before)
         if planner is not None:
-            advice = planner.advise(Hand(Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage)))
-            routes = tuple((x.comp.id, round(x.place, 2)) for x in advice.routes[:SHOWN_ROUTES])
-            pick = advice.pick.comp.id if advice.pick else ""
-            went = next((round(x.place, 2) for x in advice.routes if x.comp.id == comp_id), None)
-        points.append(Point(r.stage, r.level, r.gold_start, r.health, stock, r.comp, routes, pick, went, before))
+            hand = Hand(Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage))
+            point = judge(point, planner.advise(hand), comp)
+        points.append(point)
     seen = [r.board for r in game.rounds if r.board and r.board.seen]
     return Digest(
         label, game.place or game.last_rank, comp_id, hits, size, settled_at(game.rounds, comp.units) if comp else "",
@@ -198,6 +215,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
         (len(seen), sum(b.agrees for b in seen)),
         tuple((u, game.final_stars.get(u, 1), game.final_worn.get(u, ())) for u in game.final),
+        planner is not None and comp is not None and any(same_line(c, comp) for c in ladder(planner)),
     )
 
 
@@ -254,9 +272,9 @@ def point_text(p: Point, final: str, snap: Snapshot) -> str:
     if not p.pick:
         return text + "｜选路：装备还定不了方向"
     routes = "、".join(f"{comp(i)} {place:.2f}" for i, place in p.routes)
-    verdict = {"same": "和他一样", "near": "他走的差不多一样好", "other": "和他不一样"}.get(p.verdict(final), "")
-    went = f"（他走的预计 {p.went:.2f}）" if p.went is not None and p.verdict(final) != "same" else ""
-    return f"{text}｜选路首选 {comp(p.pick)}：{routes}｜{verdict}{went}"
+    verdict = {"same": "和他一样", "near": "他走的差不多一样好", "other": "和他不一样"}.get(p.verdict, "")
+    went = f"（他走的预计 {p.went:.2f}）" if p.went is not None and p.verdict != "same" else ""
+    return f"{text}｜选路首选 {comp(p.pick)}：{routes}" + (f"｜{verdict}{went}" if verdict else "")
 
 
 def line(d: Digest, snap: Snapshot) -> str:
@@ -335,16 +353,17 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
     places = [d.place for d in digests if d.place]
     lines = [f"{len(digests)} 局" + (f"，平均第 {mean(places):.2f}" if places else "")]
 
-    found = [(d, p, p.verdict(d.comp)) for d in digests for p in d.points]
-    judged = [x for x in found if x[2]]
+    judged = [(d, p) for d in digests for p in d.points if p.verdict]
     if judged:
-        count = Counter(v for _, _, v in judged)
+        count = Counter(p.verdict for _, p in judged)
         lines[0] += f"。定阵点 {len(judged)} 个：和选路一样 {count['same']}，差不多 {count['near']}，不一样 {count['other']}"
+        lines.append(f"  他最后走的在选路前 {SHOWN_ROUTES} 条里：{sum(p.listed for _, p in judged)}/{len(judged)}；"
+                     f"不看手牌、直接推荐榜单前 {SHOWN_ROUTES} 名：{sum(d.ladder for d, _ in judged)}/{len(judged)}")
         for verdict, words in (("same", "选得一样的"), ("other", "选得不一样的")):
-            got = [d.place for d, _, v in judged if v == verdict and d.place]
+            got = [d.place for d, p in judged if p.verdict == verdict and d.place]
             if got:
                 lines.append(f"  {words}定阵点，最后平均第 {mean(got):.2f}（{len(got)} 个）")
-        other = [(d, [p for p in d.points if p.verdict(d.comp) == "other"]) for d in digests]
+        other = [(d, [p for p in d.points if p.verdict == "other"]) for d in digests]
         other = [(d, points) for d, points in other if points]
         if other:
             lines.append("选得不一样的局（写第一次不一样时手里有什么）：")
@@ -439,6 +458,6 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
             "built": [snap.name(i) for i in p.stock.built], "parts": [snap.name(i) for i in p.stock.parts],
             "copies": {snap.name(u): n for u, n in sorted(p.stock.copies.items(), key=lambda kv: -kv[1])},
             "top": snap.name(p.top) if p.top else None, "like": comp(p.like), "routes": [{"name": snap.comp(i).name, "place": place} for i, place in p.routes],
-            "pick": comp(p.pick), "went": p.went, "verdict": p.verdict(d.comp),
+            "pick": comp(p.pick), "went": p.went, "verdict": p.verdict, "listed": p.listed,
         } for p in d.points],
     }

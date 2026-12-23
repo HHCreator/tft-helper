@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
+from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -15,7 +18,7 @@ from tft_helper.vod import cli
 from tft_helper.vod import digest as D
 from tft_helper.vod import hud as H
 from tft_helper.vod.detail import story
-from tft_helper.vod.game import build, position, stage_at
+from tft_helper.vod.game import build, likely_comp, position, same_line, stage_at
 from tft_helper.vod.hud import Hud
 from tft_helper.vod.icons import IconFiles
 from tft_helper.vod.reader import VERSION, Reading
@@ -106,15 +109,33 @@ def test_the_tool_checks_itself_with_the_damage_numbers(zh, table):
 
 def test_without_route_data_the_digest_still_works(game, zh):
     d = D.digest(game, zh, None, "对局")
-    assert d.comp == THRESH and all(not p.routes and p.verdict(d.comp) == "" for p in d.points)
+    assert d.comp == THRESH and all(not p.routes and not p.verdict for p in d.points)
     assert "和选路一样" not in D.summary([d], zh)
 
 
-def test_verdict_allows_a_route_that_is_as_good(game, zh, planner):
-    point = D.Point("3-2", 6, 40, 80, D.Stock(), "", ((ASHE, 3.9), (QIYANA, 4.1), (DRAVEN, 4.4)), ASHE, 4.1)
-    assert point.verdict(ASHE) == "same" and point.verdict(QIYANA) == "near"
-    assert D.Point("3-2", 6, 40, 80, D.Stock(), "", point.routes, ASHE, 4.4).verdict(DRAVEN) == "other"
-    assert D.Point("3-2", 6, 40, 80, D.Stock(), "", point.routes, ASHE, None).verdict(THRESH) == "other"
+def test_verdict_allows_a_route_that_is_as_good(zh):
+    comps = {i: zh.comp(i) for i in (ASHE, QIYANA, DRAVEN, THRESH)}
+    routes = tuple(SimpleNamespace(comp=comps[i], place=place) for i, place in ((ASHE, 3.9), (QIYANA, 4.1), (DRAVEN, 4.4)))
+    advice = SimpleNamespace(routes=routes, pick=routes[0])
+    blank = D.Point("3-2", 6, 40, 80, D.Stock(), "")
+    found = {i: D.judge(blank, advice, comp) for i, comp in comps.items()}
+    assert {i: (p.verdict, p.went, p.listed) for i, p in found.items()} == {
+        ASHE: ("same", 3.9, True), QIYANA: ("near", 4.1, True), DRAVEN: ("other", 4.4, True), THRESH: ("other", None, False)}
+    twin = replace(comps[ASHE], id="另一个编号", units=comps[ASHE].units[:3])       # MetaTFT 把同一套牌拆成了两个
+    assert D.judge(blank, advice, twin).verdict == "same" and D.judge(blank, advice, None).verdict == ""
+
+
+def test_the_carry_decides_which_line_it_is(zh, table):
+    """前排和挂件都一样时，看装备给了谁：主 C 不在场上的阵容不算。"""
+    base = zh.comp(DRAVEN)
+    draven, *front = base.units
+    jhin = units("Jhin")[0]
+    other = replace(base, id="别的", units=(jhin, *front), carries=(jhin,), name_ids=("DA_X", jhin))
+    both = replace(zh, comps=[*zh.comps, other])
+    assert likely_comp([jhin, *front], both)[0] == "别的" and likely_comp(front, both) == ("", 0)
+    assert likely_comp([draven, jhin, *front], both, [draven])[0] == DRAVEN
+    assert likely_comp([draven, jhin, *front], both, [jhin])[0] == "别的"
+    assert not same_line(base, other) and same_line(base, replace(base, id="2", units=base.units[:5]))
 
 
 def test_tempo_says_when_it_levels_and_rolls(zh, table):
@@ -202,9 +223,11 @@ def test_summary_lists_only_what_differs(zh, table, planner):
     said = D.summary(digests, zh, planner)
     assert said.startswith("3 局，平均第 3.00。定阵点 ") and "最后的阵容：" in said
     assert "古典乐 锤石：2 局，平均第 4.00，4-2 起 2 局，中位 4-2 升 8，一局搜 0 次" in said and "主宰 艾希：1 局，平均第 1.00" in said
-    differing = [d for d in digests if any(p.verdict(d.comp) == "other" for p in d.points)]
+    differing = [d for d in digests if any(p.verdict == "other" for p in d.points)]
     assert said.count("选路要") == len(differing) >= 1 and "选得不一样的局" in said
     assert "追二费的到定阵回合时，主 C 手里中位 0 张（1 局" in said
+    listed, ladder = (int(n) for n in re.search(r"选路前 3 条里：(\d+)/12；.*榜单前 3 名：(\d+)/12", said).groups())
+    assert listed == sum(p.listed for d in digests for p in d.points) and ladder == 12      # 小份数据里最强的三条就有这两套
     assert D.summary([], zh) == "还没有认过的局。"
     assert "还有 1 局没列" in D.summary(digests, zh, planner, most=len(differing) - 1)
 

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Any, Collection, Iterable, Sequence
 
+from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod.board import BoardGuess, Clue, TraitCount, TraitPanel, TraitTable, solve_game
 from tft_helper.vod.reader import Reading
@@ -29,6 +30,8 @@ MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
 COMP_LIKENESS = 0.5
+CARRY_COUNTS = 0.3            # 装备、伤害都在它的主 C、主坦身上时，像的程度多算这么多
+SAME_LINE = 0.65              # 主 C 一样、英雄重合到这个程度的两个阵容算同一条路
 ROLL_COST = 2
 
 
@@ -126,6 +129,12 @@ class Game:
     final_stars: dict[str, int] = field(default_factory=dict)
     final_worn: dict[str, tuple[str, ...]] = field(default_factory=dict)      # 他们各带着什么
     final_items: tuple[str, ...] = ()            # 结算页上看到的全部装备，头像没认出来的也算
+
+    @property
+    def carriers(self) -> tuple[str, ...]:
+        """最后装备给了谁：结算页上带两件以上的。没看到结算页时，算最后一次伤害最高的那个。"""
+        loaded = tuple(u for u in self.final if len(self.final_worn.get(u, ())) >= 2)
+        return loaded or next((tuple(r.fought)[:1] for r in reversed(self.rounds) if r.fought), ())
 
     @property
     def t0(self) -> float:
@@ -475,17 +484,34 @@ def _together(a: TraitPanel, b: TraitPanel) -> TraitPanel | None:
     return TraitPanel(tuple(rows), a.hidden, a.missing)
 
 
-def likely_comp(units: Iterable[str], snap: Snapshot) -> tuple[str, int]:
-    """场上这些英雄最像 MetaTFT 的哪个阵容，有几个对得上。都不像时返回 ("", 0)。"""
-    board = set(units)
+def likely_comp(units: Iterable[str], snap: Snapshot, core: Iterable[str] = ()) -> tuple[str, int]:
+    """场上这些英雄最像 MetaTFT 的哪个阵容，有几个对得上。都不像时返回 ("", 0)。
+
+    core：装备最多、伤害最高的英雄。前排和凑羁绊的常常好几个阵容都一样，差别在谁是主 C：
+    主 C 不在场上的阵容不算，装备、伤害在它的主 C 和主坦身上的优先。"""
+    board, core = set(units), set(core)
     best: tuple[float, int, str] = (0.0, 0, "")
     if len(board) < MIN_FOR_COMP:
         return "", 0
     for comp in snap.visible_comps():
         hits = len(board & set(comp.units))
         score = 0.6 * hits / len(board) + 0.4 * hits / max(1, len(set(comp.units)))
+        if score < COMP_LIKENESS or comp.units[0] not in board:
+            continue
+        if core:
+            score += CARRY_COUNTS * len(core & set(comp.carries)) / len(core)
         best = max(best, (round(score, 4), hits, comp.id))
-    return (best[2], best[1]) if best[0] >= COMP_LIKENESS else ("", 0)
+    return best[2], best[1]
+
+
+def same_line(a: Comp, b: Comp) -> bool:
+    """是不是同一条路：主 C 一样，而且名字里的羁绊一样，或者大部分英雄一样。同一套牌 MetaTFT 常常拆成好几个阵容。"""
+    if a.id == b.id:
+        return True
+    if a.units[0] != b.units[0]:
+        return False
+    one, two = set(a.units), set(b.units)
+    return bool((set(a.name_ids) - one) & (set(b.name_ids) - two)) or len(one & two) >= SAME_LINE * min(len(one), len(two))
 
 
 def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: float) -> list[Game]:
@@ -621,7 +647,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
             r.entered = tuple(u for u in guess.units if u not in previous.units)
             r.left = tuple(u for u in previous.units if u not in guess.units)
             r.turn = max(len(r.entered), len(r.left)) >= MIN_TURN and len(previous.units) >= MIN_TURN
-        r.comp, r.comp_hits = likely_comp(guess.units, snap)
+        r.comp, r.comp_hits = likely_comp(guess.units, snap, tuple(r.fought)[:1])
         previous = guess
     _settle_maybe(rounds, events)
     _settle_stars(rounds)

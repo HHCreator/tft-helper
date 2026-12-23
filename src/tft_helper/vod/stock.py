@@ -24,13 +24,14 @@ from tft_helper.vod.game import Game, ItemEvent, stage_key
 REFORGER, REMOVER = "reforger", "remover"
 TOOL_TIME = 3.0               # 用了重铸器、拆卸器以后这么多秒内回到装备栏的，就是换来的、拆下来的
 WHOLE = ("craftable", "emblem", "artifact", "radiant")
+KEPT = 2                      # 看不到他卖牌：过了这么多回合没上场、没再买，以后也一直没有的，就当卖了
 
 
 @dataclass(frozen=True)
 class Stock:
     built: tuple[str, ...] = ()          # 合好的装备（装备栏里的和英雄身上的）
     parts: tuple[str, ...] = ()          # 还没合的散件（同上）
-    copies: Mapping[str, int] = field(default_factory=dict)    # 英雄 → 手里几张：买过的，再照看到的星级改；没见他买过、但在场上的算 1 张
+    copies: Mapping[str, int] = field(default_factory=dict)    # 英雄 → 手里几张：买过的，再照看到的星级改；没见他买过、但在场上的算 1 张；多半卖了的不算
     coming: tuple[str, ...] = ()         # 这回合里新得到的装备（拆下来的、合成的、重铸换来的不算）
 
 
@@ -218,11 +219,14 @@ def stocks(game: Game, snap: Snapshot) -> list[Stock]:
                     ledger.see(r.stage, piece.item)
     ledger.finish(game.final_items)
 
+    last: dict[str, int] = {}                    # 英雄 → 最后一次上场或者买它是第几回合
+    for k, r in enumerate(game.rounds):
+        last.update(dict.fromkeys((*(r.board.units if r.board else ()), *r.fought, *(e.unit for e in r.bought)), k))
     copies: Counter[str] = Counter()
     out: list[Stock] = []
     board: tuple[str, ...] = ()
     for k, r in enumerate(game.rounds):
-        seen = {u: max(copies[u], 1) for u in {*copies, *board}}
+        seen = {u: max(copies[u], 1) for u in {*copies, *board} if last[u] >= k - KEPT}
         until = game.rounds[k + 1].t0 if k + 1 < len(game.rounds) else math.inf
         coming = tuple(p.item for p in ledger.pieces if p.new and r.t0 <= p.t0 < until and p.item in ledger.whole | ledger.single)
         out.append(Stock(*ledger.held(r.t0), seen, coming))

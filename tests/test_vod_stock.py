@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from vod_fake import item, zh  # noqa: F401 — fixture
-from tft_helper.vod.game import Game, Round, item_events
+from vod_fake import item, units, zh  # noqa: F401 — fixture
+from tft_helper.vod.game import Game, Round, ShopEvent, item_events
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.stock import stocks
 
@@ -96,3 +96,17 @@ def test_a_component_from_the_carousel_is_new_once(held):
     bars = (1, "BFSword"), (10, "")
     found = held(*bars, (270, "BFSword"), (275, ""), (285, "BFSword"))
     assert found["3-4"][2] == "BFSword" and found["3-5"][1:] == ("BFSword BFSword", "")
+
+
+def test_cards_not_used_for_a_while_were_sold(zh):
+    """2-5 买的三张奥拉夫以后再没上过场，过两回合就不算在手里了；内瑟斯 3-3 又上场，一直算。"""
+    def buys(t: float, names: str) -> list[ShopEvent]:
+        return [ShopEvent(t, "buy", u) for u in units(names)]
+
+    rounds = [Round(s, 40.0 * k, 40.0 * k + 40) for k, s in enumerate(STAGES)]
+    rounds[0].bought = buys(5, "Olaf Olaf Olaf Nasus Nasus")
+    rounds[0].fought = dict.fromkeys(units("Olaf Nasus"), 1)
+    rounds[5].fought = {units("Nasus")[0]: 1}
+    olaf, nasus = units("Olaf Nasus")
+    found = [(s.copies.get(olaf, 0), s.copies.get(nasus, 0)) for s in stocks(Game(rounds), zh)]
+    assert found == [(0, 0), (3, 2), (3, 2), (0, 2), (0, 2), (0, 2), (0, 2), (0, 2)]
