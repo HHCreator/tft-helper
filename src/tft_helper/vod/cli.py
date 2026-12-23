@@ -254,7 +254,8 @@ def write_games(session: Session, games: Sequence[Any], digests: Sequence[Any], 
         path = folder / f"{stem}{'' if len(games) == 1 else f'_第{i}局'}.html"
         unsure = ["棋盘没把握的回合：" + "、".join(d.unsure)] if d.unsure else []
         path.write_text(render(game, snap, title=d.label, icon=session.files.png, doubts=[*d.doubts, *unsure],
-                               points=[D.point_text(p, d.comp, snap) for p in d.points]), encoding="utf-8")
+                               points=[D.point_text(p, d.comp, snap) for p in d.points],
+                               why={t.stage: D.why_text(t, snap) for t in d.turns}), encoding="utf-8")
         out.append(path)
     data = {"video": meta.get("video", ""), "patch": meta.get("patch", ""), "version": meta.get("version", 1),
             "games": [{**to_dict(g, snap), "digest": D.to_dict(d, snap)} for g, d in zip(games, digests)]}

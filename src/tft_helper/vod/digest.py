@@ -1,7 +1,8 @@
 """一局压成几行，很多局汇总成一张表。分析大量录像时先看这些，有疑问的回合再去看画面。
 
 每局只留四个定阵点（3-2、3-5、4-2、5-1）：这回合开始时手里有什么装备、几张牌，选路的思路（dev/routes.py）会选哪条，
-他最后走了哪条。选得一样的只计数，不一样的才列出来。另外写上名次、哪回合升几级、搜了几次牌、从哪一回合起定下最后的阵容，
+他最后走了哪条。选得一样的只计数，不一样的才列出来。另外写上名次、哪回合升几级、搜了几次牌、从哪一回合起定下最后的阵容；
+每次大变阵从什么换成什么、换之前刚升级、刚选海克斯、刚得到装备还是刚凑够两星；
 和程序自己查出来的疑点（回合缺了、血量变多……）、哪些回合的棋盘没把握：这些多的局先别拿来下结论。
 """
 
@@ -34,6 +35,7 @@ class Stock:
     built: tuple[str, ...] = ()          # 合好的装备（装备栏里的和英雄身上的）
     parts: tuple[str, ...] = ()          # 还没合的散件
     copies: Mapping[str, int] = field(default_factory=dict)    # 英雄 → 买过几张；没见他买过、但在场上的算 1 张
+    coming: tuple[str, ...] = ()         # 这回合里新得到的装备（拆下来的、重铸换来的不算）
 
 
 class _Items:
@@ -49,6 +51,7 @@ class _Items:
         self.bench: Counter[str] = Counter()
         self.worn: list[str] = []         # 英雄身上的成装，后带的在后面
         self.loose: list[str] = []        # 英雄身上还差一半的散件
+        self.coming: list[str] = []       # 新得到的
         self._reforged = float("-inf")
 
     @property
@@ -87,6 +90,8 @@ class _Items:
             held.pop()                    # 重铸出来的，换掉了原来那件
         elif e.item in held and (held is self.worn or together > 1):
             held.remove(e.item)
+        else:
+            self.coming.append(e.item)
 
 
 def stocks(game: Game, snap: Snapshot) -> list[Stock]:
@@ -97,10 +102,11 @@ def stocks(game: Game, snap: Snapshot) -> list[Stock]:
     board: tuple[str, ...] = ()
     for r in game.rounds:
         seen = {u: max(copies[u], 1) for u in {*copies, *board}}
-        out.append(Stock(tuple(sorted(items.built)), tuple(sorted(items.parts)), seen))
+        built, parts, items.coming = tuple(sorted(items.built)), tuple(sorted(items.parts)), []
         gained = Counter(e.t for e in r.items if e.kind == "gain")
         for e in r.items:
             items.add(e, gained[e.t])
+        out.append(Stock(built, parts, seen, tuple(items.coming)))
         copies.update(e.unit for e in r.bought)
         board = r.board.units if r.board else board
     return out
@@ -163,6 +169,49 @@ def tempo(game: Game) -> Tempo:
 
 
 @dataclass(frozen=True)
+class Turn:
+    """一次大变阵：从什么换成什么，换之前刚发生了什么（这回合和上一回合里）。"""
+
+    stage: str
+    level: int | None
+    gold: int | None
+    health: int | None
+    before: str                         # 换之前最像哪个阵容（id），没成型是空
+    after: str
+    entered: tuple[str, ...]
+    left: tuple[str, ...]
+    leveled: bool                       # 这回合升级了
+    augments: tuple[str, ...]           # 刚选的海克斯
+    items: tuple[str, ...]              # 刚得到的装备
+    ready: tuple[str, ...]              # 新上场的里面已经够两星的
+
+    @property
+    def reasons(self) -> tuple[str, ...]:
+        """换之前刚发生的事，汇总时计数用。"""
+        found = (("升级", self.leveled), ("刚选完海克斯", self.augments), ("刚得到装备", self.items), ("新上场的够两星", self.ready))
+        return tuple(name for name, yes in found if yes)
+
+
+def big_turns(game: Game, held: Sequence[Stock]) -> tuple[Turn, ...]:
+    out = []
+    like = ""                 # 上一个推出来的棋盘最像哪个阵容
+    for k, r in enumerate(game.rounds):
+        if r.turn:
+            recent = {x.stage for x in game.rounds[max(0, k - 1):k + 1]}
+            copies = held[k + 1].copies if k + 1 < len(held) else held[k].copies
+            out.append(Turn(
+                r.stage, r.level, r.gold_start, r.health, like, r.comp, r.entered, r.left,
+                leveled=k > 0 and None not in (r.level, game.rounds[k - 1].level) and r.level > game.rounds[k - 1].level,
+                augments=tuple(p.picked for p in game.picks if p.kind == "augment" and p.picked and p.stage in recent),
+                items=tuple(i for s in held[max(0, k - 1):k + 1] for i in s.coming),
+                ready=tuple(u for u in r.entered if copies.get(u, 0) >= 3),
+            ))
+        if r.board is not None:
+            like = r.comp
+    return tuple(out)
+
+
+@dataclass(frozen=True)
 class Digest:
     label: str
     place: int | None                   # 最后第几
@@ -173,7 +222,7 @@ class Digest:
     last: str                           # 最后一回合
     augments: tuple[str, ...]
     points: tuple[Point, ...]
-    turns: tuple[str, ...]              # 大变阵的回合
+    turns: tuple[Turn, ...]             # 每次大变阵
     doubts: tuple[str, ...]             # 前后对不上的地方：“回合 原因”
     unsure: tuple[str, ...]             # 棋盘没推出来、没推全、或者有两个以上英雄拿不准的回合
     rounds: int                         # 一共几回合
@@ -212,8 +261,8 @@ def settled_at(rounds: Sequence[Round], units: Iterable[str]) -> str:
 def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: str = "") -> Digest:
     comp_id, hits, size = final_comp(game, snap)
     comp = snap.comp(comp_id) if comp_id else None
-    points = []
-    for r, stock in zip(game.rounds, stocks(game, snap)):
+    points, held = [], stocks(game, snap)
+    for r, stock in zip(game.rounds, held):
         if r.stage not in POINTS:
             continue
         routes: tuple[tuple[str, float], ...] = ()
@@ -227,7 +276,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
     return Digest(
         label, game.place or game.last_rank, comp_id, hits, size, settled_at(game.rounds, comp.units) if comp else "",
         game.rounds[-1].stage,
-        game.augments, tuple(points), tuple(r.stage for r in game.rounds if r.turn), tuple(doubts(game)),
+        game.augments, tuple(points), big_turns(game, held), tuple(doubts(game)),
         tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
     )
 
@@ -312,6 +361,27 @@ def tempo_text(t: Tempo) -> str:
     return "，".join(x for x in parts if x)
 
 
+def why_text(t: Turn, snap: Snapshot) -> str:
+    """换之前刚发生了什么。"""
+    parts = [f"升 {t.level}"] if t.leveled else []
+    if t.augments:
+        parts.append("选了 " + "、".join(map(snap.name, t.augments)))
+    if t.items:
+        parts.append("得到 " + "、".join(map(snap.name, t.items)))
+    if t.ready:
+        parts.append("、".join(map(snap.short_name, t.ready)) + " 够两星")
+    return "，".join(parts)
+
+
+def turn_text(t: Turn, snap: Snapshot) -> str:
+    """一次大变阵一行。"""
+    comp = lambda i: snap.comp(i).name if i and snap.comp(i) else "没成型"  # noqa: E731
+    kind = comp(t.after) if t.before == t.after else f"{comp(t.before)} → {comp(t.after)}"
+    moves = "，".join(f"{word} {'、'.join(map(snap.short_name, who))}" for word, who in (("上", t.entered), ("下", t.left)) if who)
+    return (f"{t.stage} 大变阵 {kind}（{t.level or '?'} 级 {'?' if t.gold is None else t.gold} 金 {'?' if t.health is None else t.health} 血）"
+            f"{moves}｜{why_text(t, snap) or '前后没看到升级、海克斯、装备或者两星'}")
+
+
 def text(d: Digest, snap: Snapshot) -> str:
     """一局几行。"""
     lines = [line(d, snap)]
@@ -320,8 +390,7 @@ def text(d: Digest, snap: Snapshot) -> str:
     if tempo_text(d.tempo):
         lines.append("  节奏 " + tempo_text(d.tempo))
     lines += ["  " + point_text(p, d.comp, snap) for p in d.points]
-    if d.turns:
-        lines.append("  大变阵 " + "、".join(d.turns))
+    lines += ["  " + turn_text(t, snap) for t in d.turns]
     if d.doubts:
         lines.append("  疑点 " + "；".join(d.doubts))
     if d.unsure:
@@ -373,12 +442,24 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
         lines.append(f"  {comp(comp_id)}：{len(group)} 局" + (f"，平均第 {mean(got):.2f}" if got else "")
                      + (f"，{'、'.join(f'{s} 起 {n} 局' if n > 1 else f'{s} 起' for s, n in since.most_common(3))}" if since else "")
                      + _pace(group, snap, planner))
-    lines += _starts(digests, snap, planner)
+    lines += _starts(digests, snap, planner) + _reasons(digests)
     bad = [d for d in digests if d.shaky]
     if bad:
         lines.append(f"没看清的地方多、先别拿来下结论的 {len(bad)} 局：" + "、".join(
             f"{d.label}（疑点 {len(d.doubts)} 处，{d.rounds} 回合里 {len(d.unsure)} 回合棋盘没把握）" for d in bad))
     return "\n".join(lines)
+
+
+def _reasons(digests: Sequence[Digest]) -> list[str]:
+    """大变阵都在什么时候、换之前刚发生了什么。一次可以有好几样。"""
+    turns = [t for d in digests for t in d.turns]
+    if not turns:
+        return []
+    why = Counter(name for t in turns for name in t.reasons)
+    none = sum(not t.reasons for t in turns)
+    when = Counter(t.stage for t in turns).most_common(4)
+    return [f"大变阵 {len(turns)} 次：" + "，".join([f"{name} {n} 次" for name, n in why.most_common()] + ([f"都没看到 {none} 次"] if none else []))
+            + "；回合 " + "、".join(f"{stage} {n} 次" for stage, n in when)]
 
 
 def _pace(group: Sequence[Digest], snap: Snapshot, planner: Planner | None) -> str:
@@ -416,7 +497,12 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
     comp = lambda i: {"id": i, "name": snap.comp(i).name} if i and snap.comp(i) else None  # noqa: E731
     return {
         "label": d.label, "place": d.place, "comp": comp(d.comp), "hits": d.hits, "size": d.size, "settled": d.settled,
-        "last": d.last, "augments": [{"id": a, "name": snap.name(a)} for a in d.augments], "turns": list(d.turns),
+        "last": d.last, "augments": [{"id": a, "name": snap.name(a)} for a in d.augments],
+        "turns": [{
+            "stage": t.stage, "level": t.level, "gold": t.gold, "health": t.health, "before": comp(t.before), "after": comp(t.after),
+            "entered": [snap.name(u) for u in t.entered], "left": [snap.name(u) for u in t.left], "why": why_text(t, snap),
+            "reasons": list(t.reasons),
+        } for t in d.turns],
         "doubts": list(d.doubts), "unsure": list(d.unsure), "rounds": d.rounds,
         "levels": dict(d.tempo.levels), "rolls": dict(d.tempo.rolls), "richest": list(d.tempo.richest or ()),
         "points": [{

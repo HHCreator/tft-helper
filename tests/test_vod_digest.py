@@ -118,6 +118,28 @@ def test_tempo_says_when_it_levels_and_rolls(zh, table):
     assert [stage_at(position(s)) for s in ("1-1", "1-4", "2-1", "2-7", "3-1", "6-3")] == ["1-1", "1-4", "2-1", "2-7", "3-1", "6-3"]
 
 
+def test_a_big_change_says_what_just_happened(game, zh, table):
+    """4-2 升 8 换成最后的阵容；3-2 那回合得到的装备离得远，不算。"""
+    d = D.digest(game, zh, None, "对局")
+    (turn,) = d.turns
+    assert (turn.stage, turn.level, turn.after) == ("4-2", 8, THRESH) and turn.leveled and turn.items == ()
+    assert set(turn.entered) >= set(units("Mel Jhin Galio")) and "升级" in turn.reasons
+    said = D.turn_text(turn, zh)
+    assert said.startswith("4-2 大变阵 ") and "→ 古典乐 锤石（8 级 50 金 76 血）上 " in said and said.endswith("｜升 8")
+    assert "  " + said in D.text(d, zh).splitlines()
+    assert "大变阵 1 次：升级 1 次；回合 4-2 1 次" in D.summary([d], zh)
+
+    log = Log(zh, table)(0, stage="3-1", bar=True, level=6, health=[90, 2]).board(5, "Olaf Taric Nasus Sett Kennen")
+    for k in range(3):
+        log.shop(1 + 3 * k, " ".join(["-"] * k + ["Jhin"] * (3 - k) + ["Ashe", "Olaf"]), 50 - 4 * k)
+    log.shop(10, "- - - Ashe Olaf", 38)(20, items=bench("BFSword"))
+    log(40, stage="3-2")(41, choice=None).board(45, "Thresh Mel Jhin Galio KSante Taric")(80, stage="3-3")
+    (turn,) = D.digest(build(log.rows, zh, table, 120.0)[0], zh).turns
+    assert turn.stage == "3-2" and not turn.leveled and turn.items == (SWORD,) and turn.ready == tuple(units("Jhin"))
+    assert D.why_text(turn, zh) == f"得到 {zh.name(SWORD)}，{zh.short_name(units('Jhin')[0])} 够两星"
+    assert D.turn_text(D.Turn("3-2", None, None, None, "", "", (), (), False, (), (), ()), zh).endswith("没看到升级、海克斯、装备或者两星")
+
+
 def test_doubts_name_the_rounds_that_do_not_add_up(zh, table):
     log = Log(zh, table)(0, stage="2-1", bar=True, level=4, health=[90, 2]).board(5, "Olaf Taric Nasus")
     log(40, stage="2-3", health=[95, 2], level=6)(80, stage="2-4")(81, traits={"rows": [], "hidden": 0, "missing": 9})

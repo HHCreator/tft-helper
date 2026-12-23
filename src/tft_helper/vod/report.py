@@ -11,7 +11,7 @@ import math
 from collections import Counter
 from html import escape
 from io import BytesIO
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 from PIL import Image, ImageChops
 
@@ -46,9 +46,10 @@ def tinted(png: bytes, color: tuple[int, int, int]) -> bytes:
 
 
 class _Page:
-    def __init__(self, game: Game, snap: Snapshot, icon: IconSource | None) -> None:
+    def __init__(self, game: Game, snap: Snapshot, icon: IconSource | None, why: Mapping[str, str]) -> None:
         self.game = game
         self.snap = snap
+        self.why = why
         self._icon = icon
         self._classes: dict[tuple[str, str], str | None] = {}
         self.css: list[str] = []
@@ -189,11 +190,13 @@ class _Page:
                          + escape("、".join(self.snap.name(t) for t in r.board.emblems)) + "</span>")
         comp = self.snap.comp(r.comp) if r.comp else None
         like = f'<p class="like">像 {escape(comp.name)}，对上 {r.comp_hits} 个</p>' if comp and r.board else ""
+        why = self.why.get(r.stage, "")
+        tag = f'<p class="turn-tag">大变阵{escape(f"：{why}") if why else ""}</p>' if r.turn else ""
         quiet = not (r.entered or r.left or r.items or r.turn)
         return (f'<article class="round{" turn" if r.turn else ""}" data-quiet="{int(quiet)}" id="r{r.stage}">'
                 f'<header><h3>{r.stage}</h3><p class="when">{clock(r.t0)}</p>'
                 f'<p>{"<br>".join(escape(f) for f in facts if f)}</p></header>'
-                f'<div class="body">{"<p class=turn-tag>大变阵</p>" if r.turn else ""}{board}'
+                f'<div class="body">{tag}{board}'
                 f'<div class="extra">{"".join(extra)}</div>{like}</div></article>')
 
     def rows(self) -> str:
@@ -340,9 +343,9 @@ charts.addEventListener('blur',()=>show(-1))}
 
 
 def render(game: Game, snap: Snapshot, *, title: str, icon: IconSource | None = None, note: str = "",
-           points: Sequence[str] = (), doubts: Sequence[str] = ()) -> str:
-    """points：每个定阵点一句话；doubts：没看清、对不上的地方（都来自 digest.py）。"""
-    page = _Page(game, snap, icon)
+           points: Sequence[str] = (), doubts: Sequence[str] = (), why: Mapping[str, str] | None = None) -> str:
+    """points：每个定阵点一句话；doubts：没看清、对不上的地方；why：大变阵的回合 → 换之前刚发生了什么（都来自 digest.py）。"""
+    page = _Page(game, snap, icon, why or {})
     items = lambda lines: "".join(f"<li>{escape(x)}</li>" for x in lines)  # noqa: E731
     rounds = game.rounds
     charts = "".join((
