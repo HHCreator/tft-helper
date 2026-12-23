@@ -255,13 +255,28 @@ def _load(s: Snapshot, fresh: bool) -> tuple[StatSite | None, tuple[Guide, ...] 
             return None
 
     try:
-        group, ranks = rank_group(s.ranks_used or s.ranks)
         number = re.search(r"\d+", s.tft_set)
-        site = attempt(lambda: parse_tactics(client.tactics(group), ranks, s))
+        site = attempt(lambda: _tactics(client, s))
         found = attempt(lambda: parse_academy(client.academy(int(number.group()) if number else 0), s))
         return site, found, problems
     finally:
         client.close()
+
+
+def _tactics(client: SiteClient, s: Snapshot) -> StatSite:
+    group, ranks = rank_group(s.ranks_used or s.ranks)
+    return parse_tactics(client.tactics(group), ranks, s)
+
+
+def place_gaps(s: Snapshot, fresh: bool = False) -> dict[str, float]:
+    """阵容 id → tactics.tools 的平均名次减 MetaTFT 的，只有两家都有的阵容（开发者功能“选路”用）。连不上时抛 SiteError。"""
+    client = SiteClient(fresh=fresh)
+    try:
+        site = _tactics(client, s)
+    finally:
+        client.close()
+    comps = {c.id: c for c in s.comps}
+    return {comp_id: stat.avg - comps[comp_id].avg for comp_id, stat in pair_stats(s.comps, site.comps).items()}
 
 
 def _metatft_levels(kit: Kit, comp: Comp) -> dict[int, tuple[float, float]]:

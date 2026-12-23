@@ -62,12 +62,12 @@ def bring_to_front(window: Overlay) -> None:
 
 
 def load_dev(argv: list[str]) -> object | None:
-    """开发者功能（认装备推荐阵容）：只有从源码运行、加了 --dev 或者设置了环境变量 TFT_HELPER_DEV=1 才打开。
+    """开发者功能（认装备、选路）：只有从源码运行、加了 --dev 或者设置了环境变量 TFT_HELPER_DEV=1 才打开。
     公开发布的 exe 里没有 tft_helper.dev 这个包（见 packaging/TftHelper.spec），这里返回 None。"""
     if "--dev" not in argv and os.environ.get("TFT_HELPER_DEV") != "1":
         return None
     try:
-        from tft_helper.dev import DevFeatures
+        from tft_helper.dev.features import DevFeatures
     except ImportError:
         return None
     return DevFeatures

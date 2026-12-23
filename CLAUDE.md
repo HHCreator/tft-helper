@@ -16,6 +16,7 @@ python3 tools/mtft.py comp 锤石 --detail             # 一个阵容：出装�
 python3 tools/mtft.py comps --rank 大师以上          # 换段位（默认 铂金+，和网页一样；只影响阵容统计）
 python3 tools/mtft.py unit 烬 / item 无尽之刃 / aug 闪若金鳞 / augs --tier S / craft 暴风大剑 拳套
 python3 tools/mtft.py check / check 锤石             # 和 tactics.tools、TFT Academy 互相核对阵容强弱；看一个阵容差在哪
+python3 tools/mtft.py route 羊刀 无尽 --have 德莱文=3 --round 3-5    # 选路：按装备、几张牌、几家在抢排几条路；--cards 路线卡，见 docs/ROUTES.md
 python3 tools/mtft.py find 纹章 / raw comps_data --pick results.data.tft_set   # 其他任何数据
 ```
 
@@ -52,6 +53,6 @@ Windows 才能跑的部分（截图、卸载脚本、打包）在 GitHub Actions
 Riot 的 TFT 政策不允许对局中的应用根据玩家当前的对局状态给建议，也不允许局内显示海克斯胜率、平均名次。所以：
 
 - 局内认海克斯（`vision/`、`ui/badges.py`、`ui/live.py`）只显示 MetaTFT 的强度档；
-- 认装备推荐阵容在 `src/tft_helper/dev/`，只有 `--dev` 或 `TFT_HELPER_DEV=1` 时加载，`packaging/TftHelper.spec` 不打包它，
+- 认装备推荐阵容、选路在 `src/tft_helper/dev/`，只有 `--dev` 或 `TFT_HELPER_DEV=1` 时加载，`packaging/TftHelper.spec` 不打包它，
   exe 自检会检查。不要把它挪到别的包里，也不要在公开版里默认打开。
 - 录像识别 `src/tft_helper/vod/` 同样不打包，只处理录好的文件，不要接到小窗或正在进行的对局上。

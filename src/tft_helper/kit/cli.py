@@ -7,6 +7,7 @@
     python tools/mtft.py unit 烬 / item 无尽之刃 / aug 远征 / augs --tier S
     python tools/mtft.py craft 暴风大剑 拳套 拳套 --built 莫雷洛秘典  # 推荐阵容、哪些散件留着、合什么过渡装
     python tools/mtft.py check / check 锤石     # 和 tactics.tools、TFT Academy 互相核对
+    python tools/mtft.py route 羊刀 无尽 --have 德莱文=3   # 选路（开发者功能）：按装备、手里几张、几家在抢排出几条路
     python tools/mtft.py find 金铲 / raw comps_data --pick results.data.tft_set
 
 说明见 docs/METATFT-KIT.md。
@@ -451,6 +452,12 @@ def cmd_check(kit: Kit, a: argparse.Namespace) -> int:
     return check.cmd_check(kit, a)
 
 
+def cmd_route(kit: Kit, a: argparse.Namespace) -> int:
+    from tft_helper.dev import routes_cli   # 开发者功能，公开版的 exe 里没有
+
+    return routes_cli.cmd_route(kit, a)
+
+
 def cmd_find(kit: Kit, a: argparse.Namespace) -> int:
     hits = advisor.find(kit.snap, " ".join(a.text), (a.type,) if a.type else ("unit", "trait", "item", "augment"))
     if a.json:
@@ -568,6 +575,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("name", nargs="*", help="只看一个阵容的详细对照（名字、英雄名、id 或 #序号）；不写就列总表")
     sp.add_argument("--all", action="store_true", help="列出全部阵容，包括冷门的和别的网站没有的")
     sp.set_defaults(fn=cmd_check)
+
+    sp = sub.add_parser("route", parents=[common], help="选路（开发者功能）：按手里的装备、几张关键牌、几家在抢排出几条路")
+    sp.add_argument("items", nargs="*", help="手里的装备，散件和合好的都写，有两件就写两次；常用的俗称也认，如 羊刀")
+    sp.add_argument("--have", nargs="*", metavar="英雄=几张",
+                    help="手里的关键牌（一个两星算 3 张）。不写就按平时算；写了以后，没提到的二费三费算 0 张")
+    sp.add_argument("--rival", nargs="*", metavar="英雄=几家", help="同桌另外几家在用这张牌，没写的按平时算")
+    sp.add_argument("--round", default="3-2", metavar="阶段-回合", help="现在到哪一回合（默认 3-2）")
+    mode = sp.add_mutually_exclusive_group()
+    mode.add_argument("--cards", action="store_true", help="改为列每个强阵容的路线卡：先合什么、起步几张、走不成换谁")
+    mode.add_argument("--odds", action="store_true", help="改为列追到的概率表")
+    mode.add_argument("--check", action="store_true", help="改为和 MetaTFT 实测对一遍，看算得准不准（换版本先跑它）")
+    sp.set_defaults(fn=cmd_route)
 
     sp = sub.add_parser("find", parents=[common], help="按名字找 id")
     sp.add_argument("text", nargs="+")

@@ -7,7 +7,7 @@
 结果在 dist/TftHelper/（另外放了 卸载.bat 和 使用说明.txt）。不用单文件模式：单文件每次启动都要先解压到临时目录，
 启动慢，也更容易被杀毒软件误报。
 
-开发者功能（tft_helper.dev：认装备推荐阵容）不打包进来：公开发布的版本里没有，只能从源码运行时打开
+开发者功能（tft_helper.dev：认装备推荐阵容、选路）不打包进来：公开发布的版本里没有，只能从源码运行时打开
 （见 docs/TFT-HELPER.md 的“开发者功能”）。录像识别（tft_helper.vod，见 docs/VOD-KIT.md）
 和多网站核对（tft_helper.kit.check / sites，见 docs/METATFT-KIT.md）是命令行工具，也不打包。
 """
@@ -68,7 +68,7 @@ datas = [
 ]
 binaries = collect_dynamic_libs("onnxruntime")
 
-# 用不到的大模块，不打进去；开发者功能（认装备）、录像识别、多网站核对也不打进去
+# 用不到的大模块，不打进去；开发者功能（认装备、选路）、录像识别、多网站核对也不打进去
 excludes = [
     "tkinter", "matplotlib", "IPython", "pytest", "setuptools", "pip",
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
