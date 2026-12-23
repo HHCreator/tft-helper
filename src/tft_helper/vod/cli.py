@@ -27,7 +27,16 @@ from tft_helper.data.snapshot import Snapshot, load_snapshot
 from tft_helper.kit.cache import CachingClient, cache_dir
 from tft_helper.vision import ocr
 from tft_helper.vod.hud import Frame, Hud
-from tft_helper.vod.icons import AugmentIcons, IconFiles, ItemIcons, UnitIcons, http_fetch, item_order
+from tft_helper.vod.icons import (
+    RESULT_FACE,
+    TEAM_FACE,
+    AugmentIcons,
+    IconFiles,
+    ItemIcons,
+    UnitIcons,
+    http_fetch,
+    item_order,
+)
 from tft_helper.vod.reader import VERSION, HudReader, Names, Reading, calibrate, scan
 from tft_helper.vod.text import TextReader
 from tft_helper.vod.video import Video, VideoError
@@ -128,11 +137,11 @@ class Session:
         snap = best.snap
         items = ItemIcons(self.files.load("items", item_order({i.id: i.kind for i in snap.items.values()})))
         augments = AugmentIcons(self.files.load("augments", snap.augments))
-        units = UnitIcons(self.files.load("champions", best.table.units))
+        faces = self.files.load("champions", best.table.units)
         if not items.ids or not augments.ids:
             print("提示：图标没下载到，这次不认装备栏和已选海克斯", file=sys.stderr)
         return HudReader(best, text, hud, items if items.ids else None, augments if augments.ids else None,
-                         units if units.ids else None)
+                         UnitIcons(faces, RESULT_FACE) if faces else None, UnitIcons(faces, TEAM_FACE) if faces else None)
 
 
 def _language(reader: HudReader) -> str:

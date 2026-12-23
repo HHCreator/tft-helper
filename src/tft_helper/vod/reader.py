@@ -11,7 +11,8 @@ HudReader 只管“把这一帧里的某样东西读出来”，Scanner 管“�
 - level     等级；xp：[现有, 升级要]；gold：金币
 - shop      五格，英雄 id；空格是 ""，没认出来是 None
 - traits    {"rows": [[羁绊 id, 人数或 None, 是否激活], …], "hidden": 9 行以外还有几个, "missing": 有几行没认出名字}
-- units     [场上人数, 人口]，备战时棋盘上的大字
+- units     [场上人数, 人口]，备战时棋盘上的大字；每回合至少记一次
+- team      伤害统计里自己上场的英雄（按 id 排，认不出来的不算）。打完那几秒才有，所以多半记在下一回合的开头
 - health    [自己的血量, 排第几]；出局时血量是 0 或者负数，还不知道排第几时是 None
 - items     装备栏从上到下的装备 id，没认出来的格子是 ""
 - augments  自己已选的海克斯，每个是一组可能的 id（共用图标的分不开），没认出来的是 []
@@ -51,6 +52,10 @@ from tft_helper.vod.hud import (
     SHOP_SLOTS,
     STAGE,
     STAGE_ONE,
+    TEAM_PITCH,
+    TEAM_ROWS,
+    TEAM_X,
+    TEAM_Y0,
     TRAIT_ACTIVE_X,
     TRAIT_COUNT,
     TRAIT_HIDDEN,
@@ -71,7 +76,7 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 2                   # 认法变了就加一：以前认过的录像可以用 --again 重认
+VERSION = 3                   # 认法变了就加一：以前认过的录像可以用 --again 重认
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 MAX_EXTRA_UNITS = 4           # 人口最多比等级多几个（海克斯、金铲铲冠冕给的）
 OWN_HEALTH_HEIGHT = 14        # 自己的血量字比别人的大：1080p 上 16~17 像素，别人的最多 11
@@ -112,13 +117,15 @@ class Choice:
 
 class HudReader:
     def __init__(self, names: Names, text: TextReader, hud: Hud | None = None, items: ItemIcons | None = None,
-                 augments: AugmentIcons | None = None, units: UnitIcons | None = None) -> None:
+                 augments: AugmentIcons | None = None, units: UnitIcons | None = None, team: UnitIcons | None = None) -> None:
+        """units 是结算页上的头像，team 是伤害统计里的。"""
         self.names = names
         self.text = text
         self.hud = hud or Hud()
         self.items = items
         self.augments = augments
         self.units = units
+        self.faces = team
 
     # ---- 文字和数字 ----
 
@@ -173,6 +180,19 @@ class HudReader:
                 damage = k == 0 and any(n is not None and set(str(n)) != {"1"} for n in self.text.numbers(rows[1:]))
                 return -value if negative(rows[k]) else value, None if damage else k + 1
         return None
+
+    def team(self, frame: Frame) -> list[str]:
+        """伤害统计里自己上场的英雄。没在显示伤害统计时是空的。"""
+        if self.faces is None:
+            return []
+
+        def row(k: int) -> str | None:
+            return self.faces.match(self.hud, frame, TEAM_X, TEAM_Y0 + k * TEAM_PITCH)
+
+        first = [row(0), row(1)]         # 平时那里是玩家列表：先看头两行，都不是头像就不用往下看了
+        if not any(first):
+            return []
+        return sorted({unit for unit in (*first, *(row(k) for k in range(2, TEAM_ROWS))) if unit})
 
     # ---- 打完了 ----
 
@@ -371,11 +391,12 @@ FAST, NORMAL, AWAY = 0.1, 0.2, 0.4        # 隔多少秒看一帧：商店刚变
 FAST_FOR = 3.0                            # 商店变过以后快多久
 EVERY = {                                 # 每样东西至少隔多少秒再看一次
     "stage": 1.0, "level": 1.0, "units": 1.0, "items": 1.0, "traits": 1.0, "augments": 3.0, "health": 2.0,
-    "choice": 0.6, "result": 0.8, "gold": 0.0,
+    "choice": 0.6, "result": 0.8, "gold": 0.0, "team": 1.0,
 }
 REFRESH = {"gold": 2.0, "traits": 8.0}    # 看起来没变也隔这么久重认一次，免得一次认错一直错下去
 CALM_TRAITS = 4                           # 羁绊栏最费时间：连着几次都没变（打架时），就慢慢隔到几秒看一次
 UNKNOWN_TICKS = 3                         # 商店里有格子连着几帧都认不出来，就先记成没认出来
+SAME_TEAM = 10.0                          # 伤害统计一直开着、里面的英雄也没变时，隔这么久再记一次
 
 
 def _named(result: dict[str, Any]) -> int:
@@ -407,6 +428,7 @@ class Scanner:
         self._last: dict[str, Any] = {"stage": stage} if stage else {}
         self._over = ""                   # 这一局在哪个回合结束的，还没结束是空
         self._due: dict[str, float] = {}
+        self._put_at: dict[str, float] = {}
         self._ink: dict[str, np.ndarray] = {}
         self._read_at: dict[str, float] = {}
         self._shop_ink: list[tuple[int | None, np.ndarray] | None] = [None] * SHOP_SLOTS
@@ -419,7 +441,10 @@ class Scanner:
         if kind in self._last and self._last[kind] == value:
             return False
         self._last[kind] = value
+        self._put_at[kind] = t
         self.emit(Reading(round(t, 2), kind, value))
+        if kind == "stage":
+            self._last.pop("units", None)         # 每回合的人数都重新记一次：没记到就是这回合没看到
         if kind in ("stage", "bar", "shop", "units"):
             self._calm = 0
             self._due["traits"] = min(self._due.get("traits", t), t + EVERY["traits"])
@@ -489,6 +514,12 @@ class Scanner:
                 self._put(t, "augments", [list(ids) for ids in augments])
         if self._is_due("health", t):
             self._health(frame)
+        if self._is_due("team", t):
+            team = reader.team(frame)
+            if not team or t - self._put_at.get("team", t) > SAME_TEAM:
+                self._last.pop("team", None)      # 关掉以后再打开，一样的也要重新记：那是另一回合的
+            if team:
+                self._put(t, "team", team)
         return FAST if t < self._busy_until else NORMAL
 
     def _health(self, frame: Frame) -> None:

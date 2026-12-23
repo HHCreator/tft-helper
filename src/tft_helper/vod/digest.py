@@ -9,13 +9,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from statistics import mean, median, median_low
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Sequence
 
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import LOCK, START, TIE, Hand, Planner, round_text
-from tft_helper.vod.game import Game, ItemEvent, Round, likely_comp, position, stage_at, stage_key
+from tft_helper.vod.game import Game, Round, likely_comp, position, stage_at, stage_key
+from tft_helper.vod.stock import Stock, stocks
 
 POINTS = tuple(round_text(start) for start, _ in LOCK.values())    # 3-2、3-5、4-2、5-1
 SHOWN_ROUTES = 3
@@ -23,93 +24,6 @@ SETTLED = 0.5                 # 场上一半以上是最后那个阵容的英雄
 MANY_DOUBTS, MANY_UNSURE = 4, 0.3     # 疑点到这么多处、或者棋盘没把握的回合到这么大比例的局，汇总时单独列出来
 FIRST_LEVEL = 5               # 从升 5 开始写：前面的都是自动升的
 BIG_ROLL = 3                  # 一回合搜这么多次以上才单独写出来
-REFORGER = "DA_Reforger"      # 装备重铸器：英雄身上的装备换成别的
-REFORGED = 3.0                # 用了重铸器以后这么多秒内得到的，就是换来的
-
-
-# ---- 每回合开始时手里有什么 ------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Stock:
-    built: tuple[str, ...] = ()          # 合好的装备（装备栏里的和英雄身上的）
-    parts: tuple[str, ...] = ()          # 还没合的散件
-    copies: Mapping[str, int] = field(default_factory=dict)    # 英雄 → 买过几张；没见他买过、但在场上的算 1 张
-    coming: tuple[str, ...] = ()         # 这回合里新得到的装备（拆下来的、重铸换来的不算）
-
-
-class _Items:
-    """装备栏里和英雄身上各有什么，照着“得到、用掉、合成”一件件记。
-
-    画面上看不到装备带在谁身上，只看得到装备栏里少了什么、多了什么，所以要猜两件事：
-    先后用掉的两个散件能合成的，算合成了一件；英雄身上有的成装又出现在装备栏里，算拆下来或者卖了英雄，不是又得到一件。"""
-
-    def __init__(self, snap: Snapshot) -> None:
-        self.made = {tuple(sorted(i.composition)): i.id for i in snap.items.values() if len(i.composition) == 2}
-        self.whole = {i.id for i in snap.items.values() if i.kind in ("craftable", "emblem", "artifact", "radiant")}
-        self.single = {i.id for i in snap.items.values() if i.kind == "component"}
-        self.bench: Counter[str] = Counter()
-        self.worn: list[str] = []         # 英雄身上的成装，后带的在后面
-        self.loose: list[str] = []        # 英雄身上还差一半的散件
-        self.coming: list[str] = []       # 新得到的
-        self._reforged = float("-inf")
-
-    @property
-    def built(self) -> list[str]:
-        return [i for i in self.bench.elements() if i in self.whole] + self.worn
-
-    @property
-    def parts(self) -> list[str]:
-        return [i for i in self.bench.elements() if i in self.single] + self.loose
-
-    def add(self, e: ItemEvent, together: int) -> None:
-        """together：同一时间一共得到几件。"""
-        if e.kind == "gain":
-            self._gain(e, together)
-            return
-        for item in e.parts if e.kind == "craft" else (e.item,):
-            self.bench[item] = max(0, self.bench[item] - 1)
-        if e.item == REFORGER:
-            self._reforged = e.t
-        elif e.kept:
-            self.bench[e.item] += 1
-        elif e.kind == "craft" or e.item in self.whole:
-            self.worn.append(e.item)
-        elif e.item in self.single:
-            pair = next((p for p in self.loose if tuple(sorted((p, e.item))) in self.made), None)
-            if pair is None:
-                self.loose.append(e.item)
-            else:
-                self.loose.remove(pair)
-                self.worn.append(self.made[tuple(sorted((pair, e.item)))])
-
-    def _gain(self, e: ItemEvent, together: int) -> None:
-        self.bench[e.item] += 1
-        held = self.worn if e.item in self.whole else self.loose
-        if 0 <= e.t - self._reforged <= REFORGED and held:
-            held.pop()                    # 重铸出来的，换掉了原来那件
-        elif e.item in held and (held is self.worn or together > 1):
-            held.remove(e.item)
-        else:
-            self.coming.append(e.item)
-
-
-def stocks(game: Game, snap: Snapshot) -> list[Stock]:
-    """每回合开始时的家底。"""
-    items = _Items(snap)
-    copies: Counter[str] = Counter()
-    out: list[Stock] = []
-    board: tuple[str, ...] = ()
-    for r in game.rounds:
-        seen = {u: max(copies[u], 1) for u in {*copies, *board}}
-        built, parts, items.coming = tuple(sorted(items.built)), tuple(sorted(items.parts)), []
-        gained = Counter(e.t for e in r.items if e.kind == "gain")
-        for e in r.items:
-            items.add(e, gained[e.t])
-        out.append(Stock(built, parts, seen, tuple(items.coming)))
-        copies.update(e.unit for e in r.bought)
-        board = r.board.units if r.board else board
-    return out
 
 
 # ---- 一局 ----------------------------------------------------------------------
@@ -227,6 +141,7 @@ class Digest:
     unsure: tuple[str, ...]             # 棋盘没推出来、没推全、或者有两个以上英雄拿不准的回合
     rounds: int                         # 一共几回合
     tempo: Tempo = Tempo()
+    faces: tuple[int, int] = (0, 0)     # 自查：几回合在伤害统计里看到了自己的英雄，其中几回合和羁绊栏对得上
 
     @property
     def shaky(self) -> bool:
@@ -273,16 +188,18 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
             pick = advice.pick.comp.id if advice.pick else ""
             went = next((round(x.place, 2) for x in advice.routes if x.comp.id == comp_id), None)
         points.append(Point(r.stage, r.level, r.gold_start, r.health, stock, r.comp, routes, pick, went))
+    seen = [r.board for r in game.rounds if r.board and r.board.seen]
     return Digest(
         label, game.place or game.last_rank, comp_id, hits, size, settled_at(game.rounds, comp.units) if comp else "",
         game.rounds[-1].stage,
         game.augments, tuple(points), big_turns(game, held), tuple(doubts(game)),
         tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
+        (len(seen), sum(b.agrees for b in seen)),
     )
 
 
 def _unsure(r: Round) -> bool:
-    return r.key >= (2, 1) and (r.board is None or r.unseen > 0 or len(r.board.doubtful()) >= 2)
+    return r.key >= (2, 1) and (r.board is None or not r.board.agrees or r.unseen > 0 or len(r.board.doubtful()) >= 2)
 
 
 def doubts(game: Game) -> list[str]:
@@ -395,6 +312,8 @@ def text(d: Digest, snap: Snapshot) -> str:
         lines.append("  疑点 " + "；".join(d.doubts))
     if d.unsure:
         lines.append("  棋盘没把握的回合 " + "、".join(d.unsure))
+    if d.faces[0]:
+        lines.append(f"  自查 {d.faces[0]} 回合看到了伤害统计里的英雄，{d.faces[1]} 回合和羁绊栏对得上")
     return "\n".join(lines)
 
 
@@ -443,6 +362,9 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
                      + (f"，{'、'.join(f'{s} 起 {n} 局' if n > 1 else f'{s} 起' for s, n in since.most_common(3))}" if since else "")
                      + _pace(group, snap, planner))
     lines += _starts(digests, snap, planner) + _reasons(digests)
+    seen, agreed = (sum(d.faces[k] for d in digests) for k in (0, 1))
+    if seen:
+        lines.append(f"自查：{seen} 回合看到了伤害统计里的英雄，和羁绊栏对得上 {agreed / seen:.0%}")
     bad = [d for d in digests if d.shaky]
     if bad:
         lines.append(f"没看清的地方多、先别拿来下结论的 {len(bad)} 局：" + "、".join(
@@ -503,7 +425,7 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
             "entered": [snap.name(u) for u in t.entered], "left": [snap.name(u) for u in t.left], "why": why_text(t, snap),
             "reasons": list(t.reasons),
         } for t in d.turns],
-        "doubts": list(d.doubts), "unsure": list(d.unsure), "rounds": d.rounds,
+        "doubts": list(d.doubts), "unsure": list(d.unsure), "rounds": d.rounds, "faces": list(d.faces),
         "levels": dict(d.tempo.levels), "rolls": dict(d.tempo.rolls), "richest": list(d.tempo.richest or ()),
         "points": [{
             "stage": p.stage, "level": p.level, "gold": p.gold, "health": p.health,

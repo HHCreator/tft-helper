@@ -274,6 +274,46 @@ def test_board_size_counts_the_extra_slots(zh, table):
     assert [r.size for r in build(hidden, zh, table, 120.0)[0].rounds] == [8, 9, 9]
 
 
+def test_the_portal_does_not_change_how_many_are_on_board(zh, table):
+    """要打起来时传送门的光盖住了第一个数字，8/8 读成 2/8：取这回合里最大的。升级以后重新数。"""
+    log = Log(zh, table)(0, stage="4-2", bar=True, level=8)(3, units=[7, 8])(9, units=[8, 8])(30, units=[2, 8])
+    log(60, stage="4-3")(62, units=[8, 8])(70, level=9, units=[8, 9])(75, units=[9, 9])(90, units=[1, 9])
+    assert [r.size for r in build(log.rows, zh, table, 120.0)[0].rounds] == [8, 9]
+
+
+def test_faces_in_the_damage_numbers_are_on_the_board(zh, table):
+    """打完才有伤害统计，留到下一回合开头：算上一回合的。塔里克和扎克羁绊一样，看到谁就是谁。"""
+    first, later = "Nasus Mel Thresh Jhin Galio KSante Zac", "Nasus Mel Thresh Jhin Galio KSante Taric"
+    log = Log(zh, table)(0, stage="4-2", bar=True, level=7).board(5, first)(38, team=sorted(units(first)[:5]))
+    log(40, stage="4-3")(41, team=sorted(units("Zac Mel"))).board(50, later)(78, team=sorted(units("Taric")))
+    log(80, stage="4-4").board(85, later)
+    (game,) = build(log.rows, zh, table, 120.0)
+    boards = [r.board for r in game.rounds]
+    assert [set(b.seen) for b in boards] == [set(units("Nasus Mel Thresh Jhin Galio Zac")), {unit("Taric")}, set()]
+    assert set(boards[0].units) == set(units(first)) and set(boards[1].units) == set(units(later))
+    assert game.rounds[1].entered == units("Taric") and game.rounds[1].left == units("Zac")
+    row = to_dict(game, zh)["rounds"][1]
+    assert row["agrees"] is True and [u["name"] for u in row["board"] if u["seen"]] == [zh.name(unit("Taric"))]
+
+
+def test_faces_that_contradict_the_traits_are_pointed_out(zh, table):
+    log = Log(zh, table)(0, stage="4-2", bar=True, level=4).board(5, "Olaf Taric Nasus Sett")
+    log(38, team=sorted(units("Olaf Jhin")))(40, stage="4-3").board(45, "Olaf Taric Nasus Sett")
+    (game,) = build(log.rows, zh, table, 80.0)
+    assert not game.rounds[0].board.agrees and game.rounds[1].board.agrees
+    assert unit("Jhin") in game.rounds[0].board.units
+    assert text(game, zh).count("伤害统计和羁绊栏对不上") == 1 and render(game, zh, title="t").count("伤害统计里看到的英雄和羁绊栏对不上") == 1
+
+
+def test_more_faces_than_the_level_allows(zh, table):
+    """没看到“9/9”、也不知道人口多了一个：看到几个头像，场上就至少有几个。"""
+    board = "Thresh Jhin Mel Galio KSante Nasus Lucian Olaf"
+    log = Log(zh, table)(0, stage="4-2", bar=True, level=7).board(5, board)(38, team=sorted(units(board)))(40, stage="4-3")
+    rows = [r for r in log.rows if r.kind != "units"]
+    (game,) = build(rows, zh, table, 80.0)
+    assert [r.size for r in game.rounds] == [8, 7] and set(game.rounds[0].board.units) == set(units(board))
+
+
 def test_items_picked_up_and_put_back_did_not_move(zh):
     """拖起来看了看又放回去：不算用掉又得到。放回去得太久，就当成真的动过。"""
     log = Log()(0, items=bench("BFSword ChainVest NegatronCloak"))(10, items=bench("ChainVest NegatronCloak"))

@@ -18,7 +18,7 @@ from tft_helper.vod.game import build, position, stage_at
 from tft_helper.vod.hud import Hud
 from tft_helper.vod.icons import IconFiles
 from tft_helper.vod.reader import VERSION, Reading
-from tft_helper.vod.sheet import PER_IMAGE, TILE_H, TILE_W, choose, moment, sheets
+from tft_helper.vod.sheet import PER_IMAGE, TEAM_AT, TILE_H, TILE_W, choose, moment, sheets, team_moments
 
 EDGE, SWORD, GLOVES, VEST = "DA_InfinityEdge", item("BFSword"), item("SparringGloves"), item("ChainVest")
 JAZZ = "Thresh Mel Jhin Galio KSante Nasus"
@@ -88,6 +88,17 @@ def test_one_game_in_a_few_lines(game, zh, planner):
     assert len(D.line(d, zh)) < 100
     plain = json.loads(json.dumps(D.to_dict(d, zh), ensure_ascii=False))
     assert plain["comp"]["name"] == "古典乐 锤石" and plain["points"][0]["copies"]["内瑟斯"] == 3
+
+
+def test_the_tool_checks_itself_with_the_damage_numbers(zh, table):
+    """伤害统计里的头像和羁绊栏是分开认的：对得上几回合，就知道这局认得准不准，不用一帧帧翻。"""
+    rows, end = played(zh, table)
+    seen = [Reading(40.0 * k + 38, "team", sorted(units("Olaf Taric" if k < 7 else "Jhin Olaf"))) for k in range(8)]
+    d = D.digest(build(sorted([*rows, *seen], key=lambda r: r.t), zh, table, end)[0], zh)
+    assert d.faces == (8, 7) and "4-2" in d.unsure                       # 4-2 场上没有奥拉夫，头像认错了
+    assert "  自查 8 回合看到了伤害统计里的英雄，7 回合和羁绊栏对得上" in D.text(d, zh).splitlines()
+    assert D.summary([d, d], zh).endswith("自查：16 回合看到了伤害统计里的英雄，和羁绊栏对得上 88%")
+    assert D.to_dict(d, zh)["faces"] == [8, 7]
 
 
 def test_without_route_data_the_digest_still_works(game, zh):
@@ -174,20 +185,26 @@ def test_summary_lists_only_what_differs(zh, table, planner):
 def test_sheets_show_hud_pieces_without_other_players(en, zh, table, tmp_path):
     g = Script(en, table, stage="2-1", level=5, xp=(2, 20), gold=10, health=(90, 2), shop=units("Sett Nasus Varus Kennen Elise"))
     for k in range(1, 8):
-        g.board("Olaf Taric Nasus Sett Kennen", 4, stage=f"2-{k}").board("Olaf Taric Nasus Sett Kennen", 3, fight=True)
+        g.board("Olaf Taric Nasus Sett Kennen", 4, stage=f"2-{k}", team=()).board("Olaf Taric Nasus Sett Kennen", 2, fight=True)
+        g.wait(1, team=units("Olaf Taric Nasus"))
     paint = Painter(en)
     video = FakeVideo(g.steps, paint)
     video.at = lambda times: (video.frame(t) for t in times)
     log = Log(zh, table)(0, bar=True, level=5, gold=10, health=[90, 2], units=[5, 5])
     for k in range(1, 8):
         log(7.0 * (k - 1), stage=f"2-{k}").board(7.0 * (k - 1) + .5, "Olaf Taric Nasus Sett Kennen")
+        log(7.0 * k - .5, team=sorted(units("Olaf Taric Nasus")))
     (game,) = build(log.rows, zh, table, 49.0)
     out = sheets(video, Hud(), game, log.rows, 49.0, en, tmp_path, "对局")
     assert [p.name for p in out] == ["对局_核对拼图1.png", "对局_核对拼图2.png"]
     with Image.open(out[0]) as image:
         assert image.size == (TILE_W, PER_IMAGE * (TILE_H + 6) - 6) and max(image.size) <= 1568
         assert np.asarray(image)[:TILE_H].std() > 20
-    # 只裁自己的东西：玩家列表里除了自己那一格血量，别的都不在拼图上
+        x, y = TEAM_AT                                        # 打完时的头像从左到右排开，第一个就是奥拉夫
+        face = np.asarray(image)[y + 3:y + 36, x + 3:x + 36].astype(float)
+    drawn = np.asarray(Image.fromarray(pattern(units("Olaf")[0])[..., :3]).resize((35, 35), Image.LANCZOS))[1:34, 1:34].astype(float)
+    assert np.corrcoef(face.ravel(), drawn.ravel())[0, 1] > 0.9
+    # 只裁自己的东西：玩家列表里除了自己那一格血量，别的都不在拼图上；头像也只在看得到伤害统计的那一刻才裁
     from tft_helper.vod.sheet import PIECES
 
     assert all(box.x1 < H.HEALTH.x0 for box, _, _ in PIECES if box.anchor != "left")
@@ -200,6 +217,7 @@ def test_sheet_rounds_start_with_the_doubtful_ones(game):
     readings = [Reading(0, "bar", True), Reading(10, "units", [5, 6]), Reading(20, "units", [6, 6]), Reading(30, "bar", False)]
     assert moment(game.rounds[0], readings, 40) == 21
     assert moment(game.rounds[3], readings, 500) is None                 # 这回合一直看不到自己的商店
+    assert team_moments(game, readings) == {} and team_moments(game, [Reading(38, "team", ["DA_Olaf19"])]) == {"3-1": 38}
 
 
 # ---- 整个文件夹 ----------------------------------------------------------------

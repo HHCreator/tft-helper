@@ -1,6 +1,7 @@
 """核对拼图：每回合只裁出要核对的那几小块，和读出来的值放在一起，一张图能看五六个回合。
 
-抽查准不准时用：不用一帧一帧翻录像，也不会把别人的名字、整幅画面带出来（右边的玩家列表只留自己的血量那一格）。
+抽查准不准时用：不用一帧一帧翻录像，也不会把别人的名字、整幅画面带出来（右边只留自己的血量那一格，
+和打完时伤害统计里自己英雄的头像）。
 先挑程序自己觉得有疑点的回合，剩下的在整局里均匀地挑。
 """
 
@@ -13,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod import hud as H
-from tft_helper.vod.game import Game, Round, at, spans
+from tft_helper.vod.game import Game, Round, Span, at, head_count, spans, teams
 from tft_helper.vod.hud import Box, Frame, Hud
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.report import clock
@@ -34,6 +35,7 @@ PIECES = (
     (Box(262, 1040, 1492, 1078, "bar"), (172, 98), 0.63),        # 商店的名字
 )
 HEALTH_AT, HEALTH_SCALE = (562, 26), 0.8
+TEAM_AT, TEAM_TILE = (606, 26), 39                               # 打完时伤害统计里的头像，从左到右排开
 
 
 def _font(size: int) -> Any:
@@ -53,10 +55,16 @@ def moment(r: Round, readings: Sequence[Reading], end: float) -> float | None:
     bar = [s for s in spans(readings, "bar", end) if s.value and min(s.t1, r.t1) - max(s.t0, r.t0) > 1]
     if not bar:
         return None
-    counts = [s for s in spans(readings, "units", end) if r.t0 <= s.t0 < r.t1]
-    t = counts[-1].t0 + 1 if counts else max(r.t0, bar[0].t0) + 0.6 * (min(bar[0].t1, r.t1) - max(r.t0, bar[0].t0))
+    count = head_count(readings, r.t0, r.t1)
+    t = count[2] + 1 if count else max(r.t0, bar[0].t0) + 0.6 * (min(bar[0].t1, r.t1) - max(r.t0, bar[0].t0))
     inside = [s for s in bar if s.t0 <= t < s.t1]
     return t if inside else (max(bar[-1].t0, r.t0) + min(bar[-1].t1, r.t1)) / 2
+
+
+def team_moments(game: Game, readings: Sequence[Reading]) -> dict[str, float]:
+    """每回合在哪一刻看伤害统计里的头像：认出来最多的那一刻。没看到的回合没有。"""
+    found = teams(readings, [Span(r.t0, r.t1, r.stage) for r in game.rounds])
+    return {r.stage: max(seen, key=lambda x: len(x.value)).t for r, seen in zip(game.rounds, found) if seen}
 
 
 def choose(game: Game, doubtful: Iterable[str], count: int) -> list[Round]:
@@ -78,7 +86,7 @@ def values(t: float, readings: Sequence[Reading], end: float) -> dict[str, Any]:
 
 
 def lines(r: Round, t: float, v: dict[str, Any], snap: Snapshot) -> list[str]:
-    """读出来的值，写成几行。"""
+    """读出来的值，写成几行。棋盘里 * 是在伤害统计里看到头像的，? 是拿不准的，!! 是和羁绊栏对不上。"""
     name = snap.name
     show = lambda x: "?" if x is None else str(x)  # noqa: E731
     pair = lambda x: "?" if x is None else f"{show(x[0])}/{show(x[1])}"  # noqa: E731
@@ -90,12 +98,14 @@ def lines(r: Round, t: float, v: dict[str, Any], snap: Snapshot) -> list[str]:
         "traits: " + traits + (f"  +{v['traits']['hidden']}" if v["traits"] and v["traits"]["hidden"] else ""),
         "items: " + " | ".join(name(i) if i else "?" for i in v["items"] or ()),
         "augments: " + " | ".join("/".join(map(name, ids)) or "?" for ids in v["augments"] or ()),
-        "board: " + (" | ".join(name(u) + ("" if r.board.chance.get(u, 1) >= 0.85 else "?") for u in r.board.units) if r.board else "?"),
+        "board: " + (" | ".join(name(u) + ("*" if u in r.board.seen else "" if r.board.chance.get(u, 1) >= 0.85 else "?")
+                               for u in r.board.units) + ("" if r.board.agrees else "   !!") if r.board else "?"),
         "bought: " + " | ".join(name(e.unit) for e in r.bought) + f"   rolls {r.rolls}",
     ]
 
 
-def tile(frame: Frame, hud: Hud, said: Sequence[str], head: str, rank: int | None) -> Image.Image:
+def tile(frame: Frame, hud: Hud, said: Sequence[str], head: str, rank: int | None, team: Frame | None = None) -> Image.Image:
+    """team：打完时有伤害统计的那一帧。"""
     out = Image.new("RGB", (TILE_W, TILE_H), BACK)
     pieces = list(PIECES)
     if rank:
@@ -103,6 +113,11 @@ def tile(frame: Frame, hud: Hud, said: Sequence[str], head: str, rank: int | Non
     for box, where, scale in pieces:
         piece = Image.fromarray(hud.crop(frame, box))
         out.paste(piece.resize((round(piece.width * scale), round(piece.height * scale)), Image.LANCZOS), where)
+    if team is not None:
+        half = TEAM_TILE / 2
+        face = Box(H.TEAM_X - half, H.TEAM_Y0 - half, H.TEAM_X + half, H.TEAM_Y0 + half, "right")
+        for k in range(H.TEAM_ROWS):
+            out.paste(Image.fromarray(hud.crop(team, face.moved(dy=k * H.TEAM_PITCH))), (TEAM_AT[0] + k * TEAM_TILE, TEAM_AT[1]))
     draw = ImageDraw.Draw(out)
     draw.text((4, 3), head, font=_font(16), fill=INK)
     font, y = _font(15), 130
@@ -129,11 +144,13 @@ def sheets(video: Any, hud: Hud, game: Game, readings: Sequence[Reading], end: f
            folder: Path, stem: str, *, doubtful: Iterable[str] = (), count: int = ROUNDS) -> list[Path]:
     """video 要有 at(times)。返回存好的图。"""
     chosen = [(r, t) for r in choose(game, doubtful, count) if (t := moment(r, readings, end)) is not None]
+    fought = {stage: t for stage, t in team_moments(game, readings).items() if stage in {r.stage for r, _ in chosen}}
+    faces = dict(zip(fought, video.at(fought.values())))
     tiles = []
     for (r, t), frame in zip(chosen, video.at([t for _, t in chosen])):
         v = values(t, readings, end)
         rank = (v["health"] or [None, None])[1]
-        tiles.append(tile(frame, hud, lines(r, t, v, snap), f"{r.stage}   {clock(t)}", rank))
+        tiles.append(tile(frame, hud, lines(r, t, v, snap), f"{r.stage}   {clock(t)}", rank, faces.get(r.stage)))
     out = []
     for k in range(0, len(tiles), PER_IMAGE):
         part = tiles[k:k + PER_IMAGE]

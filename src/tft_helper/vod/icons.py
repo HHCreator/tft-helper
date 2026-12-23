@@ -1,4 +1,4 @@
-"""小图标的比对：装备栏里的装备、棋盘边上自己已选的海克斯、结算页上的英雄头像。
+"""小图标的比对：装备栏里的装备、棋盘边上自己已选的海克斯、伤害统计和结算页上的英雄头像。
 
 图标从 MetaTFT 的图床下载一次，存在缓存文件夹里（和 tools/mtft.py 的缓存放一起）。
 比对用归一化的相关系数（1 = 一模一样），位置和大小都是固定的，只在周围一两个像素里找最像的。
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
@@ -49,10 +50,23 @@ AUGMENT_SCORE = 0.66                    # 实测对的 0.82~0.93，错的最高 
 AUGMENT_SAME = 0.03                     # 分数差这么点的是共用图标的几张
 AUGMENT_MAX = 5
 
-UNIT_SIZE = 62                          # 结算页上的头像（去掉边框）在 1080p 画面上的边长
-UNIT_CORE = (6, 12, 56, 42)             # 只比这一块（左、上、右、下）：上沿有星星，下沿压着装备
-UNIT_REACH = 3
-UNIT_SCORE, UNIT_LEAD = 0.5, 0.1        # 实测对的 0.63~0.83，第二像的 0.29~0.57，两者至少差 0.23
+
+@dataclass(frozen=True)
+class Face:
+    """某一处的英雄头像长什么样。"""
+
+    size: int                           # 头像（去掉边框）在 1080p 画面上的边长
+    core: tuple[int, int, int, int]     # 只比这一块（左、上、右、下）
+    reach: int                          # 位置允许差几个像素
+    score: float
+    lead: float
+    anchor: str = "center"
+
+
+# 结算页：上沿有星星，下沿压着装备。实测对的 0.63~0.83，第二像的 0.29~0.57，两者至少差 0.23
+RESULT_FACE = Face(62, (6, 12, 56, 42), 3, 0.5, 0.1)
+# 每回合打完，右边伤害统计里的小头像
+TEAM_FACE = Face(35, (3, 3, 32, 32), 2, 0.5, 0.1, "right")
 
 
 # ---- 图标文件 ----------------------------------------------------------------
@@ -262,17 +276,18 @@ class AugmentIcons:
 
 
 class UnitIcons:
-    """结算页上的英雄头像。"""
+    """画面上某一处的英雄头像（结算页的、伤害统计里的）。"""
 
-    def __init__(self, icons: Mapping[str, np.ndarray]) -> None:
+    def __init__(self, icons: Mapping[str, np.ndarray], face: Face = RESULT_FACE) -> None:
         import cv2
 
-        x0, y0, x1, y1 = UNIT_CORE
+        self.face = face
+        x0, y0, x1, y1 = face.core
         self.ids = sorted(icons)
         rows = []
         for ident in self.ids:
             icon = icons[ident].astype(np.float32)
-            picture = cv2.resize(icon[..., :3] * (icon[..., 3:] / 255), (UNIT_SIZE, UNIT_SIZE), interpolation=cv2.INTER_AREA)
+            picture = cv2.resize(icon[..., :3] * (icon[..., 3:] / 255), (face.size, face.size), interpolation=cv2.INTER_AREA)
             rows.append(_flat_rgb(picture[y0:y1, x0:x1]))
         self._bank = np.stack(rows) if rows else np.zeros((0, 1), np.float32)
         self._same = self._bank @ self._bank.T >= ITEM_SAME       # 几个英雄共用一张头像时，不算分不清
@@ -281,14 +296,14 @@ class UnitIcons:
         """中心在 (cx, cy) 的头像是谁。"""
         if not self.ids:
             return None
-        half, reach = UNIT_SIZE / 2, UNIT_REACH
-        area = hud.crop(frame, Box(cx - half - reach, cy - half - reach, cx + half + reach, cy + half + reach)).astype(np.float32)
-        x0, y0, x1, y1 = UNIT_CORE
+        half, reach = self.face.size / 2 + self.face.reach, self.face.reach
+        area = hud.crop(frame, Box(cx - half, cy - half, cx + half, cy + half, self.face.anchor)).astype(np.float32)
+        x0, y0, x1, y1 = self.face.core
         queries = np.stack([_flat_rgb(area[dy + y0:dy + y1, dx + x0:dx + x1])
                             for dy in range(2 * reach + 1) for dx in range(2 * reach + 1)])
         scores = (queries @ self._bank.T).max(axis=0)
         top = int(scores.argmax())
         others = scores[~self._same[top]]
-        if scores[top] < UNIT_SCORE or (len(others) and scores[top] - others.max() < UNIT_LEAD):
+        if scores[top] < self.face.score or (len(others) and scores[top] - others.max() < self.face.lead):
             return None
         return self.ids[int(np.flatnonzero(self._same[top])[0])]

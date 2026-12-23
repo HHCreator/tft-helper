@@ -1,8 +1,9 @@
-"""棋盘上是谁：不认 3D 模型，用羁绊栏的数字、场上人数和买过的牌反推。
+"""棋盘上是谁：不认 3D 模型，用亲眼看到的头像、羁绊栏的数字、场上人数和买过的牌推。
 
-分两步：
+每回合打完有几秒伤害统计，上面有自己上场的英雄头像（最多 9 个，有时不全），结算页上也有：这些是一定在场的。
+没看到头像的回合、头像没显示全的，靠下面两步补上：
 
-1. candidates()：羁绊栏写着每个羁绊有几个不重复的英雄，把加起来和它一模一样的组合全找出来。
+1. candidates()：羁绊栏写着每个羁绊有几个不重复的英雄，把加起来和它一模一样的组合全找出来；看到头像的一定在里面。
    前期通常只有一两种，后期没激活的羁绊显示不全（最多 9 行），可能有几十上百种。
 2. solve_game()：整局一起看。上回合在场的多半还在，新上场的多半是刚买的，好几回合前买了又一直没上的多半已经卖了。
    把每回合的组合前后连起来，找最说得通的一条线，并算出每个英雄有几成把握。
@@ -19,7 +20,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from itertools import combinations_with_replacement
+from itertools import combinations_with_replacement, product
 from typing import Collection, Iterable, Mapping, Sequence
 
 import numpy as np
@@ -46,6 +47,7 @@ TOO_FEW, TOO_MANY = -1.5, -6.0                       # 不重复的英雄比人�
 KNOWN_EMBLEM, GUESSED_EMBLEM = -0.3, -6.5            # 新戴上一个见过的纹章；新戴上一个没见过的
 DROP_EMBLEM = -1.5                                   # 戴着的纹章没了（英雄换下去了）
 MISSING_SURE = -12.0                                 # 看到了在场的英雄，组合里却没有：每少一个
+MISREAD = -4.0                                       # 看到的英雄和羁绊栏对不上，要假设有一行读错了
 SURE = 0.85
 # 每一级商店里开始能刷出几费（再高的不靠海克斯之类拿不到）
 MAX_COST_AT = {1: 1, 2: 1, 3: 3, 4: 3, 5: 4, 6: 5}
@@ -76,7 +78,7 @@ class Clue:
     bought: Mapping[str, int] = field(default_factory=dict)      # 上一次线索以后买了哪些、几张
     emblems: tuple[str, ...] = ()                                # 到这时为止见过的纹章（对应的羁绊）
     maybe: tuple[str, ...] = ()                                  # 买过其中一张，但不知道是哪张
-    sure: tuple[str, ...] = ()                                   # 看到了、一定在场的（结算页上的头像）
+    sure: tuple[str, ...] = ()                                   # 看到了、一定在场的（伤害统计、结算页上的头像）
 
 
 @dataclass(frozen=True)
@@ -84,6 +86,7 @@ class Candidate:
     units: frozenset[str]
     emblems: tuple[str, ...]        # 要假设有这些羁绊的纹章才说得通
     weight: float                   # 这份羁绊栏占的比例
+    agrees: bool = True             # 和羁绊栏每一行都对得上
 
 
 @dataclass(frozen=True)
@@ -92,6 +95,8 @@ class BoardGuess:
     chance: Mapping[str, float]                  # 每个英雄在场的把握
     emblems: tuple[str, ...] = ()
     options: int = 1                             # 光看羁绊栏有几种组合对得上
+    seen: tuple[str, ...] = ()                   # 其中亲眼看到头像的
+    agrees: bool = True                          # 看到头像的都在里面，和羁绊栏也每一行都对得上
 
     @property
     def sure(self) -> bool:
@@ -166,7 +171,8 @@ class _Need:
     hidden_active: bool       # 它们里面会不会有激活的：显示的 9 行全是激活的，或者有一行没认出来
 
 
-def _needs(panel: TraitPanel, table: TraitTable, emblems: Counter[str]) -> _Need | None:
+def _needs(panel: TraitPanel, table: TraitTable, emblems: Counter[str], misread: str = "") -> _Need | None:
+    """misread：假设这个羁绊的数字读错了，几个人都行。"""
     low: dict[str, int] = {}
     high: dict[str, int] = {}
     for row in panel.rows:
@@ -174,6 +180,9 @@ def _needs(panel: TraitPanel, table: TraitTable, emblems: Counter[str]) -> _Need
         if trait in table.loose:
             continue
         first = table.first.get(trait, 1)
+        if trait == misread:
+            low[trait], high[trait] = 0, 99
+            continue
         if trait in table.starred:
             if row.count is not None:
                 a, b = -(-row.count // STARS), row.count
@@ -193,12 +202,13 @@ def _needs(panel: TraitPanel, table: TraitTable, emblems: Counter[str]) -> _Need
     return _Need(low, high, panel.hidden + panel.missing, panel.missing > 0 or all(row.active for row in panel.rows))
 
 
-def _search(need: _Need, table: TraitTable, size: int, owned: Collection[str], strangers: int) -> list[frozenset[str]]:
-    """所有对得上的组合，没见他买过的英雄最多 strangers 个。
+def _search(need: _Need, table: TraitTable, size: int, owned: Collection[str], strangers: int,
+            sure: Collection[str] = ()) -> list[frozenset[str]]:
+    """所有对得上的组合，没见他买过的英雄最多 strangers 个，sure 里的一定在。
     每一步挑“还缺人、可选的英雄最少”的羁绊，轮流试它的每个英雄，买过的先试。"""
     low, high = dict(need.low), dict(need.high)
     fits = [u for u, traits in table.units.items()
-            if sum(t not in high and t not in table.loose for t in traits) <= need.hidden
+            if u not in sure and sum(t not in high and t not in table.loose for t in traits) <= need.hidden
             and all(high.get(t, 1) > 0 for t in traits)]
     fits.sort(key=lambda u: u not in owned)
     found: set[frozenset[str]] = set()
@@ -270,29 +280,51 @@ def _search(need: _Need, table: TraitTable, size: int, owned: Collection[str], s
             put(unit, -1)
             chosen.pop()
 
+    for unit in sure:
+        if not usable(unit):
+            return []
+        chosen.append(unit)
+        put(unit, 1)
     walk(fits)
     return [units for units in found if units]
 
 
 def candidates(
     panel: TraitPanel, table: TraitTable, *, size: int, owned: Collection[str], emblems: Iterable[str] = (),
-    weight: float = 1.0,
+    weight: float = 1.0, sure: Collection[str] = (),
 ) -> list[Candidate]:
-    """一份羁绊栏对得上的所有组合。owned 是买过的和以前在场的英雄；从最合理的假设开始，说得通就不再放宽。"""
+    """一份羁绊栏对得上的所有组合。owned 是买过的和以前在场的英雄；从最合理的假设开始，说得通就不再放宽。
+
+    sure 是看到头像、一定在场的。它们和羁绊栏说不通时，试试假设其中一行读错了；还是不行就当没看到。"""
+    owned = {same for unit in (*owned, *sure) for same in table.same_name(unit)}
+    emblems = tuple(emblems)
+    if sure:
+        rows = [t for t in dict.fromkeys(table.alias.get(r.trait, r.trait) for r in panel.rows) if t not in table.loose]
+        twins = [frozenset(seen) for seen in product(*(table.same_name(u) for u in dict.fromkeys(sure)))]    # 同名的头像一样
+        found = [c for seen in twins for c in _candidates(panel, table, size, owned, emblems, weight, seen)]
+        if not any(len(c.emblems) <= len(emblems) for c in found):       # 要假设戴着没见过的纹章，不如也看看是不是读错了
+            found += [c for t in rows for seen in twins for c in _candidates(panel, table, size, owned, emblems, weight, seen, t)]
+        if found:
+            return found
+    return _candidates(panel, table, size, owned, emblems, weight)
+
+
+def _candidates(panel: TraitPanel, table: TraitTable, size: int, owned: Collection[str], emblems: Iterable[str], weight: float,
+                sure: frozenset[str] = frozenset(), misread: str = "") -> list[Candidate]:
+    """misread：假设这个羁绊的数字读错了；这时不再另外假设没见过的纹章。"""
     known = Counter(table.alias.get(t, t) for t in emblems)
-    owned = {same for unit in owned for same in table.same_name(unit)}
     traits = [t for t in dict.fromkeys(table.alias.get(r.trait, r.trait) for r in panel.rows)
               if t not in table.loose and t not in table.starred and sum(t in x for x in table.units.values()) > 1]
     worn = [t for t in known.elements() if t in traits]
     found: dict[tuple[frozenset[str], tuple[str, ...]], Candidate] = {}
 
     def attempt(extra: Counter[str], strangers: int) -> None:
-        need = _needs(panel, table, extra)
+        need = _needs(panel, table, extra, misread)
         if need is None:
             return
         used = tuple(sorted(extra.elements()))
-        for units in _search(need, table, size + 1, owned, strangers):
-            found.setdefault((units, used), Candidate(units, used, weight))
+        for units in _search(need, table, size + 1, owned, strangers, sure):
+            found.setdefault((units, used), Candidate(units, used, weight, agrees=not misread))
 
     def fits(owned_only: bool) -> bool:
         return any(len(c.units) == size and (not owned_only or c.units <= owned) for c in found.values())
@@ -305,6 +337,8 @@ def candidates(
                 attempt(Counter([worn[n]]), strangers)
         if fits(owned_only=strangers == 0):
             break
+    if misread:
+        return list(found.values())
     if not fits(owned_only=True):
         # 也可能戴着没见过的纹章
         for trait in traits:
@@ -345,15 +379,19 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
                     last[at[same]] = now
                     fresh[at[same]] = True
         known |= Counter(table.alias.get(t, t) for t in clue.emblems)
-        maybe = {same for unit in (*clue.maybe, *clue.sure) for same in table.same_name(unit)}
+        sure = tuple(u for u in dict.fromkeys(clue.sure) if u in at)
+        maybe = {same for unit in (*clue.maybe, *sure) for same in table.same_name(unit)}
         hinted |= maybe
         owned = {names[i] for i in np.flatnonzero(copies)} | seen | hinted
         found: dict[tuple[frozenset[str], tuple[str, ...]], Candidate] = {}
         for panel, weight in clue.panels:
-            for c in candidates(panel, table, size=clue.size, owned=owned, emblems=known.elements(), weight=weight):
+            for c in candidates(panel, table, size=clue.size, owned=owned, emblems=known.elements(), weight=weight, sure=sure):
                 old = found.get((c.units, c.emblems))
-                if old is None or old.weight < c.weight:
+                if old is None or (old.agrees, old.weight) < (c.agrees, c.weight):
                     found[c.units, c.emblems] = c
+        if sure and all(_unseen(c.units, sure, table) for c in found.values()):
+            # 看到的英雄和羁绊栏怎么都说不通：只信看到的
+            found[frozenset(sure), ()] = Candidate(frozenset(sure), (), 1.0, agrees=False)
         options = list(found.values())
         if not options:
             continue
@@ -373,10 +411,10 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
             else:
                 enter[i] = ENTER_NEVER + TOO_DEAR * max(0, table.cost[unit] - MAX_COST_AT.get(clue.size, 7))
         own = np.array([_size_fit(len(c.units) - clue.size) + float(np.log(max(c.weight, 0.02)))
-                        + MISSING_SURE * len(set(clue.sure) - c.units) for c in options])
+                        + MISSING_SURE * _unseen(c.units, sure, table) + MISREAD * (not c.agrees) for c in options])
         # 上回合在场的：这回合有没有买它；再加上“全都换下去”的几率当底数，前面 keep、enter 都是跟它比的
         more = np.where(fresh, BOUGHT_ON_BOARD, NOT_BOUGHT_ON_BOARD) - np.logaddexp(0, keep) + np.logaddexp(0, enter)
-        steps.append((now, options, on, own + on @ enter, keep - enter, more, Counter(known)))
+        steps.append((now, options, on, own + on @ enter, keep - enter, more, Counter(known), sure))
         # 以后的回合里，这些组合里出现过的英雄都算“有来源”
         seen |= set().union(*(c.units for c in options)) if len(options) <= 3 else set.intersection(
             *(set(c.units) for c in options))
@@ -395,13 +433,19 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
         back.append(_logsum(link + (step[3] + back[-1])[None, :], 1))
     back.reverse()
     path = _best_path(first, links, [s[3] for s in steps])
-    for (now, options, on, *_), f, b, pick in zip(steps, ahead, back, path):
+    for (now, options, on, *_, sure), f, b, pick in zip(steps, ahead, back, path):
         chance = np.exp(f + b - _logsum(f + b, 0)) @ on
         best = options[pick]
         order = sorted(best.units, key=lambda u: (-table.cost.get(u, 0), u))
+        seen = tuple(u for u in order if any(u in table.same_name(s) for s in sure))
         out[now] = BoardGuess(tuple(order), {u: round(float(chance[at[u]]), 3) for u in order}, best.emblems,
-                              len({c.units for c in options}))
+                              len({c.units for c in options}), seen, best.agrees and not _unseen(best.units, sure, table))
     return out
+
+
+def _unseen(units: Collection[str], sure: Iterable[str], table: TraitTable) -> int:
+    """看到头像的英雄里，有几个不在 units 里。"""
+    return sum(not any(same in units for same in table.same_name(u)) for u in sure)
 
 
 def _size_fit(more: int) -> float:
@@ -411,7 +455,7 @@ def _size_fit(more: int) -> float:
 def _link(before, after) -> np.ndarray:
     """上一回合的每种组合 → 这一回合的每种组合，有多说得通。"""
     _, options_a, on_a, *_ = before
-    _, options_b, on_b, _, stay, more, known = after
+    _, options_b, on_b, _, stay, more, known, _ = after
     both = on_a @ on_b.T
     gone = np.rint(on_a.sum(axis=1)[:, None] - both).astype(int)
     easier = np.asarray(LEAVE_EASIER)[np.minimum(gone, len(LEAVE_EASIER) - 1)]

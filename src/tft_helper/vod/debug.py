@@ -24,6 +24,9 @@ def boxes(hud: Hud, frame: Frame) -> list[tuple[str, Box]]:
     out += [("hp" if k == 0 else "", H.HEALTH.moved(dy=k * H.HEALTH_PITCH)) for k in range(H.PLAYERS)]
     out += [("items" if k == 0 else "", Box(H.BENCH_X - 19, y - 19, H.BENCH_X + 19, y + 19, "left"))
             for k in range(H.BENCH_SLOTS) for y in [H.BENCH_Y0 + k * H.BENCH_PITCH]]
+    x, y = H.TEAM_X, H.TEAM_Y0
+    out += [("team" if k == 0 else "", Box(x - 18, y - 18, x + 18, y + 18, "right").moved(dy=k * H.TEAM_PITCH))
+            for k in range(H.TEAM_ROWS)]
     x, y = H.AUGMENT_CENTER
     out.append(("augments", Box(x - 1.5 * H.AUGMENT_PITCH, y - 22, x + 1.5 * H.AUGMENT_PITCH, y + 22)))
     return out
@@ -40,6 +43,7 @@ def values(frame: Frame, reader: HudReader) -> dict[str, Any]:
         "shop": reader.shop_names(frame, costs), "costs": costs, "traits": reader.traits(frame),
         "items": reader.items.read(hud, frame) if reader.items else None,
         "augments": reader.augments.read(hud, frame) if reader.augments else None,
+        "team": reader.team(frame),
     }
 
 
@@ -60,7 +64,7 @@ def annotate(frame: Frame, reader: HudReader, read: dict[str, Any]) -> Image.Ima
         if name.startswith("card"):
             value = read["costs"][int(name[-1]) - 1]
         if name:
-            label = name if value is None or name in ("traits", "items", "augments") else f"{name} = {value}"
+            label = name if value is None or name in ("traits", "items", "augments", "team") else f"{name} = {value}"
             top = max(0.0, y0 - 18 * s)
             draw.rectangle([*draw.textbbox((x0, top), label, font=font)], fill=(0, 0, 0))
             draw.text((x0, top), label, fill=YELLOW, font=font)
@@ -89,4 +93,6 @@ def describe(frame: Frame, v: dict[str, Any], snap: Snapshot) -> str:
         lines.append("  装备栏 " + ("，".join(name(i) if i else UNREAD for i in v["items"]) or "空"))
     if v["augments"] is not None:
         lines.append("  海克斯 " + ("，".join("或".join(map(name, ids)) or UNREAD for ids in v["augments"]) or "没看到"))
+    if v["team"]:
+        lines.append("  伤害统计里有 " + "，".join(map(name, v["team"])))
     return "\n".join(lines)

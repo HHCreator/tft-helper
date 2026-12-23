@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
 from itertools import combinations
@@ -22,7 +23,8 @@ LONG_ENOUGH = 6.0
 REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
 PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
-PUT_BACK = 4.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过
+PUT_BACK = 6.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过
+TEAM_LAG = 12.0               # 回合开头这么多秒里看到的伤害统计，还是上一回合打完的
 MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就不拿来推棋盘
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
@@ -119,6 +121,7 @@ class Game:
     last_rank: int | None = None                 # 玩家列表里最后一次看到排第几
     place: int | None = None                     # 最后第几：出局画面、结算页上写的
     final: tuple[str, ...] = ()                  # 结算页上看到的最后棋盘（最多显示 8 个）
+    final_items: tuple[str, ...] = ()            # 结算页上看到的装备
 
     @property
     def t0(self) -> float:
@@ -497,9 +500,38 @@ def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: f
     return games
 
 
+def head_count(readings: Iterable[Reading], t0: float, t1: float) -> tuple[int, int, float] | None:
+    """这回合备战时棋盘上的大字“6/6”：(场上人数, 人口, 看到的时间)。没看到是 None。
+
+    要打起来时，传送门的光会盖住前面那个数字，“8/8”读成“2/8”：人口按最后看到的，人数取同样人口里最多的。"""
+    seen = [(r.value, r.t) for r in readings if r.kind == "units" and t0 <= r.t < t1 - STAGE_LAG]
+    if not seen:
+        return None
+    cap = seen[-1][0][1]
+    on, when = max((value[0], t) for value, t in seen if value[1] == cap)
+    return on, cap, when
+
+
+def teams(readings: Iterable[Reading], timeline: Sequence[Span]) -> list[list[Reading]]:
+    """每回合打完时看到的伤害统计（一回合可能有好几份：有的行认不出来、被挡住）。
+
+    统计要留到下一回合开头才收起来，所以回合刚开始时看到的是上一回合的。"""
+    out: list[list[Reading]] = [[] for _ in timeline]
+    starts = [s.t0 for s in timeline]
+    for r in readings:
+        if r.kind != "team":
+            continue
+        k = bisect_right(starts, r.t) - 1
+        if k >= 0 and r.t - starts[k] < min(TEAM_LAG, timeline[k].seconds / 2):
+            k -= 1
+        if k >= 0:
+            out[k].append(r)
+    return out
+
+
 def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float) -> Game:
-    level, gold, health, traits, units, bar = (
-        spans(readings, k, end) for k in ("level", "gold", "health", "traits", "units", "bar"))
+    level, gold, health, traits, bar = (spans(readings, k, end) for k in ("level", "gold", "health", "traits", "bar"))
+    faces = [tuple(dict.fromkeys(u for r in found for u in r.value if u in table.units)) for found in teams(readings, timeline)]
     items = benches(readings, end)
     results = [r.value for r in readings if r.kind == "result"]
     final = tuple(u for u in results[-1].get("units", ()) if u in table.units) if results else ()
@@ -541,15 +573,14 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
             if item in emblems and not worn[emblems[item]]:
                 worn[emblems[item]] += 1
 
-        # 备战时的大字“6/6”最后一次出现以后买的，要到下一回合才能上场
-        shown = [s for s in units if min(s.t1, t1) - max(s.t0, t0) > STAGE_LAG]
-        count, cap = shown[-1].value if shown else (0, 0)
-        if shown and shown[-1].t0 < t0 and r.level and cap < r.level + extra:
-            count = 0          # 升级以后没再看到大字（被挡住了）：还是上回合的数，不算
-        elif shown:
-            extra = max(0, cap - (at(level, min(shown[-1].t1, t1) - STAGE_LAG) or cap))
+        shown = head_count(readings, t0, t1)
+        count = 0              # 没看到就当满员
+        if shown:
+            count, cap, when = shown
+            extra = max(0, cap - (at(level, when + STAGE_LAG) or cap))
+        team = faces[k]        # 亲眼看到上场的
         counted.append(count)
-        r.size = count or (r.level + extra if r.level else None)
+        r.size = max(count or (r.level + extra if r.level else 0), len(team)) or None
         last_change = max((s.t0 for s in traits if t0 <= s.t0 < t1), default=t0)
         deadline = max(t0 + PLANNING, last_change + 1)
         pending += Counter(e.unit for e in r.bought if e.t <= deadline)
@@ -558,7 +589,8 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         r.panel = panels[0][0] if panels else None
         if panels and r.size:
             clues.append(Clue(panels, r.size, dict(pending), tuple(worn.elements()),
-                              tuple(u for e in maybe for u in e.options), final if k + 1 == len(timeline) else ()))
+                              tuple(u for e in maybe for u in e.options),
+                              tuple(dict.fromkeys((*team, *(final if k + 1 == len(timeline) else ()))))))
             pending, maybe = Counter(), []
         else:
             clues.append(None)
@@ -639,8 +671,9 @@ def to_dict(game: Game, snap: Snapshot) -> dict[str, Any]:
             "size": r.size,
             "traits": [{"id": t.trait, "name": name(t.trait), "count": t.count, "active": t.active}
                        for t in r.panel.rows] if r.panel else None,
-            "board": [{"id": u, "name": name(u), "chance": r.board.chance.get(u), "stars": star_guess(copies[u])}
-                      for u in r.board.units] if r.board else None,
+            "board": [{"id": u, "name": name(u), "chance": r.board.chance.get(u), "seen": u in r.board.seen,
+                       "stars": star_guess(copies[u])} for u in r.board.units] if r.board else None,
+            "agrees": r.board.agrees if r.board else None,
             "unseen": r.unseen,
             "emblems": named(r.board.emblems) if r.board else [],
             "entered": named(r.entered), "left": named(r.left), "turn": r.turn,

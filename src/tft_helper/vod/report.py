@@ -175,6 +175,8 @@ class _Page:
             board = f'<div class="board">{"".join(units)}</div>'
             if r.unseen:
                 board += f'<p class="missing">场上有 {r.size} 个，还有 {r.unseen} 个没推出来（也可能是同一个英雄上了两个）</p>'
+            if not r.board.agrees:
+                board += '<p class="missing">伤害统计里看到的英雄和羁绊栏对不上，有一边可能认错了</p>'
             if r.left:
                 gone = "".join(self.unit(u) for u in r.left)
                 board += f'<div class="board left"><span class="label">换下</span>{gone}</div>'
@@ -406,6 +408,8 @@ def text(game: Game, snap: Snapshot) -> str:
             bits.append("不确定 " + _names(r.board.doubtful(), snap))
         if r.unseen:
             bits.append(f"还有 {r.unseen} 个没推出来")
+        if r.board and not r.board.agrees:
+            bits.append("伤害统计和羁绊栏对不上")
         lines.append(f"{clock(r.t0):>7}  {r.stage}  " + "  ".join(bits) + ("  ← 大变阵" if r.turn else ""))
         for p in game.picks:
             if p.stage == r.stage and p.kind == "augment":

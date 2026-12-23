@@ -10,9 +10,9 @@ from vod_fake import en, table, trait_panel, unit, units, zh  # noqa: F401 — z
 from tft_helper.vod.board import Clue, TraitCount, TraitPanel, TraitTable, candidates, solve_game
 
 
-def clue(board, snap, table, *, bought=(), size=None, emblems=(), known=None, stars=None, maybe=()):
+def clue(board, snap, table, *, bought=(), size=None, emblems=(), known=None, stars=None, maybe=(), sure=()):
     panel = trait_panel(board, snap, table, emblems=emblems, stars=stars)
-    return Clue(((panel, 1.0),), size or len(board), Counter(bought), tuple(emblems if known is None else known), tuple(maybe))
+    return Clue(((panel, 1.0),), size or len(board), Counter(bought), tuple(emblems if known is None else known), tuple(maybe), tuple(sure))
 
 
 def test_table_knows_the_special_traits(zh, table):
@@ -145,3 +145,49 @@ def test_wrong_team_size_does_not_break_the_answer(zh, table, size):
     board = units("Thresh Jhin Mel Galio KSante Nasus Lucian")
     out = solve_game([clue(board, zh, table, bought=board, size=size)], table)[0]
     assert set(out.units) == set(board)
+
+
+# ---- 看到了头像 ----------------------------------------------------------------
+
+
+def test_a_seen_face_settles_which_twin_it_is(zh, table):
+    """塔里克和扎克羁绊一样，光看羁绊栏分不清；伤害统计里看到了扎克，就是扎克，没见他买过也一样。"""
+    rest = units("Nasus Mel Thresh Jhin Galio KSante")
+    out = solve_game([clue((*rest, unit("Zac")), zh, table, bought=rest, sure=units("Zac Thresh"))], table)[0]
+    assert set(out.units) == {*rest, unit("Zac")} and out.sure and out.agrees
+    assert set(out.seen) == set(units("Zac Thresh"))
+
+
+def test_the_rest_of_the_board_is_still_worked_out(zh, table):
+    """伤害统计没显示全：没看到的照样由羁绊栏和买过的牌补上。"""
+    for comp in zh.comps:
+        board = [u for u in comp.units if u in table.units]
+        out = solve_game([clue(board, zh, table, bought=board, sure=board[::2])], table)[0]
+        assert set(out.units) == set(board) and out.agrees and set(out.seen) == set(board[::2]), comp.name
+
+
+def test_a_misread_trait_count_does_not_hide_a_seen_face(zh, table):
+    """羁绊栏有一行的人数读错了，和看到的英雄对不上：信看到的，其余几行照样用。"""
+    board = units("Thresh Jhin Mel Galio KSante Nasus")
+    whole = trait_panel(board, zh, table)
+    k = next(i for i, r in enumerate(whole.rows) if r.count and r.count >= 2)
+    wrong = TraitCount(whole.rows[k].trait, whole.rows[k].count - 1, whole.rows[k].active)
+    panel = TraitPanel((*whole.rows[:k], wrong, *whole.rows[k + 1:]), whole.hidden)
+    seen = [u for u in board if wrong.trait in table.units[u]]
+    out = solve_game([Clue(((panel, 1.0),), len(board), Counter(board), sure=tuple(seen))], table)[0]
+    assert set(out.units) == set(board) and not out.agrees
+
+
+def test_only_the_seen_faces_are_left_when_nothing_fits(zh, table):
+    """整个羁绊栏都是别的东西：只剩看到的英雄，并且说明对不上。"""
+    panel = TraitPanel((TraitCount("DA_Amumu19_UniqueTrait", 1, True), TraitCount("DA_Virtuosos19", 9, True)))
+    out = solve_game([Clue(((panel, 1.0),), 3, sure=units("Thresh Nasus"))], table)[0]
+    assert out.units == units("Thresh Nasus") and not out.agrees and set(out.seen) == set(out.units)
+
+
+def test_a_seen_face_helps_the_rounds_around_it(zh, table):
+    """这回合看到了，前后几回合没看到的也跟着清楚：没买过的英雄，看到一次就算有来源。"""
+    board = units("Nasus Mel Thresh Jhin Galio KSante Zac")
+    rest = [u for u in board if u != unit("Zac")]
+    out = solve_game([clue(board, zh, table, bought=rest), clue(board, zh, table, sure=units("Zac")), clue(board, zh, table)], table)
+    assert all(unit("Zac") in guess.units and unit("Taric") not in guess.units for guess in out)

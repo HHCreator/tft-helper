@@ -135,6 +135,7 @@ class Screen:
     away: str = ""                                 # "" 看自己；other 看别人；choice 三选一；out 出局画面；result 结算页
     cards: tuple[str, ...] = ()                    # 三选一的三张（海克斯或装备 id）
     damage: tuple[int, ...] = ()                   # 每回合打完那几秒，右边换成伤害统计
+    team: tuple[str, ...] = ()                     # 伤害统计里从上到下是哪些英雄
     guest: bool = False                            # 在别人的棋盘上打
     dim: bool = False                              # 打开了阵容规划器，画面变暗
     lit: tuple[int, ...] = ()                      # 商店里哪几格带高亮
@@ -187,6 +188,7 @@ class Painter:
         if s.away == "result":
             return self._result(s)
         self._players(d, s)
+        self._damage(image, d, s)
         if s.away == "out":
             self._text(d, 960, 288, "YOU FINISHED", 17, fill=(176, 171, 151))
             self._text(d, 960, 330, f"{ordinal(s.place)} PLACE", 50, fill=(237, 228, 210))
@@ -222,19 +224,29 @@ class Painter:
     def _players(self, d: ImageDraw.ImageDraw, s: Screen) -> None:
         """右边的玩家列表：自己的血量字大；别人的血量在更右边，框里只有名字的几个字母。或者几秒伤害统计。"""
         middle = (H.HEALTH.x0 + H.HEALTH.x1) / 2
+        stats = bool(s.damage or s.team)
         for k in range(H.PLAYERS):
             y = (H.HEALTH.y0 + H.HEALTH.y1) / 2 + k * H.HEALTH_PITCH
             d.rectangle([self._x(1700, "right"), y - 24, self._x(1915, "right"), y + 24], fill=(20, 28, 32))
-            if k == (0 if s.damage else s.health[1] - 1):
+            if k == (0 if stats else s.health[1] - 1):
                 self._digits(d, middle, y, s.health[0], 16, "right")
-            elif s.damage:
+            elif stats:
                 if k == 1:
                     self._text(d, 1800, y, "Damage Dealt", 13, "right")
-                elif 3 <= k < 3 + len(s.damage):
-                    self._digits(d, middle, y, s.damage[k - 3], 12, "right")
             else:
                 self._text(d, 1780, y, f"player {'abcdefgh'[k]}lil", 13, "right")
                 self._digits(d, 1842, y, 77 - 6 * k, 10, "right")
+
+    def _damage(self, image: Image.Image, d: ImageDraw.ImageDraw, s: Screen) -> None:
+        """伤害统计：每个英雄一行，头像和伤害。"""
+        for k in range(max(len(s.team), len(s.damage))):
+            y = H.TEAM_Y0 + k * H.TEAM_PITCH
+            d.rectangle([self._x(1738, "right"), y - 21, self._x(1915, "right"), y + 21], fill=(20, 28, 32))
+            if k < len(s.team):
+                icon = Image.fromarray(pattern(s.team[k])[..., :3]).resize((35, 35), Image.LANCZOS)
+                image.paste(icon, (round(self._x(H.TEAM_X, "right") - 17.5), round(y - 17.5)))
+            if k < len(s.damage):
+                self._digits(d, 1808, y, s.damage[k], 12, "right")
 
     def _count(self, d: ImageDraw.ImageDraw, on: int, cap: int) -> None:
         """棋盘上的大字“6/6”：满员时是深色的，没满时发蓝光；左边有个头盔图标，两位数时整个更宽。"""
