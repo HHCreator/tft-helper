@@ -97,10 +97,10 @@ def lines(r: Round, t: float, v: dict[str, Any], snap: Snapshot) -> list[str]:
         "shop: " + " | ".join("-" if u == "" else "?" if u is None else name(u) for u in v["shop"] or ()),
         "traits: " + traits + (f"  +{v['traits']['hidden']}" if v["traits"] and v["traits"]["hidden"] else ""),
         "items: " + " | ".join(name(i) if i else "?" for i in v["items"] or ()),
-        "augments: " + " | ".join("/".join(map(name, ids)) or "?" for ids in v["augments"] or ()),
+        f"rolls {r.rolls}   bought: " + " | ".join(name(e.unit) for e in r.bought),
         "board: " + (" | ".join(name(u) + ("*" if u in r.board.seen else "" if r.board.chance.get(u, 1) >= 0.85 else "?")
                                for u in r.board.units) + ("" if r.board.agrees else "   !!") if r.board else "?"),
-        "bought: " + " | ".join(name(e.unit) for e in r.bought) + f"   rolls {r.rolls}",
+        "augments: " + " | ".join("/".join(dict.fromkeys(map(name, ids))) or "?" for ids in v["augments"] or ()),
     ]
 
 

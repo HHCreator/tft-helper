@@ -211,7 +211,7 @@ def _search(need: _Need, table: TraitTable, size: int, owned: Collection[str], s
             if u not in sure and sum(t not in high and t not in table.loose for t in traits) <= need.hidden
             and all(high.get(t, 1) > 0 for t in traits)]
     fits.sort(key=lambda u: u not in owned)
-    found: set[frozenset[str]] = set()
+    found: dict[frozenset[str], None] = {}      # 按找到的先后：分不出高下时取前面的，每次跑结果都一样
     chosen: list[str] = []
     extra: Counter[str] = Counter()      # 没显示的羁绊各有几个人
     left = strangers
@@ -253,7 +253,7 @@ def _search(need: _Need, table: TraitTable, size: int, owned: Collection[str], s
             return
         open_traits = [t for t, v in low.items() if v > 0]
         if not open_traits:
-            found.add(frozenset(chosen))
+            found[frozenset(chosen)] = None
             # 还有空位：再加上只带“没显示的羁绊”或者人数没读准的羁绊的英雄，只试买过的
             if len(chosen) < size:
                 rest = [u for u in pool if u in owned]

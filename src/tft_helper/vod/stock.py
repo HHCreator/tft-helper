@@ -1,6 +1,6 @@
-"""每回合开始时手里有什么：合好的装备、还没合的散件、买过几张牌。
+"""每回合开始时手里有什么：合好的装备、还没合的散件、各有几张牌。
 
-画面上看不到装备带在谁身上，只看得到装备栏里少了什么、多了什么。先后用掉两个能合的散件，不等于合成了一件：
+装备：画面上看不到装备带在谁身上，只看得到装备栏里少了什么、多了什么。先后用掉两个能合的散件，不等于合成了一件：
 多半是带在两个英雄身上。所以只有看到证据才算合成：
 
 - 两个散件在同一时刻从装备栏里没了（game.ItemEvent 的 craft）；
@@ -15,16 +15,16 @@ from __future__ import annotations
 import math
 from collections import Counter
 from dataclasses import dataclass, field
-from itertools import groupby
+from itertools import combinations, groupby
 from typing import Iterable, Mapping, Sequence
 
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.vod.game import Game, ItemEvent, stage_key
+from tft_helper.vod.game import Game, ItemEvent, Round, Sale, stage_key
 
 REFORGER, REMOVER = "reforger", "remover"
 TOOL_TIME = 3.0               # 用了重铸器、拆卸器以后这么多秒内回到装备栏的，就是换来的、拆下来的
 WHOLE = ("craftable", "emblem", "artifact", "radiant")
-KEPT = 2                      # 看不到他卖牌：过了这么多回合没上场、没再买，以后也一直没有的，就当卖了
+KEPT = 2                      # 没看出他卖了，但是过了这么多回合没上场、没再买，以后也一直没有的，也当卖了
 
 
 @dataclass(frozen=True)
@@ -219,22 +219,78 @@ def stocks(game: Game, snap: Snapshot) -> list[Stock]:
                     ledger.see(r.stage, piece.item)
     ledger.finish(game.final_items)
 
-    last: dict[str, int] = {}                    # 英雄 → 最后一次上场或者买它是第几回合
-    for k, r in enumerate(game.rounds):
-        last.update(dict.fromkeys((*(r.board.units if r.board else ()), *r.fought, *(e.unit for e in r.bought)), k))
-    copies: Counter[str] = Counter()
     out: list[Stock] = []
-    board: tuple[str, ...] = ()
-    for k, r in enumerate(game.rounds):
-        seen = {u: max(copies[u], 1) for u in {*copies, *board} if last[u] >= k - KEPT}
+    for k, (r, copies) in enumerate(zip(game.rounds, hands(game, snap)[0])):
         until = game.rounds[k + 1].t0 if k + 1 < len(game.rounds) else math.inf
         coming = tuple(p.item for p in ledger.pieces if p.new and r.t0 <= p.t0 < until and p.item in ledger.whole | ledger.single)
-        out.append(Stock(*ledger.held(r.t0), seen, coming))
-        # 三张一定会合起来：打的时候是一星，回合开始时最多两张（多的是卖了）；两星至少三张（没见他买的，是野怪掉的、海克斯给的）
-        for unit, stars in r.fought.items():
-            copies[unit] = min(copies[unit], 3 ** stars - 1)
-        copies.update(e.unit for e in r.bought)
-        for unit, stars in r.fought.items():
-            copies[unit] = max(copies[unit], 3 ** (stars - 1))
-        board = r.board.units if r.board else board
+        out.append(Stock(*ledger.held(r.t0), copies, coming))
     return out
+
+
+# ---- 手里几张牌 ----------------------------------------------------------------
+
+
+def sale_value(cost: int, stars: int) -> int:
+    """卖掉能拿几块：一费的两星卖 3 块，别的两星、三星比买的时候少 1 块。"""
+    return cost * 3 ** (stars - 1) - (stars > 1 and cost > 1)
+
+
+def hands(game: Game, snap: Snapshot) -> tuple[list[dict[str, int]], list[tuple[Sale, tuple[tuple[str, int], ...]]]]:
+    """(每回合开始时手里各有几张, 每次卖的多半是谁)：买了加，卖了减，再照看到的星级改。
+
+    野怪掉的、选秀拿的看不到，在场上才知道有。看得到金币变多了多少，看不到卖的是谁：按卖的价钱对，先猜这回合从场上下来的、
+    以后再没上过场也没再买的。"""
+    rounds = game.rounds
+    active = [{*(r.board.units if r.board else ()), *r.fought, *(e.unit for e in r.bought)} for r in rounds]
+    last = {u: k for k, units in enumerate(active) for u in units}            # 最后一次上场或者买它是第几回合
+    copies: Counter[str] = Counter()
+    out: list[dict[str, int]] = []
+    sold: list[tuple[Sale, tuple[tuple[str, int], ...]]] = []
+    board: tuple[str, ...] = ()
+    for k, r in enumerate(rounds):
+        held = {}
+        for u in dict.fromkeys((*copies, *board)):
+            if last[u] >= k - KEPT and (copies[u] > 0 or u in board):
+                held[u] = min(max(copies[u], u in board), 3 ** _stars(rounds, u, k) - 1)
+        out.append(held)
+        # 三张一定会合起来：打的时候是一星，回合开始时最多两张（多的是卖了）；两星至少三张（没见他买的，是野怪掉的、海克斯给的）
+        for u, stars in r.fought.items():
+            copies[u] = min(copies[u], 3 ** stars - 1)
+        now = r.board.units if r.board else board
+        for event in sorted((*r.bought, *r.sales), key=lambda e: e.t):
+            if isinstance(event, Sale):
+                gone = _sold(event.gold, copies, snap, set(board) - set(now), set(now), {u for u, j in last.items() if j > k})
+                sold.append((event, gone))
+                for u, n in gone:
+                    copies[u] -= n
+            else:
+                copies[event.unit] += 1
+        for u in now:
+            copies[u] = max(copies[u], 3 ** (r.fought.get(u, 1) - 1))
+        board = now
+    return out, sold
+
+
+def _stars(rounds: Sequence[Round], unit: str, k: int) -> int:
+    """第 k 回合开始时最多几星：前后离得最近的两次在伤害统计里看到它时，几星高的那个。
+
+    没上过场的算一星：凑够三张自己就合成两星了，不会留在备战席上不用。整局都没见过伤害统计的，说不准，算三星。"""
+    if not any(r.fought for r in rounds):
+        return 3
+    before = next((r.fought[unit] for r in reversed(rounds[:k]) if unit in r.fought), 1)
+    after = next((r.fought[unit] for r in rounds[k:] if unit in r.fought), 1)
+    return max(before, after)
+
+
+def _sold(gold: int, copies: Mapping[str, int], snap: Snapshot, left: set[str], on: set[str], later: set[str]) -> tuple[tuple[str, int], ...]:
+    """卖的是哪几张：[(英雄, 几张)]。left：这回合从场上下来的；on：打的时候在场上的；later：以后还上场或者还买的。对不上价钱是空。"""
+    pieces = []
+    for unit, n in copies.items():
+        cost = snap.unit_cost(unit)
+        for stars, count in ((2, n // 3), (1, n % 3)):
+            spare = count - (unit in on and (stars == 2 or n < 3))          # 场上那张没卖
+            doubt = 0 if unit in left else 2 if unit in on else 1 if unit not in later else 3
+            pieces += [(doubt, sale_value(cost, stars), unit, 3 ** (stars - 1))] * max(0, spare)
+    ways = [way for size in (1, 2, 3) for way in combinations(pieces, size) if sum(p[1] for p in way) == gold]
+    best = min(ways, key=lambda way: (sum(p[0] for p in way) + len(way) - 1, len(way), [p[2] for p in way]), default=())
+    return tuple((p[2], p[3]) for p in best)

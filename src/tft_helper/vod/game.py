@@ -22,6 +22,7 @@ BLIP = 1.6                    # 秒：只出现这么一会儿、前后又一样
 FAR_STAGE = 3                 # 一下跳过这么多回合以上时，要停留 LONG_ENOUGH 秒才信
 LONG_ENOUGH = 6.0
 REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
+PAID_AFTER = 2.5              # 回合开始后这么多秒里金币变多是发钱，再往后是卖牌
 PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
 PUT_BACK = 8.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过（实测拖着看最长 7 秒）
@@ -58,6 +59,23 @@ class ShopEvent:
 
 
 @dataclass(frozen=True)
+class Offer:
+    """商店里换上来的一批牌。"""
+
+    t: float
+    kind: str                        # roll 花钱搜的 / refresh 回合开头自动换的 / still 没换：商店锁着，或者回合开头没看到
+    units: tuple[str | None, ...]    # None 是没认出来，空字符串是空格子
+
+
+@dataclass(frozen=True)
+class Sale:
+    """金币自己变多了：卖了牌（不知道是哪张），也可能是捡到了钱。"""
+
+    t: float
+    gold: int
+
+
+@dataclass(frozen=True)
 class ItemEvent:
     t: float
     kind: str                        # gain 得到 / use 用掉 / craft 两个散件合成（在装备栏里合，或者先后很快地带到一个英雄身上）
@@ -91,15 +109,18 @@ class Round:
     stage: str
     t0: float
     t1: float
-    level: int | None = None
-    gold_start: int | None = None
+    level: int | None = None                     # 这回合打的时候几级
+    level_start: int | None = None               # 回合开始时几级
+    gold_start: int | None = None                # 发完钱、还没花的时候；开头在三选一的，是选完那一刻
     gold_end: int | None = None
     health: int | None = None
     rank: int | None = None
     fought: dict[str, int] = field(default_factory=dict)    # 打完时伤害统计里看到的英雄 → 几星，伤害高的在前
     stars: dict[str, int] = field(default_factory=dict)     # 场上每个英雄几星：看到的，没看到的按以前看到的、买过几张估
     rolls: int = 0
+    offers: list[Offer] = field(default_factory=list)       # 商店里依次出现过哪几批
     bought: list[ShopEvent] = field(default_factory=list)
+    sales: list[Sale] = field(default_factory=list)
     items: list[ItemEvent] = field(default_factory=list)
     bench: tuple[str, ...] | None = None         # 回合结束时装备栏里还剩什么
     size: int | None = None                      # 场上人数
@@ -305,6 +326,27 @@ def _missed(t: float, extra: int, shop: Sequence[str], cost: dict[str, int]) -> 
         if ways:
             return [ShopEvent(t, "maybe", options=tuple(sorted(set().union(*ways))))]
     return []
+
+
+def offers(events: Sequence[ShopEvent], shops: Sequence[Reading], t0: float, t1: float) -> list[Offer]:
+    """t0 到 t1 这一回合里，商店依次出现过哪几批牌。"""
+    turns = [(e.t, e.kind) for e in events if e.kind in ("roll", "refresh") and t0 - STAGE_LAG <= e.t < t1 - STAGE_LAG]
+    if not turns or turns[0][0] > t0 + REFRESH_AFTER:
+        turns.insert(0, (t0, "still"))
+    return [Offer(t, kind, tuple(next((r.value for r in reversed(shops) if r.t <= t + 1e-6), ()))) for t, kind in turns]
+
+
+def sales(gold: Sequence[Span], events: Sequence[ShopEvent], bar: Sequence[Span], starts: Sequence[float], cost: dict[str, int]) -> list[Sale]:
+    """金币自己变多的时刻：卖了牌。回合开头发的钱、刚从三选一回来时的变化不算。"""
+    quiet = [(t - REFRESH_BEFORE, t + PAID_AFTER) for t in starts] + [(b.t0 - 1, b.t0 + STAGE_LAG) for b in bar if b.value]
+    out = []
+    for before, now in zip(gold, gold[1:]):
+        if None in (before.value, now.value) or now.value <= before.value or any(a <= now.t0 <= b for a, b in quiet):
+            continue
+        # 同一眼里还买了牌、搜了牌的，把花掉的加回来
+        spent = sum(cost.get(e.unit, 0) if e.kind == "buy" else ROLL_COST for e in events if e.kind in ("buy", "roll") and abs(e.t - now.t0) < 0.2)
+        out.append(Sale(now.t0, now.value - before.value + spent))
+    return out
 
 
 # ---- 装备 --------------------------------------------------------------------
@@ -575,7 +617,9 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     results = [r.value for r in readings if r.kind == "result"]
     last = results[-1] if results else {}
     final = tuple(u for u in last.get("units", ()) if u in table.units)
-    events = shop_events(readings, [s.t0 for s in timeline], {u.id: u.cost for u in snap.units.values()})
+    cost, starts = {u.id: u.cost for u in snap.units.values()}, [s.t0 for s in timeline]
+    events, shops = shop_events(readings, starts, cost), [r for r in readings if r.kind == "shop"]
+    sold = sales(gold, events, bar, starts, cost)
     used = item_events(readings, snap, end)
     emblems = emblem_traits(snap)
     rounds: list[Round] = []
@@ -590,13 +634,21 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         r = Round(span.value, t0, t1, fought=fought[k])
         current = longest(level, t0, t1)
         if current is not None:
-            top_level = max(top_level, current) if current <= top_level + 2 or not top_level else top_level
+            before, top_level = top_level, max(top_level, current) if current <= top_level + 2 or not top_level else top_level
+            began = at(level, t0 + STAGE_LAG)
+            r.level_start = began if began is not None and before <= began <= top_level else before
         r.level = top_level or None
-        # 回合一开始发钱，手快的马上就花：取头几秒里最多的那个数。开头在选海克斯、选秀时看不到金币，从看得到时算起
+        r.level_start = r.level_start or r.level
+        # 回合一开始发钱，手快的马上就花：取头几秒里最多的那个数。开头在选海克斯、选秀时看不到金币，看得到时钱早就发了
         seen = next((b.t0 for b in bar if b.value and b.t1 > t0), t0)
-        first = min(max(t0, seen) + REFRESH_AFTER, max(t0, t1 - REFRESH_BEFORE))
-        r.gold_start = max((g.value for g in gold if g.t0 <= first and g.t1 > t0), default=None)
+        if seen > t0 + STAGE_LAG:
+            r.gold_start = at(gold, min(seen + STAGE_LAG, t1))
+        else:
+            first = min(t0 + REFRESH_AFTER, max(t0, t1 - REFRESH_BEFORE))
+            r.gold_start = max((g.value for g in gold if g.t0 <= first and g.t1 > t0), default=None)
         r.gold_end = at(gold, t1 - REFRESH_BEFORE)
+        r.offers = offers(events, shops, t0, t1)
+        r.sales = [x for x in sold if t0 <= x.t < t1]
         state = longest(health, t0, t1)
         r.health, r.rank = state if state else (None, None)
         mine = [e for e in events if t0 <= e.t < t1 or (k == 0 and e.t < t0)]
@@ -639,6 +691,9 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
 
     previous: BoardGuess | None = None
     for r, guess, count in zip(rounds, solve_game(clues, table), counted):
+        if guess is None and r.fought and len(r.fought) >= (r.size or 0):       # 没有羁绊栏，但是打完时一个不少都看到了
+            seen_all = tuple(sorted(r.fought, key=lambda u: -table.cost[u]))
+            guess = BoardGuess(seen_all, dict.fromkeys(seen_all, 1.0), seen=seen_all)
         r.board = guess
         if guess is None:
             continue

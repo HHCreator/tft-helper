@@ -1,13 +1,14 @@
-"""录像识别：装备栏的变化 → 每回合手里有哪些成装、散件。装备栏的内容都是编的。"""
+"""录像识别：装备栏的变化 → 每回合手里有哪些成装、散件；买牌、卖牌 → 手里各几张。内容都是编的。"""
 
 from __future__ import annotations
 
 import pytest
 
 from vod_fake import item, units, zh  # noqa: F401 — fixture
-from tft_helper.vod.game import Game, Round, ShopEvent, item_events
+from tft_helper.vod.board import BoardGuess
+from tft_helper.vod.game import Game, Round, Sale, ShopEvent, item_events
 from tft_helper.vod.reader import Reading
-from tft_helper.vod.stock import stocks
+from tft_helper.vod.stock import hands, sale_value, stocks
 
 STAGES = ("2-5", "2-6", "2-7", "3-1", "3-2", "3-3", "3-4", "3-5")       # 每回合 40 秒，从 2-5 开始
 
@@ -98,15 +99,42 @@ def test_a_component_from_the_carousel_is_new_once(held):
     assert found["3-4"][2] == "BFSword" and found["3-5"][1:] == ("BFSword BFSword", "")
 
 
-def test_cards_not_used_for_a_while_were_sold(zh):
-    """2-5 买的三张奥拉夫以后再没上过场，过两回合就不算在手里了；内瑟斯 3-3 又上场，一直算。"""
-    def buys(t: float, names: str) -> list[ShopEvent]:
-        return [ShopEvent(t, "buy", u) for u in units(names)]
+def played(zh, bought: dict[str, str], fought: dict[str, str], sold: dict[str, str] | None = None) -> dict[str, str]:
+    """买了谁、打的时候看到谁（“Nasus2”是两星）、金币多了几块 → 每回合开始时手里各几张，写成“Nasus 2 Olaf 1”。"""
+    rounds = []
+    for k, stage in enumerate(STAGES):
+        r = Round(stage, 40.0 * k, 40.0 * k + 40)
+        r.bought = [ShopEvent(r.t0 + 5 + i, "buy", u) for i, u in enumerate(units(bought.get(stage, "")))]
+        r.sales = [Sale(r.t0 + 20 + i, int(gold)) for i, gold in enumerate((sold or {}).get(stage, "").split())]
+        r.fought = {units(name.rstrip("23"))[0]: int(name[-1]) if name[-1] in "23" else 1 for name in fought.get(stage, "").split()}
+        if r.fought:
+            r.board = BoardGuess(tuple(r.fought), {}, seen=tuple(r.fought))
+        rounds.append(r)
+    found, _ = hands(Game(rounds), zh)
+    return {stage: " ".join(f"{u[3:-2]} {n}" for u, n in sorted(copies.items())) for stage, copies in zip(STAGES, found)}
 
-    rounds = [Round(s, 40.0 * k, 40.0 * k + 40) for k, s in enumerate(STAGES)]
-    rounds[0].bought = buys(5, "Olaf Olaf Olaf Nasus Nasus")
-    rounds[0].fought = dict.fromkeys(units("Olaf Nasus"), 1)
-    rounds[5].fought = {units("Nasus")[0]: 1}
-    olaf, nasus = units("Olaf Nasus")
-    found = [(s.copies.get(olaf, 0), s.copies.get(nasus, 0)) for s in stocks(Game(rounds), zh)]
-    assert found == [(0, 0), (3, 2), (3, 2), (0, 2), (0, 2), (0, 2), (0, 2), (0, 2)]
+
+def test_cards_not_used_for_a_while_were_sold(zh):
+    """2-5 买的奥拉夫以后再没上过场，过两回合就不算在手里了；内瑟斯 3-3 又上场，一直算。"""
+    found = played(zh, {"2-5": "Olaf Nasus Nasus"}, {"2-5": "Olaf Nasus", "3-3": "Nasus"})
+    assert found["2-5"] == "" and found["2-6"] == found["2-7"] == "Nasus 2 Olaf 1" and found["3-1"] == found["3-5"] == "Nasus 2"
+
+
+def test_three_of_a_kind_would_have_become_two_stars(zh):
+    """买过三张，可是打的时候一直是一星：中间卖过，手里最多两张。看到两星的，至少有三张。"""
+    assert played(zh, {"2-5": "Olaf Olaf Olaf"}, {"2-6": "Olaf", "2-7": "Olaf"})["2-6"] == "Olaf 2"
+    assert played(zh, {"2-5": "Olaf"}, {"2-6": "Olaf2", "2-7": "Olaf2"})["2-7"] == "Olaf 3"
+    assert played(zh, {"2-5": "Olaf Olaf Olaf"}, {})["2-6"] == "Olaf 3"                # 整局都没见过伤害统计，说不准
+
+
+def test_gold_that_grows_by_itself_says_who_was_sold(zh):
+    """金币多了几块，就是卖了值几块的牌：先猜这回合从场上下来的，再猜以后都没用过的，场上还在打的不算。"""
+    bought = {"2-5": "Olaf Nasus Ashe", "2-6": "Sett"}                 # 奥拉夫、瑟提一费，内瑟斯、艾希二费
+    fought = {"2-5": "Olaf Nasus", "2-6": "Olaf Nasus", "2-7": "Nasus Sett", "3-1": "Nasus Sett"}
+    assert played(zh, bought, fought)["3-1"] == "Nasus 1 Olaf 1 Sett 1"
+    found = played(zh, bought, fought, {"2-6": "2", "2-7": "1", "3-1": "7"})
+    assert found["2-7"] == "Nasus 1 Olaf 1 Sett 1"                     # 卖的是一直没上场的艾希，不是内瑟斯
+    assert found["3-1"] == found["3-2"] == "Nasus 1 Sett 1"            # 奥拉夫下了场就卖了；7 块对不上谁，是捡到的
+    found = played(zh, {"2-5": "Olaf Olaf Olaf Ashe"}, {"2-5": "Olaf2", "2-6": "Nasus"}, {"2-6": "5"})
+    assert found["2-6"] == "Ashe 1 Olaf 3" and found["2-7"] == "Nasus 1"                       # 两星奥拉夫 3 块，艾希 2 块
+    assert [sale_value(1, 2), sale_value(2, 1), sale_value(2, 2), sale_value(4, 2), sale_value(1, 3)] == [3, 2, 5, 11, 9]

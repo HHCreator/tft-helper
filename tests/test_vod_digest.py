@@ -157,22 +157,40 @@ def test_a_big_change_says_what_just_happened(game, zh, table):
     """4-2 升 8 换成最后的阵容；3-2 那回合得到的装备离得远，不算。"""
     d = D.digest(game, zh, None, "对局")
     (turn,) = d.turns
-    assert (turn.stage, turn.level, turn.after) == ("4-2", 8, THRESH) and turn.leveled and turn.items == ()
+    assert (turn.stage, turn.leveled, turn.after) == ("4-2", 8, THRESH) and turn.items == ()
     assert set(turn.entered) >= set(units("Mel Jhin Galio")) and "升级" in turn.reasons
     said = D.turn_text(turn, zh)
-    assert said.startswith("4-2 大变阵 ") and "→ 古典乐 锤石（8 级 50 金 76 血）上 " in said and said.endswith("｜升 8")
+    assert said.startswith("4-2 大变阵 ") and "→ 古典乐 锤石（8 级 50 金 76 血）上 " in said and said.endswith("｜升 8，锤石 刚解锁")
     assert "  " + said in D.text(d, zh).splitlines()
-    assert "大变阵 1 次：升级 1 次；回合 4-2 1 次" in D.summary([d], zh)
+    assert "大变阵 1 次：升级 1 次，刚解锁、凑解锁条件 1 次；回合 4-2 1 次" in D.summary([d], zh)
 
     log = Log(zh, table)(0, stage="3-1", bar=True, level=6, health=[90, 2]).board(5, "Olaf Taric Nasus Sett Kennen")
     for k in range(3):
         log.shop(1 + 3 * k, " ".join(["-"] * k + ["Jhin"] * (3 - k) + ["Ashe", "Olaf"]), 50 - 4 * k)
-    log.shop(10, "- - - Ashe Olaf", 38)(20, items=bench("BFSword"))
-    log(40, stage="3-2")(41, choice=None).board(45, "Thresh Mel Jhin Galio KSante Taric")(80, stage="3-3")
+    log.shop(10, "- - - Ashe Olaf", 38)(20, items=bench("BFSword")).team(38, "Olaf Taric Nasus Sett Kennen")
+    log(40, stage="3-2")(41, choice=None).board(45, "Thresh Mel Jhin Galio KSante Taric").team(78, "Jhin2 Thresh Mel Galio KSante Taric")(80, stage="3-3")
     (turn,) = D.digest(build(log.rows, zh, table, 120.0)[0], zh).turns
     assert turn.stage == "3-2" and not turn.leveled and turn.items == (SWORD,) and turn.ready == tuple(units("Jhin"))
-    assert D.why_text(turn, zh) == f"得到 {zh.name(SWORD)}，{zh.short_name(units('Jhin')[0])} 够两星"
-    assert D.turn_text(D.Turn("3-2", None, None, None, "", "", (), (), False, (), (), ()), zh).endswith("没看到升级、海克斯、装备或者两星")
+    assert D.why_text(turn, zh) == f"得到 {zh.name(SWORD)}，{zh.short_name(units('Jhin')[0])} 够两星，锤石 刚解锁"
+    assert D.turn_text(D.Turn("3-2", None, None, None, "", "", (), (), None, (), (), ()), zh).endswith("没看到升级、海克斯、装备或者两星")
+
+
+def test_a_change_made_to_unlock_someone(zh, table, planner):
+    """扎克要先上 5 个海之歌或者主宰：3-2 换上的安妮、塔里克凑了条件，3-3 商店里才有扎克。金币多的那次卖了人。"""
+    log = Log(zh, table)(0, stage="3-1", bar=True, level=6, gold=30).board(5, "Olaf Nasus Sett Kennen Jhin").team(38, "Jhin Olaf Nasus Sett Kennen")
+    log(40, stage="3-2").board(45, "Annie Taric Yorick Jhin Nasus").team(78, "Jhin Annie Nasus Taric Yorick")
+    log(80, stage="3-3").shop(81, "Zac Ashe Olaf Sett Nasus", 40).shop(90, "- Ashe Olaf Sett Nasus", 36).board(95, "Zac Annie Taric Yorick Nasus")
+    log.team(118, "Annie Zac Nasus Taric Yorick")(120, stage="3-4")
+    game = build(log.rows, zh, table, 160.0)[0]
+    d = D.digest(game, zh, planner)
+    (turn,) = d.turns
+    zac, annie, taric = units("Zac Annie Taric")
+    assert turn.stage == "3-2" and {who: set(by) >= {annie, taric} for who, by in turn.toward} == {zac: True}
+    assert D.why_text(turn, zh).endswith("凑了 扎克 的解锁条件") and turn.reasons == ("刚解锁、凑解锁条件",)
+    cards = {c.unit: c for c in D.key_cards(game, [zh.comp(THRESH), zh.comp(ASHE)], planner)}
+    assert zac not in cards and D.card_text(D.Card(zac, 1, "3-3", 1, "3-3"), zh) == "扎克 见过 1 张（3-3），买了 1 张（3-3）"
+    jhin, thresh = (cards[u] for u in units("Jhin Thresh"))
+    assert D.card_text(jhin, zh) == "烬 没见过" and D.card_text(thresh, zh) == "锤石 没见过（要解锁）"
 
 
 def test_doubts_name_the_rounds_that_do_not_add_up(zh, table):
@@ -199,7 +217,7 @@ def test_one_round_step_by_step(zh, table):
     log.team(76, "Mel2 Jhin Nasus Galio")(80, stage="4-3")
     (game,) = build(log.rows, zh, table, 100.0)
     said = story(game, "4-2", log.rows, zh).splitlines()
-    assert said[0] == "4-2（0:40 起 40 秒）8 级 54 金 60 血"
+    assert said[0] == "4-2（0:40 起 40 秒）7 级 54 金 60 血"              # 升级之前
     assert said[1:7] == [
         "  +0 秒 海克斯 腰带铁匠 / 清晰头脑 / 羁绊之树，选了 清晰头脑（想了 6 秒）".replace("腰带铁匠", zh.name("DA_BeltSmith1")).replace(
             "清晰头脑", zh.name("DA_ClearMind")).replace("羁绊之树", zh.name("DA_TheTraitTree")),

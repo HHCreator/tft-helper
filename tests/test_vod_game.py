@@ -208,13 +208,40 @@ def test_whole_game(game, zh):
     assert second.rolls == 1 and [(e.unit, e.guessed) for e in second.bought] == [(unit("KSante"), True)]
     assert second.entered == units("KSante") and second.left == () and not second.turn
 
-    assert third.level == 6 and third.gold_start == 50 and third.gold_end == 38
+    assert (third.level_start, third.level) == (4, 6) and third.gold_start == 50 and third.gold_end == 38
     assert set(third.entered) == set(units("Thresh Mel Jhin Galio")) and set(third.left) == set(units("Olaf Taric"))
     assert third.turn
     assert third.comp == "431004" and third.comp_hits == 6       # 古典乐 锤石
     assert [(e.kind, e.item) for e in third.items] == [("gain", item("ChainVest")), ("craft", "DA_EdgeOfNight")]
     assert game.last_rank == 3
     assert game.copies[unit("Nasus")] == 1
+
+
+def test_gold_is_read_when_the_choice_is_over(zh, table):
+    """开头在选海克斯，看不到金币：用选完那一刻的，不用上回合剩下的，也不用后来卖牌、捡钱多出来的。"""
+    log = Log(zh, table)(0, stage="3-1", bar=True, gold=50, level=6)(40, stage="3-2", bar=False)(50, bar=True)(50.5, gold=48)(53, gold=55)
+    log(80, stage="3-3", gold=60)(83, gold=61)(90, gold=20)
+    rounds = build(log.rows, zh, table, 120)[0].rounds
+    assert [r.gold_start for r in rounds] == [50, 48, 61]
+
+
+def test_shop_batches_and_cards_sold(zh, table):
+    """商店里出现过哪几批、金币自己多了几次。回合开头发的钱不算卖牌，同一眼里又卖又买的把买的钱加回来。"""
+    log = Log(zh, table)(0, stage="4-1", bar=True).shop(0, "Sett Nasus Varus Kennen Elise", 20)(12, gold=22)
+    log.shop(15, "Galio Kayn KSante Taric Ziggs", 20).shop(20, "- Kayn KSante Taric Ziggs", 21)(39.5, gold=30)
+    log(40, stage="4-2").shop(41, "Lux Sett Annie Olaf Kayn", 41)(50, gold=45)(60, bar=False)(70, bar=True)(70.5, gold=52)
+    first, second = build(log.rows, zh, table, 80)[0].rounds
+    assert [(o.kind, o.units[0]) for o in first.offers] == [("still", unit("Sett")), ("roll", unit("Galio"))]
+    assert [(o.t, o.kind) for o in second.offers] == [(41, "refresh")]
+    assert [(x.t, x.gold) for x in first.sales] == [(12, 2), (20, 1 + 3)]                # 买加里奥花了 3 块，金币却多了 1 块
+    assert [(x.t, x.gold) for x in second.sales] == [(50, 4)]
+
+
+def test_a_board_without_traits_is_taken_from_the_faces(zh, table):
+    """第一阶段没有羁绊栏：打完时场上几个都看到了就用它，没看全的不用。"""
+    log = Log(zh, table)(0, stage="1-2", bar=True, units=[1, 1]).team(38, "Varus")(40, stage="1-3", units=[2, 2]).team(78, "Varus ?")(80, stage="1-4")
+    boards = [r.board for r in build(log.rows, zh, table, 120)[0].rounds]
+    assert boards[0].units == boards[0].seen == units("Varus") and boards[0].agrees and boards[1:] == [None, None]
 
 
 def test_augment_choice_remembers_rerolls_and_the_pick(game):

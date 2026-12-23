@@ -8,12 +8,13 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, replace
 from statistics import mean, median, median_low
 from typing import Any, Iterable, Sequence
 
-from tft_helper.data.models import Comp
+from tft_helper.data.models import Comp, Unit
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import LOCK, START, TIE, Advice, Hand, Planner, round_text, strong_comps
 from tft_helper.vod.game import Game, Round, likely_comp, position, same_line, stage_at, stage_key
@@ -25,6 +26,7 @@ SETTLED = 0.5                 # 场上一半以上是最后那个阵容的英雄
 MANY_DOUBTS, MANY_UNSURE = 4, 0.3     # 疑点到这么多处、或者棋盘没把握的回合到这么大比例的局，汇总时单独列出来
 FIRST_LEVEL = 5               # 从升 5 开始写：前面的都是自动升的
 BIG_ROLL = 3                  # 一回合搜这么多次以上才单独写出来
+UNLOCK_SOON = 2               # 换上来以后这么多回合里解锁了谁，就算这次变阵凑了它的条件
 
 
 # ---- 一局 ----------------------------------------------------------------------
@@ -35,17 +37,17 @@ class Point:
     """一个定阵点：这回合开始时手里有什么，选路的思路会怎么选。"""
 
     stage: str
-    level: int | None
+    level: int | None                                # 都是这回合开始时的，升级、搜牌之前
     gold: int | None
     health: int | None
     stock: Stock
-    like: str                                        # 这时棋盘最像哪个阵容（id）
+    like: str                                        # 这回合打的时候棋盘最像哪个阵容（id）
     routes: tuple[tuple[str, float], ...] = ()       # 选路排的前几条：(阵容, 预计名次)
     pick: str = ""                                   # 选路的首选
     went: float | None = None                        # 他最后走的那条路在选路里的预计名次；接不上装备时没有
     verdict: str = ""                                # 选路和他：same 一样，near 差不多一样好，other 不一样；没法比是空
     listed: bool = False                             # 他最后走的在不在选路的前几条（SHOWN_ROUTES）里
-    top: str = ""                                    # 上回合打完时伤害最高的英雄
+    top: str = ""                                    # 上一次打完时伤害最高的英雄
 
 
 def judge(point: Point, advice: Advice, comp: Comp | None) -> Point:
@@ -106,41 +108,94 @@ class Turn:
     """一次大变阵：从什么换成什么，换之前刚发生了什么（这回合和上一回合里）。"""
 
     stage: str
-    level: int | None
+    level: int | None                   # 回合开始时的
     gold: int | None
     health: int | None
     before: str                         # 换之前最像哪个阵容（id），没成型是空
     after: str
     entered: tuple[str, ...]
     left: tuple[str, ...]
-    leveled: bool                       # 这回合升级了
+    leveled: int | None                 # 这回合升到几级，没升是 None
     augments: tuple[str, ...]           # 刚选的海克斯
     items: tuple[str, ...]              # 刚得到的装备
     ready: tuple[str, ...]              # 新上场的里面已经够两星的
+    unlocked: tuple[str, ...] = ()      # 新上场的里面刚解锁的
+    toward: tuple[tuple[str, tuple[str, ...]], ...] = ()     # 随后解锁了谁 → 新上场的里面谁凑了它的条件
 
     @property
     def reasons(self) -> tuple[str, ...]:
         """换之前刚发生的事，汇总时计数用。"""
-        found = (("升级", self.leveled), ("刚选完海克斯", self.augments), ("刚得到装备", self.items), ("新上场的够两星", self.ready))
+        found = (("升级", self.leveled), ("刚选完海克斯", self.augments), ("刚得到装备", self.items), ("新上场的够两星", self.ready),
+                 ("刚解锁、凑解锁条件", self.unlocked or self.toward))
         return tuple(name for name, yes in found if yes)
 
 
-def big_turns(game: Game, held: Sequence[Stock]) -> tuple[Turn, ...]:
+def big_turns(game: Game, held: Sequence[Stock], snap: Snapshot) -> tuple[Turn, ...]:
     out = []
     like = ""                 # 上一个推出来的棋盘最像哪个阵容
+    opened = {u: k for u, k in first_seen(game).items() if u in snap.units and snap.units[u].unlockable}
     for k, r in enumerate(game.rounds):
         if r.turn:
             recent = {x.stage for x in game.rounds[max(0, k - 1):k + 1]}
+            before = game.rounds[k - 1].level if k else None
+            helpers = ((u, _helpers(snap.units[u], r.entered, snap)) for u, j in opened.items() if k <= j <= k + UNLOCK_SOON and u not in r.entered)
             out.append(Turn(
-                r.stage, r.level, r.gold_start, r.health, like, r.comp, r.entered, r.left,
-                leveled=k > 0 and None not in (r.level, game.rounds[k - 1].level) and r.level > game.rounds[k - 1].level,
+                r.stage, r.level_start, r.gold_start, r.health, like, r.comp, r.entered, r.left,
+                leveled=r.level if None not in (r.level, before) and r.level > before else None,
                 augments=tuple(p.picked for p in game.picks if p.kind == "augment" and p.picked and p.stage in recent),
                 items=tuple(i for s in held[max(0, k - 1):k + 1] for i in s.coming),
                 ready=tuple(u for u in r.entered if r.stars.get(u, 1) >= 2),
+                unlocked=tuple(u for u in r.entered if k - 1 <= opened.get(u, -9) <= k),
+                toward=tuple((u, who) for u, who in helpers if who),
             ))
         if r.board is not None:
             like = r.comp
     return tuple(out)
+
+
+def first_seen(game: Game) -> dict[str, int]:
+    """每个英雄第一次出现（商店里、买的、场上）是第几个回合。要解锁的英雄，解锁了才会出现。"""
+    out: dict[str, int] = {}
+    for k, r in enumerate(game.rounds):
+        for u in (*(u for o in r.offers for u in o.units if u), *(e.unit for e in r.bought), *(r.board.units if r.board else ())):
+            out.setdefault(u, k)
+    return out
+
+
+def _helpers(locked: Unit, entered: Iterable[str], snap: Snapshot) -> tuple[str, ...]:
+    """新上场的里面，谁在 locked 的解锁条件里。只看靠上场凑的条件：“4个不同的【心之钢】或【天才】弈子”“在登场了【霞】的状态下……”。"""
+    if not any(word in locked.unlock for word in ("不同的", "独特星级", "登场")):
+        return ()
+    named = set(re.findall("【(.+?)】", locked.unlock))
+    return tuple(u for u in entered if named & {snap.name(u), *(snap.name(t) for t in snap.units[u].traits)}) if named else ()
+
+
+@dataclass(frozen=True)
+class Card:
+    """一张关键牌：在商店里见过几张、买了几张。"""
+
+    unit: str
+    seen: int
+    since: str                          # 第一次见是哪回合，没见过是空
+    bought: int
+    first: str                          # 第一次买是哪回合
+
+
+def key_cards(game: Game, comps: Iterable[Comp], planner: Planner) -> tuple[Card, ...]:
+    """这几条路的四费、五费关键牌，在商店里什么时候出现过、买没买：看得出是先定了方向再找牌，还是来了什么牌走什么。"""
+    units = list(dict.fromkeys(k.unit for comp in comps for k in planner.keys(comp) if k.cost >= 4))
+    seen: dict[str, list[str]] = {u: [] for u in units}
+    bought: dict[str, list[str]] = {u: [] for u in units}
+    for k, r in enumerate(game.rounds):
+        for offer in r.offers:
+            if offer.kind != "still" or k == 0:          # 没换过的那一批上回合已经数过了
+                for u in offer.units:
+                    if u in seen:
+                        seen[u].append(r.stage)
+        for e in r.bought:
+            if e.unit in bought:
+                bought[e.unit].append(r.stage)
+    return tuple(Card(u, len(seen[u]), next(iter(seen[u]), ""), len(bought[u]), next(iter(bought[u]), "")) for u in units)
 
 
 @dataclass(frozen=True)
@@ -162,6 +217,7 @@ class Digest:
     faces: tuple[int, int] = (0, 0)     # 自查：几回合在伤害统计里看到了自己的英雄，其中几回合和羁绊栏对得上
     final: tuple[tuple[str, int, tuple[str, ...]], ...] = ()     # 结算页上：(英雄, 几星, 带着什么)
     ladder: bool = False                # 他最后走的在不在榜单前几名里
+    cards: tuple[Card, ...] = ()        # 他走的、选路推荐的那几条路的关键牌
 
     @property
     def shaky(self) -> bool:
@@ -199,10 +255,10 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
     comp = snap.comp(comp_id) if comp_id else None
     points, held, top = [], stocks(game, snap), ""
     for r, stock in zip(game.rounds, held):
-        before, top = top, next(iter(r.fought), "")
+        before, top = top, next(iter(r.fought), top)         # 选秀那回合不打，看再前一回合的
         if r.stage not in POINTS:
             continue
-        point = Point(r.stage, r.level, r.gold_start, r.health, stock, r.comp, top=before)
+        point = Point(r.stage, r.level_start, r.gold_start, r.health, stock, r.comp, top=before)
         if planner is not None:
             hand = Hand(Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage))
             point = judge(point, planner.advise(hand), comp)
@@ -211,11 +267,12 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
     return Digest(
         label, game.place or game.last_rank, comp_id, hits, size, settled_at(game.rounds, comp.units) if comp else "",
         game.rounds[-1].stage,
-        game.augments, tuple(points), big_turns(game, held), tuple(doubts(game)),
+        game.augments, tuple(points), big_turns(game, held, snap), tuple(doubts(game)),
         tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
         (len(seen), sum(b.agrees for b in seen)),
         tuple((u, game.final_stars.get(u, 1), game.final_worn.get(u, ())) for u in game.final),
         planner is not None and comp is not None and any(same_line(c, comp) for c in ladder(planner)),
+        key_cards(game, [c for c in (comp, *(snap.comp(p.pick) for p in points if p.pick)) if c], planner) if planner else (),
     )
 
 
@@ -301,13 +358,17 @@ def tempo_text(t: Tempo) -> str:
 
 def why_text(t: Turn, snap: Snapshot) -> str:
     """换之前刚发生了什么。"""
-    parts = [f"升 {t.level}"] if t.leveled else []
+    names = lambda ids: "、".join(map(snap.short_name, ids))  # noqa: E731
+    parts = [f"升 {t.leveled}"] if t.leveled else []
     if t.augments:
         parts.append("选了 " + "、".join(map(snap.name, t.augments)))
     if t.items:
         parts.append("得到 " + "、".join(map(snap.name, t.items)))
     if t.ready:
-        parts.append("、".join(map(snap.short_name, t.ready)) + " 够两星")
+        parts.append(names(t.ready) + " 够两星")
+    if t.unlocked:
+        parts.append(names(t.unlocked) + " 刚解锁")
+    parts += [f"{names(who)} 凑了 {snap.short_name(u)} 的解锁条件" for u, who in t.toward]
     return "，".join(parts)
 
 
@@ -320,6 +381,14 @@ def turn_text(t: Turn, snap: Snapshot) -> str:
             f"{moves}｜{why_text(t, snap) or '前后没看到升级、海克斯、装备或者两星'}")
 
 
+def card_text(c: Card, snap: Snapshot) -> str:
+    name = snap.short_name(c.unit)
+    if not c.seen and not c.bought:
+        return f"{name} 没见过" + ("（要解锁）" if snap.units[c.unit].unlockable else "")
+    since = lambda n, stage: f"{n} 张（{stage}{' 起' if n > 1 else ''}）"  # noqa: E731
+    return f"{name} 见过 {since(c.seen, c.since)}，" + (f"买了 {since(c.bought, c.first)}" if c.bought else "没买")
+
+
 def text(d: Digest, snap: Snapshot) -> str:
     """一局几行。"""
     lines = [line(d, snap)]
@@ -329,6 +398,8 @@ def text(d: Digest, snap: Snapshot) -> str:
         lines.append("  节奏 " + tempo_text(d.tempo))
     lines += ["  " + point_text(p, d.comp, snap) for p in d.points]
     lines += ["  " + turn_text(t, snap) for t in d.turns]
+    if d.cards:
+        lines.append("  关键牌 " + "；".join(card_text(c, snap) for c in d.cards))
     if d.final:
         lines.append("  结算页 " + "、".join(
             snap.short_name(u) + (f" {stars} 星" if stars > 1 else "") + (f"（{'、'.join(map(snap.name, worn))}）" if worn else "")
@@ -452,6 +523,7 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
             "reasons": list(t.reasons),
         } for t in d.turns],
         "doubts": list(d.doubts), "unsure": list(d.unsure), "rounds": d.rounds, "faces": list(d.faces),
+        "cards": [{"name": snap.name(c.unit), "seen": c.seen, "since": c.since, "bought": c.bought, "first": c.first} for c in d.cards],
         "levels": dict(d.tempo.levels), "rolls": dict(d.tempo.rolls), "richest": list(d.tempo.richest or ()),
         "points": [{
             "stage": p.stage, "level": p.level, "gold": p.gold, "health": p.health,
