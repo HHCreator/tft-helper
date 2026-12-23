@@ -1,4 +1,4 @@
-"""小图标的比对：装备栏里的装备、棋盘边上自己已选的海克斯。
+"""小图标的比对：装备栏里的装备、棋盘边上自己已选的海克斯、结算页上的英雄头像。
 
 图标从 MetaTFT 的图床下载一次，存在缓存文件夹里（和 tools/mtft.py 的缓存放一起）。
 比对用归一化的相关系数（1 = 一模一样），位置和大小都是固定的，只在周围一两个像素里找最像的。
@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
@@ -21,6 +20,7 @@ import numpy as np
 from PIL import Image
 
 from tft_helper.vod.hud import (
+    AUGMENT_AWAY,
     AUGMENT_CENTER,
     AUGMENT_PITCH,
     BENCH_PITCH,
@@ -48,6 +48,11 @@ AUGMENT_REACH = 2
 AUGMENT_SCORE = 0.66                    # 实测对的 0.82~0.93，错的最高 0.60
 AUGMENT_SAME = 0.03                     # 分数差这么点的是共用图标的几张
 AUGMENT_MAX = 5
+
+UNIT_SIZE = 62                          # 结算页上的头像（去掉边框）在 1080p 画面上的边长
+UNIT_CORE = (6, 12, 56, 42)             # 只比这一块（左、上、右、下）：上沿有星星，下沿压着装备
+UNIT_REACH = 3
+UNIT_SCORE, UNIT_LEAD = 0.5, 0.1        # 实测对的 0.63~0.83，第二像的 0.29~0.57，两者至少差 0.23
 
 
 # ---- 图标文件 ----------------------------------------------------------------
@@ -176,16 +181,22 @@ class ItemIcons:
         self._bank = np.stack(rows) if rows else np.zeros((0, 1), np.float32)
 
     def read(self, hud: Hud, frame: Frame) -> tuple[str, ...]:
-        """装备栏从上到下的装备 id，没认出来的格子是 UNKNOWN。装备总是从上往下连续放，遇到空格就到头了。"""
+        """装备栏从上到下的装备 id，没认出来的格子是 UNKNOWN。
+
+        装备从上往下连续放，但拖走、用掉一件以后，那一格会空一两秒，下面的才补上来：所以遇到空格还要往下看。
+        空格下面认不出来的不算（那里多半本来就没有东西）。"""
         items: list[str] = []
+        gap = False
         half = ITEM_CORE / 2 + ITEM_REACH + 1
         for k in range(BENCH_SLOTS):
             y = BENCH_Y0 + k * BENCH_PITCH
             area = hud.crop(frame, Box(BENCH_X - half, y - half, BENCH_X + half, y + half, "left"))
             if float(area.std()) < ITEM_EMPTY:
-                break
+                gap = True
+                continue
             found = self.match(area)
-            items.append(found[0] if found else UNKNOWN)
+            if found or not gap:
+                items.append(found[0] if found else UNKNOWN)
         return tuple(items)
 
     def match(self, area: np.ndarray) -> tuple[str, float] | None:
@@ -224,18 +235,20 @@ class AugmentIcons:
     def read(self, hud: Hud, frame: Frame) -> tuple[tuple[str, ...], ...]:
         """自己已选的海克斯，从左到右；每个是一组可能的 id（共用图标的分不开），没认出来的那个是空的。
 
-        图标一直居中排，有几个，位置就不同：每种个数都试，取认出来最多的；一样多时取个数少的。"""
+        图标一直居中排，有几个，位置就不同：每种个数都试，取认出来最多的；一样多时取个数少的。
+        在自己棋盘和在别人棋盘时，正中的位置差一点，两处都试。"""
         if not self._banks:
             return ()
-        cx, cy = AUGMENT_CENTER
+        cy = AUGMENT_CENTER[1]
         half = AUGMENT_CORE / 2 + AUGMENT_REACH + 1
         best: tuple[tuple[str, ...], ...] = ()
         hits = 0
-        for count in range(1, AUGMENT_MAX + 1):
-            xs = [cx + (k - (count - 1) / 2) * AUGMENT_PITCH for k in range(count)]
-            found = tuple(self.match(hud.crop(frame, Box(x - half, cy - half, x + half, cy + half))) for x in xs)
-            if sum(map(bool, found)) > hits:
-                best, hits = found, sum(map(bool, found))
+        for cx in (AUGMENT_CENTER[0], AUGMENT_CENTER[0] + AUGMENT_AWAY):
+            for count in range(1, AUGMENT_MAX + 1):
+                xs = [cx + (k - (count - 1) / 2) * AUGMENT_PITCH for k in range(count)]
+                found = tuple(self.match(hud.crop(frame, Box(x - half, cy - half, x + half, cy + half))) for x in xs)
+                if sum(map(bool, found)) > hits:
+                    best, hits = found, sum(map(bool, found))
         return best
 
     def match(self, area: np.ndarray) -> tuple[str, ...]:
@@ -246,3 +259,36 @@ class AugmentIcons:
             return ()
         # 按 id 排，不按分数：图标一样的几个，分数谁高谁低每帧都不同
         return tuple(self.ids[int(i)] for i in np.flatnonzero(scores >= best - AUGMENT_SAME))
+
+
+class UnitIcons:
+    """结算页上的英雄头像。"""
+
+    def __init__(self, icons: Mapping[str, np.ndarray]) -> None:
+        import cv2
+
+        x0, y0, x1, y1 = UNIT_CORE
+        self.ids = sorted(icons)
+        rows = []
+        for ident in self.ids:
+            icon = icons[ident].astype(np.float32)
+            picture = cv2.resize(icon[..., :3] * (icon[..., 3:] / 255), (UNIT_SIZE, UNIT_SIZE), interpolation=cv2.INTER_AREA)
+            rows.append(_flat_rgb(picture[y0:y1, x0:x1]))
+        self._bank = np.stack(rows) if rows else np.zeros((0, 1), np.float32)
+        self._same = self._bank @ self._bank.T >= ITEM_SAME       # 几个英雄共用一张头像时，不算分不清
+
+    def match(self, hud: Hud, frame: Frame, cx: float, cy: float) -> str | None:
+        """中心在 (cx, cy) 的头像是谁。"""
+        if not self.ids:
+            return None
+        half, reach = UNIT_SIZE / 2, UNIT_REACH
+        area = hud.crop(frame, Box(cx - half - reach, cy - half - reach, cx + half + reach, cy + half + reach)).astype(np.float32)
+        x0, y0, x1, y1 = UNIT_CORE
+        queries = np.stack([_flat_rgb(area[dy + y0:dy + y1, dx + x0:dx + x1])
+                            for dy in range(2 * reach + 1) for dx in range(2 * reach + 1)])
+        scores = (queries @ self._bank.T).max(axis=0)
+        top = int(scores.argmax())
+        others = scores[~self._same[top]]
+        if scores[top] < UNIT_SCORE or (len(others) and scores[top] - others.max() < UNIT_LEAD):
+            return None
+        return self.ids[int(np.flatnonzero(self._same[top])[0])]

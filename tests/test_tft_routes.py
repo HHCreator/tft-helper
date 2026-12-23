@@ -1,7 +1,6 @@
 """“选路”（开发者功能）：算法、命令行、小窗里的那一页。
 
-阵容用 tests/fixtures/metatft 里的四个：古典乐锤石（8 级找四费）和主宰艾希（6 级追二费）的详情是真实数据，
-非主流奇亚娜（6 级追二费）和花式射手德莱文（7 级追三费）的详情是这里编的。
+阵容用 tests/fixtures/metatft 里的四个，详情见 tft_fake.py 的 details。
 """
 
 from __future__ import annotations
@@ -19,44 +18,15 @@ from pathlib import Path  # noqa: E402
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
-from tft_fake import fake, load, snap  # noqa: E402,F401  （fixture）
+from tft_fake import ASHE, DRAVEN, QIYANA, THRESH, details, fake, planner, snap  # noqa: E402,F401  （fixture）
 from tft_helper.data.metatft import MetaTftError  # noqa: E402
-from tft_helper.dev import routes, routes_cli, routes_load  # noqa: E402
+from tft_helper.dev import routes, routes_load  # noqa: E402
 from tft_helper.dev.routes import Hand, Planner, hit_chance  # noqa: E402
 from tft_helper.kit import cli  # noqa: E402
 from tft_helper.kit.cache import CachingClient  # noqa: E402
 from tft_helper.kit.sites import SiteError  # noqa: E402
 
-THRESH, ASHE, QIYANA, DRAVEN = "431004", "431000", "431010", "431022"
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def made_up(chased: dict[str, tuple[int, float, float, float]], rolls: dict[int, float], items: dict[str, float], clash: dict[str, float]) -> dict:
-    """编一份 comp_details。chased：英雄 → (要几星, 做到的比例, 做到时的平均名次, 没做到时的)。"""
-    return {"results": {
-        "unit_stats": [{"unit": u, "count": 900, "avg": 4.3, "pcnt": 0.95, "tiers": [
-            {"tier": star, "pcnt": share, "avg": hit}, {"tier": star - 1, "pcnt": 1 - share, "avg": miss},
-        ]} for u, (star, share, hit, miss) in chased.items()],
-        "rerolls": {str(k): {"rerolls": v * 1000, "matches": 1000} for k, v in rolls.items()},
-        "itemNames": [{"itemNames": i, "pcnt": v, "count": 100, "avg": 4.2} for i, v in items.items()],
-        "counters": [{"against": k, "place_change": v} for k, v in clash.items()],
-        "players": {"0": 700, "1": 250, "2": 50},
-    }}
-
-
-@pytest.fixture(scope="session")
-def details(snap) -> dict[str, dict]:
-    edge, whisper = "DA_InfinityEdge", "DA_LastWhisper"
-    return {
-        THRESH: load("comp_details_431004"), ASHE: load("comp_details_431000"),
-        QIYANA: made_up({"DA_Qiyana19": (3, .7, 3.9, 6.2)}, {6: 40, 7: 4}, {edge: .3, whisper: .2}, {QIYANA: .8, DRAVEN: 0.}),
-        DRAVEN: made_up({"DA_Draven19": (3, .6, 3.4, 5.8)}, {7: 40, 8: 6}, {edge: 1.0, whisper: .9}, {DRAVEN: .6, QIYANA: 0.}),
-    }
-
-
-@pytest.fixture(scope="session")
-def planner(snap, details) -> Planner:
-    return Planner(snap, details)
 
 
 @pytest.fixture(scope="session")

@@ -88,7 +88,9 @@ class _Page:
     def summary(self) -> str:
         game = self.game
         facts: list[str] = []
-        if game.last_rank:
+        if game.place:
+            facts.append(f"最后第 {game.place} 名")
+        elif game.last_rank:
             facts.append(f"录像里最后排第 {game.last_rank}")
         ups, level = [], 0
         for r in game.rounds:
@@ -160,7 +162,7 @@ class _Page:
         money = "" if r.gold_start is None else (
             f"{r.gold_start} 金币" if r.gold_end in (None, r.gold_start) else f"{r.gold_start} 金币，剩 {r.gold_end}")
         facts = [f"{r.level} 级" if r.level else "", money, f"搜 {r.rolls} 次" if r.rolls else "",
-                 f"{r.health} 血，第 {r.rank}" if r.health is not None else ""]
+                 (f"{r.health} 血" + (f"，第 {r.rank}" if r.rank else "")) if r.health is not None else ""]
         board = '<p class="missing">这回合没看清羁绊栏</p>'
         if r.board:
             units = []
@@ -281,6 +283,7 @@ main{max-width:1080px;margin:0 auto;padding:28px 16px 60px}
 h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 10px}h3{font-size:16px;margin:0}
 p{margin:0}.sub,.when{color:var(--soft);font-size:13px}
 ul.facts{margin:14px 0 0;padding-left:1.2em}ul.facts li{margin:2px 0}
+details{margin-top:20px}summary{cursor:pointer;font-size:15px}
 .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;position:relative;outline-offset:4px}
 figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px 6px}
 figcaption{font-size:13px;color:var(--soft)}
@@ -336,8 +339,11 @@ charts.addEventListener('blur',()=>show(-1))}
 """
 
 
-def render(game: Game, snap: Snapshot, *, title: str, icon: IconSource | None = None, note: str = "") -> str:
+def render(game: Game, snap: Snapshot, *, title: str, icon: IconSource | None = None, note: str = "",
+           points: Sequence[str] = (), doubts: Sequence[str] = ()) -> str:
+    """points：每个定阵点一句话；doubts：没看清、对不上的地方（都来自 digest.py）。"""
     page = _Page(game, snap, icon)
+    items = lambda lines: "".join(f"<li>{escape(x)}</li>" for x in lines)  # noqa: E731
     rounds = game.rounds
     charts = "".join((
         chart("等级", rounds, [r.level for r in rounds], form="step"),
@@ -360,6 +366,9 @@ def render(game: Game, snap: Snapshot, *, title: str, icon: IconSource | None = 
         f'<ul class="facts">{facts}</ul>'
         + (f"<h2>海克斯</h2><p>{augments}</p>" if augments else "")
         + (f'<h2>前后像哪些阵容</h2><ul class="facts">{comps}</ul>' if comps else "")
+        + (f'<h2>定阵点：回合开始时手里有什么，选路会怎么选</h2><ul class="facts">{items(points)}</ul>' if points else "")
+        + (f'<details><summary>没看清、对不上的地方</summary><ul class="facts">{items(doubts)}</ul></details>'
+           if doubts else "")
         + (f'<h2>走势</h2><div class="charts" tabindex="0" aria-label="四张走势图，左右方向键看每回合">{charts}</div>' if charts else "")
         + '<h2>每回合</h2><p class="controls"><label><input type="checkbox" id="changes"> 只看有变化的回合（换人或动装备）</label></p>'
         f'{rows}<p class="sub">棋盘是按羁绊栏的数字、人数和买过的牌推出来的，不是直接认出来的；虚线框带问号的把握不到 85%。'
@@ -399,4 +408,6 @@ def text(game: Game, snap: Snapshot) -> str:
             if p.stage == r.stage and p.kind == "augment":
                 lines.append(f"{clock(p.t0):>7}       海克斯：" + " / ".join(snap.name(i) for i in p.last)
                              + (f"，选了 {snap.name(p.picked)}" if p.picked else "，没看清选了哪张"))
+    if game.place:
+        lines.append(f"{clock(game.t1):>7}  最后第 {game.place} 名")
     return "\n".join(lines)

@@ -1,7 +1,8 @@
 """录像识别的测试用：照着游戏界面的位置画出假画面，拼成一段假录像。
 
-真实的主播画面不能放进仓库，所以画面全是画出来的：位置、颜色、字的大小照 hud.py 里量的来，字体是 Pillow 自带的，
-装备和海克斯的图标是随机图案。数据用 tests/fixtures/metatft 里的那一小份，名字换成英文（Pillow 自带的字体没有中文）。
+真实的录像画面不能放进仓库，所以画面全是画出来的：位置、颜色、字的大小照 2026-12-23 在一局真实录像上量的来，
+字体是 Pillow 自带的，装备、海克斯、英雄的图标是随机图案。
+数据用 tests/fixtures/metatft 里的那一小份，名字换成英文（Pillow 自带的字体没有中文）。
 """
 
 from __future__ import annotations
@@ -113,6 +114,10 @@ def pattern(ident: str, flat: bool = False) -> np.ndarray:
 # ---- 画面 --------------------------------------------------------------------
 
 
+def ordinal(n: int) -> str:
+    return f"{n}{ {1: 'ST', 2: 'ND', 3: 'RD'}.get(n, 'TH') }"
+
+
 @dataclass(frozen=True)
 class Screen:
     """一瞬间的界面。"""
@@ -125,10 +130,16 @@ class Screen:
     panel: TraitPanel = TraitPanel(())
     count: tuple[int, int] | None = None          # “6/6”，只有备战时才有
     health: tuple[int, int] = (100, 1)
-    items: tuple[str, ...] = ()
+    items: tuple[str, ...] = ()                    # "" 是空格：刚拖走一件，下面的还没补上来
     augments: tuple[str, ...] = ()
-    away: str = ""                                 # "" 看自己；other 看别人；choice 三选一
+    away: str = ""                                 # "" 看自己；other 看别人；choice 三选一；out 出局画面；result 结算页
     cards: tuple[str, ...] = ()                    # 三选一的三张（海克斯或装备 id）
+    damage: tuple[int, ...] = ()                   # 每回合打完那几秒，右边换成伤害统计
+    guest: bool = False                            # 在别人的棋盘上打
+    dim: bool = False                              # 打开了阵容规划器，画面变暗
+    lit: tuple[int, ...] = ()                      # 商店里哪几格带高亮
+    place: int = 0                                 # 出局画面和结算页：第几名
+    final: tuple[str, ...] = ()                    # 结算页上自己最后的棋盘
 
 
 @lru_cache(maxsize=None)
@@ -171,13 +182,15 @@ class Painter:
         image = self.arena.copy()
         d = ImageDraw.Draw(image)
         d.rectangle([self._x(700, "center"), 0, self._x(1220, "center"), 36], fill=(18, 26, 30))
-        self._text(d, (H.STAGE.x0 + H.STAGE.x1) / 2, 17, s.stage, 22)
-        for k in range(H.PLAYERS):
-            own = k == s.health[1] - 1
-            value = s.health[0] if own else 77 - 6 * k
-            y = (H.HEALTH.y0 + H.HEALTH.y1) / 2 + k * H.HEALTH_PITCH
-            d.rectangle([self._x(1770, "right"), y - 24, self._x(1915, "right"), y + 24], fill=(20, 28, 32))
-            self._digits(d, (H.HEALTH.x0 + H.HEALTH.x1) / 2, y, value, 17 if own else 10, "right")
+        stage = H.STAGE_ONE if s.stage.startswith("1-") else H.STAGE
+        self._text(d, (stage.x0 + stage.x1) / 2, 17, s.stage, 22)
+        if s.away == "result":
+            return self._result(s)
+        self._players(d, s)
+        if s.away == "out":
+            self._text(d, 960, 288, "YOU FINISHED", 17, fill=(176, 171, 151))
+            self._text(d, 960, 330, f"{ordinal(s.place)} PLACE", 50, fill=(237, 228, 210))
+            return np.asarray(image.convert("L").convert("RGB"))
         self._traits(d, s.panel if s.away != "other" else TraitPanel(()))
         if s.away:
             if s.away == "choice":
@@ -187,20 +200,73 @@ class Painter:
                     d.rectangle([self._x(x - 180, "center"), 300, self._x(x + 180, "center"), 780], fill=(24, 30, 48))
                     self._text(d, x, 572, self.snap.name(card), 26)
             return np.asarray(image)
-        for k, ident in enumerate(s.items):
-            icon = Image.fromarray(pattern(ident)[..., :3]).resize((38, 38), Image.LANCZOS)
-            image.paste(icon, (round(H.BENCH_X - 19), round(H.BENCH_Y0 + k * H.BENCH_PITCH - 19)))
-        for k in range(len(s.items), H.BENCH_SLOTS):
+        for k in range(H.BENCH_SLOTS):
             y = H.BENCH_Y0 + k * H.BENCH_PITCH
-            d.rectangle([H.BENCH_X - 22, y - 22, H.BENCH_X + 22, y + 22], fill=(16, 20, 26))
+            if k < len(s.items) and s.items[k]:
+                icon = Image.fromarray(pattern(s.items[k])[..., :3]).resize((38, 38), Image.LANCZOS)
+                image.paste(icon, (round(H.BENCH_X - 19), round(y - 19)))
+            else:
+                d.rectangle([H.BENCH_X - 22, y - 22, H.BENCH_X + 22, y + 22], fill=(16, 20, 26))
         for k, ident in enumerate(s.augments):
             shape = np.asarray(Image.fromarray(pattern(ident, True)[..., 0]).resize((43, 43), Image.LANCZOS))
             tint = (shape[..., None] / 255 * np.array([230, 190, 90])).astype(np.uint8)
-            x = H.AUGMENT_CENTER[0] + (k - (len(s.augments) - 1) / 2) * H.AUGMENT_PITCH
+            x = H.AUGMENT_CENTER[0] + H.AUGMENT_AWAY * s.guest + (k - (len(s.augments) - 1) / 2) * H.AUGMENT_PITCH
             image.paste(Image.fromarray(tint), (round(self._x(x, "center") - 21.5), round(H.AUGMENT_CENTER[1] - 21.5)))
         if s.count:
-            self._text(d, 1015, 260, f"{s.count[0]}/{s.count[1]}", 58)
+            self._count(d, *s.count)
         self._bar(d, s)
+        if s.dim:
+            return (np.asarray(image) * 0.4 + 11.5).astype(np.uint8)
+        return np.asarray(image)
+
+    def _players(self, d: ImageDraw.ImageDraw, s: Screen) -> None:
+        """右边的玩家列表：自己的血量字大；别人的血量在更右边，框里只有名字的几个字母。或者几秒伤害统计。"""
+        middle = (H.HEALTH.x0 + H.HEALTH.x1) / 2
+        for k in range(H.PLAYERS):
+            y = (H.HEALTH.y0 + H.HEALTH.y1) / 2 + k * H.HEALTH_PITCH
+            d.rectangle([self._x(1700, "right"), y - 24, self._x(1915, "right"), y + 24], fill=(20, 28, 32))
+            if k == (0 if s.damage else s.health[1] - 1):
+                self._digits(d, middle, y, s.health[0], 16, "right")
+            elif s.damage:
+                if k == 1:
+                    self._text(d, 1800, y, "Damage Dealt", 13, "right")
+                elif 3 <= k < 3 + len(s.damage):
+                    self._digits(d, middle, y, s.damage[k - 3], 12, "right")
+            else:
+                self._text(d, 1780, y, f"player {'abcdefgh'[k]}lil", 13, "right")
+                self._digits(d, 1842, y, 77 - 6 * k, 10, "right")
+
+    def _count(self, d: ImageDraw.ImageDraw, on: int, cap: int) -> None:
+        """棋盘上的大字“6/6”：满员时是深色的，没满时发蓝光；左边有个头盔图标，两位数时整个更宽。"""
+        text = f"{on}/{cap}"
+        x0, x1, helmet = {3: (904, 1125, 878), 4: (865, 1162, 838), 5: (836, 1203, 798)}[len(text)]
+        fill = (12, 16, 20) if on >= cap else (120, 200, 255)
+        d.rounded_rectangle([self._x(helmet - 70, "center"), 236, self._x(helmet, "center"), 308], 20, fill=fill)
+        size = next(n for n in range(60, 140) if font(n).getbbox("8")[3] - font(n).getbbox("8")[1] >= 68)
+        widths = [font(size).getlength(c) for c in text]
+        space = (x1 - x0 - sum(widths)) / (len(text) - 1)
+        x = x0
+        for c, w in zip(text, widths):
+            self._text(d, x + w / 2, 272, c, size, fill=fill)
+            x += w + space
+
+    def _result(self, s: Screen) -> np.ndarray:
+        """结算页：每人一行，自己那行底色不一样；最多显示 8 个头像，更多时第 8 格写“+几”。"""
+        image = Image.new("RGB", (self.width, HEIGHT), (17, 24, 28))
+        d = ImageDraw.Draw(image)
+        self._text(d, 334, 28, f"{ordinal(s.place)} PLACE", 28, fill=(187, 155, 72))
+        for k in range(H.PLAYERS):
+            y = H.RESULT_Y0 + k * H.RESULT_ROW
+            own = k == s.place - 1
+            d.rectangle([self._x(240, "center"), y - 48, self._x(1700, "center"), y + 48], fill=(70, 72, 34) if own else (28, 36, 42))
+            board = s.final if own else tuple(self.snap.units)[k:k + 6]
+            for i, ident in enumerate(board if len(board) <= H.RESULT_SLOTS else board[:H.RESULT_SLOTS - 1]):
+                icon = Image.fromarray(pattern(ident)[..., :3]).resize((62, 62), Image.LANCZOS)
+                x = self._x(H.RESULT_X0 + i * H.RESULT_PITCH, "center")
+                image.paste(icon, (round(x - 31), round(y - 31)))
+                d.rectangle([x - 22, y + 18, x + 22, y + 40], fill=(90, 60, 130))        # 装备压着头像的下沿
+            if len(board) > H.RESULT_SLOTS:
+                self._text(d, 1346, y, f"+{len(board) - H.RESULT_SLOTS + 1}", 20)
         return np.asarray(image)
 
     def _traits(self, d: ImageDraw.ImageDraw, panel: TraitPanel) -> None:
@@ -233,6 +299,8 @@ class Painter:
             if not ident:
                 continue
             color = H.SHOP_COLORS[self.snap.units[ident].cost]
+            if k in s.lit:
+                color = tuple(round(0.87 * c + 46) for c in color)
             box(H.Box(x, 926, x + H.CARD_W, 1042), tuple(min(255, c + 50) for c in color))
             box(H.Box(x, 1042, x + H.CARD_W, 1076), color)
             self._text(d, x + 10, 1059, self.snap.name(ident), 20, "bar", "lm")
@@ -267,8 +335,9 @@ class FakeVideo:
 class Script:
     """一步一步写一局假对局：每次 wait() 说改了什么、停留几秒。买牌、刷新会自己算金币。"""
 
-    def __init__(self, snap: Snapshot, table: TraitTable, **start) -> None:
+    def __init__(self, snap: Snapshot, table: TraitTable, *, extra: int = 0, **start) -> None:
         self.snap, self.table = snap, table
+        self.extra = extra                  # 人口比等级多几个
         self.now = Screen(**start)
         self.steps: list[tuple[float, Screen]] = []
 
@@ -280,7 +349,8 @@ class Script:
     def board(self, names: str, seconds: float = 1.0, *, fight: bool = False, emblems: Sequence[str] = (), **change) -> "Script":
         on = units(names)
         panel = trait_panel(on, self.snap, self.table, emblems=emblems)
-        return self.wait(seconds, panel=panel, count=None if fight else (len(on), self.now.level), **change)
+        level = change.get("level", self.now.level)
+        return self.wait(seconds, panel=panel, count=None if fight else (len(on), level + self.extra), **change)
 
     def buy(self, slot: int, seconds: float = 0.6) -> "Script":
         shop = list(self.now.shop)

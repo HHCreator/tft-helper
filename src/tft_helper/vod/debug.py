@@ -16,7 +16,8 @@ UNREAD = "没认出来"
 
 
 def boxes(hud: Hud, frame: Frame) -> list[tuple[str, Box]]:
-    out = [("stage", H.STAGE), ("choose one", H.CHOICE_HEADER), ("6/6", H.UNIT_COUNT), ("traits", H.TRAITS),
+    out = [("stage", H.STAGE), ("", H.STAGE_ONE), ("choose one", H.CHOICE_HEADER), ("", H.UNIT_COUNT_WIDE),
+           ("6/6", H.UNIT_COUNT), ("traits", H.TRAITS),
            ("count", H.TRAIT_COUNT), ("3+", H.TRAIT_HIDDEN), ("level", H.LEVEL), ("xp", H.XP), ("gold", H.GOLD)]
     out += [(f"card {k + 1}", H.SHOP_NAME.moved(k * H.SHOP_PITCH)) for k in range(H.SHOP_SLOTS)]
     out += [("", box) for box, _ in H.BAR_PATCHES]
@@ -32,9 +33,10 @@ def values(frame: Frame, reader: HudReader) -> dict[str, Any]:
     """这一帧每样东西读出来是什么。"""
     hud = reader.hud
     costs = hud.shop_costs(frame)
+    level = reader.level(frame)
     return {
-        "stage": reader.stage(frame), "bar": hud.bar_visible(frame), "level": reader.level(frame), "xp": reader.xp(frame),
-        "gold": reader.gold(frame), "6/6": reader.unit_count(frame), "hp": reader.health(frame),
+        "stage": reader.stage(frame), "bar": hud.bar_visible(frame), "level": level, "xp": reader.xp(frame),
+        "gold": reader.gold(frame), "6/6": reader.unit_count(frame, level), "hp": reader.health(frame),
         "shop": reader.shop_names(frame, costs), "costs": costs, "traits": reader.traits(frame),
         "items": reader.items.read(hud, frame) if reader.items else None,
         "augments": reader.augments.read(hud, frame) if reader.augments else None,

@@ -1,0 +1,250 @@
+"""录像识别：每局压成几行、多局汇总、整个文件夹成批认、核对拼图。"""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from tft_fake import ASHE, DRAVEN, QIYANA, THRESH, details, planner, snap  # noqa: F401 — fixture
+from test_vod_game import Log, bench
+from vod_fake import FakeVideo, Painter, Script, en, item, pattern, table, units, zh  # noqa: F401 — zh / en / table 是 fixture
+from tft_helper.vod import cli
+from tft_helper.vod import digest as D
+from tft_helper.vod import hud as H
+from tft_helper.vod.game import build
+from tft_helper.vod.hud import Hud
+from tft_helper.vod.icons import IconFiles
+from tft_helper.vod.reader import VERSION, Reading
+from tft_helper.vod.sheet import PER_IMAGE, TILE_H, TILE_W, choose, moment, sheets
+
+EDGE, SWORD, GLOVES, VEST = "DA_InfinityEdge", item("BFSword"), item("SparringGloves"), item("ChainVest")
+JAZZ = "Thresh Mel Jhin Galio KSante Nasus"
+
+
+def played(zh, table, *, final=JAZZ, place=2, start="3-1", copies=3, items="BFSword SparringGloves"):
+    """一局的读数：从 start 起每回合 40 秒，前面用小阵容，4-2 起换成 final。3-1 买 copies 张内瑟斯，得到 items。"""
+    log = Log(zh, table)(0, bar=True, stage=start, level=6, health=[90, 2])
+    log.shop(1, "Nasus Nasus Nasus Ashe Olaf", 40).board(3, "Olaf Taric Nasus Sett Kennen")
+    for k in range(copies):
+        log.shop(4 + k, " ".join(["-"] * (k + 1) + ["Nasus"] * (2 - k) + ["Ashe", "Olaf"]), 38 - 2 * k)
+    log(8, items=bench(items))
+    stages = [s for s in ("3-1", "3-2", "3-3", "3-5", "3-6", "3-7", "4-1", "4-2", "4-3", "4-5", "4-6", "4-7", "5-1")]
+    for i, stage in enumerate(stages[stages.index(start) + 1:], 1):
+        log(40 * i, stage=stage, health=[90 - 2 * i, 3])
+        if stage == "4-2":
+            log.shop(40 * i + 1, final if len(final.split()) == 5 else " ".join(final.split()[:5]), 50)
+            log(40 * i, level=8)
+        log.board(40 * i + 5, final if stage >= "4-2" else "Olaf Taric Nasus Sett Kennen")
+    end = 40.0 * (len(stages) - stages.index(start))
+    log(end - 3, bar=False)(end - 1, result={"place": place})
+    return log.rows, end
+
+
+@pytest.fixture()
+def game(zh, table):
+    rows, end = played(zh, table)
+    return build(rows, zh, table, end)[0]
+
+
+# ---- 手里有什么 ----------------------------------------------------------------
+
+
+def test_stock_follows_items_onto_champions_and_back(zh, table):
+    """装备栏里没了的散件是带到英雄身上了：先后两个能合的算合成一件；卖了英雄又回来的不算又得到一件。"""
+    log = Log(zh, table)(0, bar=True, stage="2-5", level=5)(1, items=bench("BFSword SparringGloves ChainVest"))
+    log(10, items=bench("SparringGloves ChainVest"))(20, items=bench("ChainVest"))           # 大剑、拳套先后带上
+    log(40, stage="2-6")(50, items=[VEST, EDGE])                                             # 卖了英雄，无尽回到装备栏
+    log(80, stage="2-7")(90, items=[VEST])(95, items=[])                                     # 又都带上
+    log(120, stage="3-1")(130, items=["DA_Reforger"])(140, items=[])(141, items=["DA_GuinsoosRageblade"])
+    log(160, stage="3-2")
+    game = build(log.rows, zh, table, 200.0)[0]
+    found = [(s.built, s.parts) for s in D.stocks(game, zh)]
+    assert found[:4] == [((), ()), ((EDGE,), (VEST,)), ((EDGE,), (VEST,)), ((EDGE,), (VEST,))]
+    assert found[4] == (("DA_GuinsoosRageblade",), (VEST,))                                  # 重铸：无尽换成了羊刀
+
+
+def test_stock_counts_cards_bought_before_the_round(game, zh):
+    by_stage = dict(zip((r.stage for r in game.rounds), D.stocks(game, zh)))
+    assert by_stage["3-1"].copies == {} and by_stage["3-2"].copies[units("Nasus")[0]] == 3
+    assert by_stage["3-2"].copies[units("Olaf")[0]] == 1             # 没见他买过，但在场上
+    assert by_stage["3-2"].parts == tuple(sorted((SWORD, GLOVES)))
+
+
+# ---- 一局 ----------------------------------------------------------------------
+
+
+def test_one_game_in_a_few_lines(game, zh, planner):
+    d = D.digest(game, zh, planner, "对局 1")
+    assert (d.place, d.comp, d.hits, d.size, d.settled, d.last) == (2, THRESH, 6, 6, "4-2", "5-1")
+    assert [p.stage for p in d.points] == ["3-2", "3-5", "4-2", "5-1"]
+    assert all(p.routes and p.pick for p in d.points) and all(len(p.routes) <= D.SHOWN_ROUTES for p in d.points)
+    lines = D.text(d, zh).splitlines()
+    assert "第 2" in lines[0] and "古典乐 锤石" in lines[0] and "4-2 起" in lines[0] and len(lines) <= 8
+    assert "散件" in lines[1] and "内瑟斯 3" in lines[1] and "选路首选" in lines[1]
+    assert len(D.line(d, zh)) < 100
+    plain = json.loads(json.dumps(D.to_dict(d, zh), ensure_ascii=False))
+    assert plain["comp"]["name"] == "古典乐 锤石" and plain["points"][0]["copies"]["内瑟斯"] == 3
+
+
+def test_without_route_data_the_digest_still_works(game, zh):
+    d = D.digest(game, zh, None, "对局")
+    assert d.comp == THRESH and all(not p.routes and p.verdict(d.comp) == "" for p in d.points)
+    assert "和选路一样" not in D.summary([d], zh)
+
+
+def test_verdict_allows_a_route_that_is_as_good(game, zh, planner):
+    point = D.Point("3-2", 6, 40, 80, D.Stock(), "", ((ASHE, 3.9), (QIYANA, 4.1), (DRAVEN, 4.4)), ASHE, 4.1)
+    assert point.verdict(ASHE) == "same" and point.verdict(QIYANA) == "near"
+    assert D.Point("3-2", 6, 40, 80, D.Stock(), "", point.routes, ASHE, 4.4).verdict(DRAVEN) == "other"
+    assert D.Point("3-2", 6, 40, 80, D.Stock(), "", point.routes, ASHE, None).verdict(THRESH) == "other"
+
+
+def test_doubts_name_the_rounds_that_do_not_add_up(zh, table):
+    log = Log(zh, table)(0, stage="2-1", bar=True, level=4, health=[90, 2]).board(5, "Olaf Taric Nasus")
+    log(40, stage="2-3", health=[95, 2], level=6)(80, stage="2-4")(81, traits={"rows": [], "hidden": 0, "missing": 9})
+    log(82, units=[6, 6])
+    game = build(log.rows, zh, table, 120.0)[0]
+    said = D.doubts(game)
+    assert D.digest(game, zh).unsure[-1] == "2-4" and D.digest(game, zh).shaky          # 场上 6 个，只推出 3 个
+    assert any(x.startswith("2-3 前面缺 1 回合") and "血量从 90 变成 95" in x and "升了 2 级" in x for x in said)
+    assert len(said) == 2 and said[-1] == "没看到最后第几名"
+
+
+# ---- 很多局 --------------------------------------------------------------------
+
+
+def test_summary_lists_only_what_differs(zh, table, planner):
+    games = [build(*(rows, zh, table, end))[0] for rows, end in (
+        played(zh, table), played(zh, table, place=6), played(zh, table, final="Ashe Annie Lulu Taric Zac", place=1))]
+    digests = [D.digest(g, zh, planner, f"对局 {i}") for i, g in enumerate(games, 1)]
+    said = D.summary(digests, zh, planner)
+    assert said.startswith("3 局，平均第 3.00。定阵点 ") and "最后的阵容：" in said
+    assert "古典乐 锤石：2 局，平均第 4.00，4-2 起 2 局" in said and "主宰 艾希：1 局，平均第 1.00" in said
+    differing = [d for d in digests if any(p.verdict(d.comp) == "other" for p in d.points)]
+    assert said.count("选路要") == len(differing) >= 1 and "选得不一样的局" in said
+    assert "追二费的到定阵回合时，主 C 手里中位 0 张（1 局" in said
+    assert D.summary([], zh) == "还没有认过的局。"
+    assert "还有 1 局没列" in D.summary(digests, zh, planner, most=len(differing) - 1)
+
+
+# ---- 核对拼图 ------------------------------------------------------------------
+
+
+def test_sheets_show_hud_pieces_without_other_players(en, zh, table, tmp_path):
+    g = Script(en, table, stage="2-1", level=5, xp=(2, 20), gold=10, health=(90, 2), shop=units("Sett Nasus Varus Kennen Elise"))
+    for k in range(1, 8):
+        g.board("Olaf Taric Nasus Sett Kennen", 4, stage=f"2-{k}").board("Olaf Taric Nasus Sett Kennen", 3, fight=True)
+    paint = Painter(en)
+    video = FakeVideo(g.steps, paint)
+    video.at = lambda times: (video.frame(t) for t in times)
+    log = Log(zh, table)(0, bar=True, level=5, gold=10, health=[90, 2], units=[5, 5])
+    for k in range(1, 8):
+        log(7.0 * (k - 1), stage=f"2-{k}").board(7.0 * (k - 1) + .5, "Olaf Taric Nasus Sett Kennen")
+    (game,) = build(log.rows, zh, table, 49.0)
+    out = sheets(video, Hud(), game, log.rows, 49.0, en, tmp_path, "对局")
+    assert [p.name for p in out] == ["对局_核对拼图1.png", "对局_核对拼图2.png"]
+    with Image.open(out[0]) as image:
+        assert image.size == (TILE_W, PER_IMAGE * (TILE_H + 6) - 6) and max(image.size) <= 1568
+        assert np.asarray(image)[:TILE_H].std() > 20
+    # 只裁自己的东西：玩家列表里除了自己那一格血量，别的都不在拼图上
+    from tft_helper.vod.sheet import PIECES
+
+    assert all(box.x1 < H.HEALTH.x0 for box, _, _ in PIECES if box.anchor != "left")
+
+
+def test_sheet_rounds_start_with_the_doubtful_ones(game):
+    stages = [r.stage for r in choose(game, ["3-3", "4-7"], 4)]
+    assert len(stages) == 4 and {"3-3", "4-7"} <= set(stages) and stages == sorted(stages)
+    assert len(choose(game, [], 99)) == len(game.rounds)
+    readings = [Reading(0, "bar", True), Reading(10, "units", [5, 6]), Reading(20, "units", [6, 6]), Reading(30, "bar", False)]
+    assert moment(game.rounds[0], readings, 40) == 21
+    assert moment(game.rounds[3], readings, 500) is None                 # 这回合一直看不到自己的商店
+
+
+# ---- 整个文件夹 ----------------------------------------------------------------
+
+
+@pytest.fixture()
+def folder(tmp_path, monkeypatch, zh, en, table, planner):
+    """三个录像文件（里面是空的）。识别换成假的：读数现成，第二个打不开。"""
+    monkeypatch.setenv("TFT_KIT_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(cli.Session, "snap", lambda self, lang: {"zh": zh, "en": en}[lang])
+    monkeypatch.setattr(cli.Session, "planner", lambda self: planner)
+    monkeypatch.setattr(IconFiles, "png", lambda self, kind, ident: None)
+    asked: list[str] = []
+
+    def recognize(session, path, args):
+        asked.append(path.name)
+        if "坏" in path.name:
+            raise cli.VideoError("打不开这个录像")
+        rows, end = played(zh, table, place=len(asked))
+        return rows, {"video": path.name, "end": end, "asked": [args.start, args.end], "bar": 0.0, "lang": "en", "version": VERSION}
+
+    monkeypatch.setattr(cli, "recognize", recognize)
+    place = tmp_path / "录像"
+    place.mkdir()
+    for name in ("a.mp4", "b 坏的.mkv", "c.MP4", "说明.txt"):
+        (place / name).write_bytes(b"")
+    return place, asked
+
+
+def test_a_folder_is_done_once_and_summed_up(folder, capsys):
+    place, asked = folder
+    assert cli.main([str(place)]) == 0
+    said = capsys.readouterr().out
+    assert asked == ["a.mp4", "b 坏的.mkv", "c.MP4"]
+    assert "[1/3] a：第 1" in said and "[2/3] b 坏的.mkv：没认成" in said and "[3/3] c：第 3" in said
+    assert "2 局，平均第 2.00" in said and "没认成的 1 个" in said
+    assert {p.name for p in place.iterdir()} >= {"a.html", "a.json", "a.readings.jsonl", "汇总.txt", "汇总.json"}
+    assert "3-2 6 级" in (place / "汇总.txt").read_text(encoding="utf-8")
+    assert len(json.loads((place / "汇总.json").read_text(encoding="utf-8"))) == 2
+
+    # 再跑一次：认过的不再认；录像删了、读数还在的也算
+    (place / "c.MP4").unlink()
+    (place / "b 坏的.mkv").unlink()
+    asked.clear()
+    assert cli.main([str(place)]) == 0
+    assert asked == [] and "2 局" in capsys.readouterr().out
+    assert cli.main([str(place / "a.mp4"), "--again"]) == 0 and asked == ["a.mp4"]
+
+
+def test_summary_only_uses_what_is_already_there(folder, capsys):
+    place, asked = folder
+    assert cli.main([str(place / "a.mp4")]) == 0
+    page = (place / "a.html").read_text(encoding="utf-8")
+    assert "定阵点" in page and "选路首选" in page
+    (place / "a.html").unlink()
+    asked.clear()
+    assert cli.main([str(place), "--summary"]) == 0
+    assert asked == [] and "还有 2 个录像没认过" in capsys.readouterr().out and not (place / "a.html").exists()
+
+
+def test_old_readings_are_used_with_a_hint(folder, capsys):
+    place, asked = folder
+    assert cli.main([str(place / "a.mp4")]) == 0
+    saved = place / "a.readings.jsonl"
+    first, rest = saved.read_text(encoding="utf-8").split("\n", 1)
+    meta = json.loads(first)
+    del meta["meta"]["version"]
+    saved.write_text(json.dumps(meta, ensure_ascii=False) + "\n" + rest, encoding="utf-8")
+    asked.clear()
+    capsys.readouterr()
+    assert cli.main([str(place / "a.mp4")]) == 0
+    assert asked == [] and "要重认加 --again" in capsys.readouterr().err
+    assert cli.main([str(place / "a.mp4"), "--end", "2:00"]) == 0 and asked == ["a.mp4"]      # 要看的不是同一段
+
+
+def test_an_empty_folder_and_a_missing_file_say_so(folder, tmp_path, capsys):
+    (tmp_path / "空的").mkdir()
+    assert cli.main([str(tmp_path / "空的")]) == 2 and "没有录像" in capsys.readouterr().err
+    assert cli.main([str(tmp_path / "没有.mp4"), str(tmp_path)]) == 2 and "找不到文件" in capsys.readouterr().err
+
+
+def test_sheets_need_the_video_itself(folder, capsys):
+    place, _ = folder
+    assert cli.main([str(place / "a.mp4")]) == 0
+    assert cli.main([str(place / "a.readings.jsonl"), "--sheet"]) == 2
+    assert "给录像文件" in capsys.readouterr().err

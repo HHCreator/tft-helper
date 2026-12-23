@@ -30,8 +30,8 @@ from tft_helper.vod.board import TraitPanel
 from tft_helper.vod.debug import annotate, describe, values
 from tft_helper.vod.game import build
 from tft_helper.vod.hud import Frame, Hud, find_bar, settle_bar
-from tft_helper.vod.icons import AugmentIcons, IconFiles, ItemIcons, item_order
-from tft_helper.vod.reader import HudReader, Names, Reading, calibrate, scan
+from tft_helper.vod.icons import AugmentIcons, IconFiles, ItemIcons, UnitIcons, item_order
+from tft_helper.vod.reader import HudReader, Names, Reading, _count, calibrate, place_of, scan
 from tft_helper.vod.text import NameIndex, TextReader
 from tft_helper.vod.video import Video, VideoError
 
@@ -46,7 +46,8 @@ def text() -> TextReader:
 
 @pytest.fixture(scope="module")
 def icons(zh):
-    return (ItemIcons({i: pattern(i) for i in zh.items}), AugmentIcons({a: pattern(a, True) for a in zh.augments}))
+    return (ItemIcons({i: pattern(i) for i in zh.items}), AugmentIcons({a: pattern(a, True) for a in zh.augments}),
+            UnitIcons({u: pattern(u) for u in zh.units}))
 
 
 @pytest.fixture(scope="module")
@@ -119,6 +120,92 @@ def test_everything_on_one_frame(en, reader, screen):
     seen = reader.traits(frame)
     assert seen["missing"] == 0 and seen["hidden"] == screen.panel.hidden
     assert seen["rows"] == [[r.trait, r.count, r.active] for r in screen.panel.rows]
+
+
+@pytest.mark.parametrize("level, count", [(3, (3, 3)), (6, (2, 6)), (8, (8, 8)), (7, (9, 9)), (8, (8, 10)), (8, (10, 10))])
+def test_unit_count_of_any_width(en, reader, screen, level, count):
+    """人口到 10 以后字更宽；海克斯和金铲铲冠冕会让人口比等级多。"""
+    assert reader.unit_count(Frame(Painter(en)(replace(screen, count=count, level=level))), level) == count
+
+
+def test_misread_unit_counts_are_dropped_or_mended():
+    assert _count("28/8", 8, wide=True) is None and _count("8/8", 8) == (8, 8)      # 宽的框带进了头盔图标
+    assert _count("0/1", 8) is None and _count("10/10", 8, wide=True) == (10, 10)   # 窄的框两头都缺
+    assert _count("9/19", 9) == (9, 9)                                              # 斜杠多认出一个 1
+    assert _count("313", 3) == _count("3313", 3) == (3, 3)                          # 斜杠整个认成 1
+    assert _count("313", None) is None and _count("5/6", 8) is None                 # 人口不会比等级小
+    assert _count("6/9", None) == (6, 9) and _count("", 5) is None
+
+
+@pytest.mark.parametrize("stage", ["1-1", "1-3", "1-4", "2-1", "7-7"])
+def test_first_stage_is_written_further_right(en, reader, screen, stage):
+    assert reader.stage(Frame(Painter(en)(replace(screen, stage=stage)))) == stage
+
+
+def test_a_guess_is_not_a_stage(reader, monkeypatch):
+    """框里没有字的时候，识别也会凑出“12”来，只是很没把握。"""
+    frame = Frame(np.zeros((1080, 1920, 3), np.uint8))
+    monkeypatch.setattr(reader.text, "texts", lambda crops: [("12", 0.075)] * len(crops))
+    assert reader.stage(frame) is None
+    monkeypatch.setattr(reader.text, "texts", lambda crops: [("4-2", 0.7)] * len(crops))
+    assert reader.stage(frame) == "4-2"
+
+
+def test_health_when_the_list_turns_into_damage_numbers(en, reader, screen):
+    """每回合打完那几秒，自己的血量在最上面，下面是伤害：血量照读，排第几不知道。"""
+    read = lambda **change: reader.health(Frame(Painter(en)(replace(screen, **change))))  # noqa: E731
+    assert read(health=(62, 3), damage=(675, 429, 31)) == (62, None)
+    assert read(health=(62, 1)) == (62, 1)
+    assert read(health=(-8, 6)) == (-8, 6) and read(health=(-12, 6), damage=(446, 270)) == (-12, None)
+    assert read(health=(0, 8)) == (0, 8)
+
+
+def test_own_augments_move_a_little_on_a_foreign_board(en, reader, screen):
+    frame = Frame(Painter(en)(replace(screen, guest=True)))
+    assert [ids[0] for ids in reader.augments.read(reader.hud, frame)] == list(screen.augments)
+
+
+def test_items_below_an_empty_cell_are_still_there(en, reader, screen):
+    """刚拖走一件：那一格空着，下面的还在原位。"""
+    kept = ("DA_InfinityEdge", "", item("BFSword"), "", item("ChainVest"))
+    frame = Frame(Painter(en)(replace(screen, items=kept)))
+    assert reader.items.read(reader.hud, frame) == tuple(i for i in kept if i)
+
+
+def test_dimmed_screen_is_not_read(en, reader, screen):
+    """打开阵容规划器时整个画面变暗：颜色都变了，当成看不见。"""
+    paint = Painter(en)
+    assert not reader.hud.bar_visible(Frame(paint(replace(screen, dim=True))))
+    lit = Frame(paint(replace(screen, lit=(0, 1, 2, 3))))
+    assert reader.hud.bar_visible(lit) and reader.hud.shop_costs(lit) == (3, 3, 4, 1, 0)      # 带高亮的卡照样认得出几费
+
+
+@pytest.mark.parametrize("place", [1, 2, 3, 6, 8])
+def test_final_place_and_final_board(en, reader, screen, place):
+    paint = Painter(en)
+    board = units("Thresh Jhin Mel Galio KSante Nasus Lucian Olaf Taric Zac")
+    assert reader.result(Frame(paint(replace(screen, away="out", place=place)))) == {"place": place}
+    seen = reader.result(Frame(paint(replace(screen, away="result", place=place, final=board))))
+    assert seen == {"place": place, "units": list(board[:7]), "more": 3}
+    few = reader.result(Frame(paint(replace(screen, away="result", place=place, final=board[:5]))))
+    assert few == {"place": place, "units": list(board[:5]), "more": 0}
+    assert reader.result(Frame(paint(screen))) is None
+
+
+def test_place_is_read_in_both_languages():
+    assert [place_of(x) for x in ("6THPLACE", "1ST PLACE", "ISTPLACE", "3RD PLACE.", "第六名", "第 2 名")] == [6, 1, 1, 3, 6, 2]
+    assert [place_of(x) for x in ("", "PLACE", "9TH PLACE", "6/6", "第九名", "REPLACE")] == [None] * 6
+
+
+def test_characters_sharing_one_picture_are_not_a_tie():
+    """同一个英雄的几种形态共用一张头像：算认出来了，给编号排在前面的那个。"""
+    bank = UnitIcons({"b": pattern("x"), "a": pattern("x"), "c": pattern("y")})
+    import cv2
+
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    frame[100:162, 200:262] = cv2.resize(pattern("x")[..., :3], (62, 62), interpolation=cv2.INTER_AREA)
+    assert bank.match(Hud(), Frame(frame), 231, 131) == "a" and bank.match(Hud(), Frame(frame), 900, 500) is None
+    assert UnitIcons({}).match(Hud(), Frame(frame), 231, 131) is None
 
 
 def test_things_missing_from_metatft_do_not_hide_the_rest(en, zh, text, icons, screen):
@@ -266,6 +353,31 @@ def test_a_whole_recording(en, zh, table, text, icons, recorded):
     assert [(e.kind, e.item) for e in third.items] == [("craft", "DA_EdgeOfNight")]
     (pick,) = game.picks
     assert pick.stage == "2-3" and pick.offered[2] == ("DA_TheTraitTree", "DA_ClearMind") and pick.picked == "DA_ClearMind"
+
+
+def test_the_end_of_a_game_and_the_start_of_the_next(en, zh, table, text, icons):
+    """打输、出局、结算、下一局：名次和最后的棋盘来自结算页，出局以后跳出来的回合不算，下一局从头记。"""
+    board = "Thresh Jhin Mel Galio KSante Nasus Lucian Olaf Taric Zac"
+    g = Script(en, table, extra=2, stage="4-7", level=8, xp=(2, 68), gold=20, health=(24, 6),
+               shop=units("Senna Draven Yone Taric Sett"))
+    g.board(board, 3).board(board, 3, fight=True)
+    g.wait(3, damage=(675, 429, 270))                                      # 打完：右边是伤害统计
+    g.board(board, 3, stage="5-1", gold=22, damage=()).board(board, 3, fight=True)
+    g.wait(2.4, damage=(446, 270), away="other", health=(-8, 6)).wait(3, damage=())
+    g.wait(3, away="out", place=6).wait(3, stage="5-2", health=(0, 6))
+    g.wait(2, away="result", final=units(board))
+    g.extra = 0
+    g.board("Olaf Taric", 7, away="", stage="1-2", level=3, gold=3, health=(100, 1), shop=units("Sett Nasus Varus Kennen Elise"))
+    g.board("Olaf Taric", 4, stage="1-3", gold=4)
+    video = FakeVideo(g.steps, Painter(en))
+    readings = scan(video, HudReader(Names(en), text, Hud(), *icons))
+    first, second = build(readings, zh, table, video.duration)
+    assert [r.stage for r in first.rounds] == ["4-7", "5-1"] and [r.stage for r in second.rounds] == ["1-2", "1-3"]
+    assert (first.place, first.final) == (6, units(board)[:7]) and second.place is None
+    assert [r.rank for r in first.rounds] == [6, 6] and [r.size for r in first.rounds] == [10, 10]
+    last = first.rounds[-1]           # 没看过他买牌，羁绊一样的分不清；结算页上露脸的 7 个一定要在
+    assert set(first.final) <= set(last.board.units) and len(last.board.units) == 10 and last.unseen == 0
+    assert second.rounds[0].gold_start == 3 and second.rounds[0].health == 100 and second.rounds[0].level == 3
 
 
 # ---- 视频文件和命令行 --------------------------------------------------------

@@ -22,6 +22,7 @@ LONG_ENOUGH = 6.0
 REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
 PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
+PUT_BACK = 4.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过
 MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就不拿来推棋盘
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
@@ -54,9 +55,10 @@ class ShopEvent:
 @dataclass(frozen=True)
 class ItemEvent:
     t: float
-    kind: str                        # gain 得到 / use 用掉 / craft 两个散件合成（直接合在英雄身上，或者在装备栏里合）
+    kind: str                        # gain 得到 / use 用掉 / craft 两个散件合成（在装备栏里合，或者先后很快地带到一个英雄身上）
     item: str
     parts: tuple[str, ...] = ()
+    kept: bool = False               # craft：合好的还放在装备栏里
 
 
 @dataclass
@@ -114,7 +116,9 @@ class Game:
     picks: list[AugmentPick] = field(default_factory=list)
     augments: tuple[str, ...] = ()               # 最后自己有哪些海克斯
     copies: dict[str, int] = field(default_factory=dict)   # 整局一共买了几张
-    last_rank: int | None = None
+    last_rank: int | None = None                 # 玩家列表里最后一次看到排第几
+    place: int | None = None                     # 最后第几：出局画面、结算页上写的
+    final: tuple[str, ...] = ()                  # 结算页上看到的最后棋盘（最多显示 8 个）
 
     @property
     def t0(self) -> float:
@@ -130,7 +134,7 @@ def stage_key(stage: str) -> tuple[int, int]:
     return int(a), int(b)
 
 
-def _position(stage: str) -> int:
+def position(stage: str) -> int:
     """从 1-1 数起的第几回合。"""
     a, b = stage_key(stage)
     return b if a == 1 else 4 + (a - 2) * 7 + b
@@ -182,13 +186,20 @@ def longest(found: Sequence[Span], t0: float, t1: float) -> Any:
     return values[max(total, key=lambda k: total[k])] if total else None
 
 
+def game_over(readings: Sequence[Reading]) -> float | None:
+    """这一局什么时候结束的：血量扣到 0 以下、自己的商店再也没回来，或者看到写着第几名。没看到是 None。"""
+    back = max((r.t for r in readings if r.kind == "bar" and r.value), default=float("-inf"))
+    ends = [r.t for r in readings if r.kind == "result" or (r.kind == "health" and r.value[0] <= 0 and r.t > back)]
+    return min(ends, default=None)
+
+
 def split_rounds(readings: Sequence[Reading], end: float) -> list[list[Span]]:
     """每局的回合时间线。回合号变小就是新的一局。"""
     games: list[list[Span]] = []
     for span in spans(readings, "stage", end):
         current = games[-1] if games else None
         if current:
-            step = _position(span.value) - _position(current[-1].value)
+            step = position(span.value) - position(current[-1].value)
             if step == 0:
                 current[-1] = Span(current[-1].t0, span.t1, span.value)
                 continue
@@ -199,7 +210,7 @@ def split_rounds(readings: Sequence[Reading], end: float) -> list[list[Span]]:
             if step > 0:
                 current.append(span)
                 continue
-            if _position(span.value) >= _position(current[-1].value) - FAR_STAGE and _position(span.value) > 4:
+            if position(span.value) >= position(current[-1].value) - FAR_STAGE and position(span.value) > 4:
                 continue      # 往回退一两个回合：认错了，或者主播在回放刚才那一段
         games.append([span])
     return [g for g in games if len(g) > 1 or g[0].seconds >= LONG_ENOUGH]
@@ -288,7 +299,23 @@ def benches(readings: Sequence[Reading], end: float) -> list[Span]:
             continue
         blind = unknown
         out.append(Span(span.t0, span.t1, tuple(i for i in span.value if i)))
-    return out
+    return _put_back(out)
+
+
+def _put_back(found: list[Span]) -> list[Span]:
+    """拖起来又放回去的装备：中间那几秒也算它在。"""
+    counts = [Counter(span.value) for span in found]
+    for i in range(1, len(found)):
+        for item, n in (counts[i - 1] - counts[i]).items():
+            for j in range(i + 1, len(found)):
+                if found[j].t0 - found[i].t0 > PUT_BACK:
+                    break
+                back = min(n, counts[j][item] - counts[i][item])
+                if back > 0:
+                    for k in range(i, j):
+                        counts[k][item] += back
+                    break
+    return [Span(s.t0, s.t1, (*s.value, *(c - Counter(s.value)).elements())) for s, c in zip(found, counts)]
 
 
 def item_events(readings: Sequence[Reading], snap: Snapshot, end: float) -> list[ItemEvent]:
@@ -302,7 +329,7 @@ def item_events(readings: Sequence[Reading], snap: Snapshot, end: float) -> list
         pair = tuple(sorted(gone))
         result = made.get(pair) if len(pair) == 2 and set(pair) <= parts else None
         if result and (not new or new == [result]):
-            out.append(ItemEvent(span.t0, "craft", result, pair))
+            out.append(ItemEvent(span.t0, "craft", result, pair, kept=bool(new)))
             new = []
         else:
             out += [ItemEvent(span.t0, "use", i) for i in gone]
@@ -455,6 +482,10 @@ def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: f
         start = timeline[0].t0
         stop = timelines[i + 1][0].t0 if i + 1 < len(timelines) else end
         part = [r for r in readings if start - 1 <= r.t < stop]
+        over = game_over(part)
+        if over is not None:       # 出局以后再跳出来的回合是别人的
+            timeline = [s for s in timeline if s.t0 < over] or timeline[:1]
+            stop = over
         games.append(_build_one(timeline, part, snap, table, stop))
     return games
 
@@ -463,6 +494,8 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     level, gold, health, traits, units, bar = (
         spans(readings, k, end) for k in ("level", "gold", "health", "traits", "units", "bar"))
     items = benches(readings, end)
+    results = [r.value for r in readings if r.kind == "result"]
+    final = tuple(u for u in results[-1].get("units", ()) if u in table.units) if results else ()
     events = shop_events(readings, [s.t0 for s in timeline], {u.id: u.cost for u in snap.units.values()})
     used = item_events(readings, snap, end)
     emblems = emblem_traits(snap)
@@ -472,7 +505,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     pending: Counter[str] = Counter()            # 上一次推棋盘以后买的
     maybe: list[ShopEvent] = []
     worn: Counter[str] = Counter()
-    top_level = 0
+    top_level = extra = 0          # extra：人口比等级多几个（海克斯、金铲铲冠冕给的）
     for k, span in enumerate(timeline):
         t0, t1 = span.t0, timeline[k + 1].t0 if k + 1 < len(timeline) else end
         r = Round(span.value, t0, t1)
@@ -503,8 +536,13 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
 
         # 备战时的大字“6/6”最后一次出现以后买的，要到下一回合才能上场
         shown = [s for s in units if min(s.t1, t1) - max(s.t0, t0) > STAGE_LAG]
-        counted.append(shown[-1].value[0] if shown else 0)
-        r.size = counted[-1] or r.level
+        count, cap = shown[-1].value if shown else (0, 0)
+        if shown and shown[-1].t0 < t0 and r.level and cap < r.level + extra:
+            count = 0          # 升级以后没再看到大字（被挡住了）：还是上回合的数，不算
+        elif shown:
+            extra = max(0, cap - (at(level, min(shown[-1].t1, t1) - STAGE_LAG) or cap))
+        counted.append(count)
+        r.size = count or (r.level + extra if r.level else None)
         last_change = max((s.t0 for s in traits if t0 <= s.t0 < t1), default=t0)
         deadline = max(t0 + PLANNING, last_change + 1)
         pending += Counter(e.unit for e in r.bought if e.t <= deadline)
@@ -513,7 +551,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         r.panel = panels[0][0] if panels else None
         if panels and r.size:
             clues.append(Clue(panels, r.size, dict(pending), tuple(worn.elements()),
-                              tuple(u for e in maybe for u in e.options)))
+                              tuple(u for e in maybe for u in e.options), final if k + 1 == len(timeline) else ()))
             pending, maybe = Counter(), []
         else:
             clues.append(None)
@@ -542,7 +580,9 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         pick.stage = next((r.stage for r in reversed(rounds) if r.t0 <= middle), rounds[0].stage)
     game.augments = match_picks(game.picks, readings, end)
     game.copies = dict(Counter(e.unit for r in rounds for e in r.bought))
-    game.last_rank = next((s.value[1] for s in reversed(health)), None)
+    game.last_rank = next((s.value[1] for s in reversed(health) if s.value[1]), None)
+    game.place = results[-1]["place"] if results else None
+    game.final = final
     return game
 
 
@@ -600,7 +640,8 @@ def to_dict(game: Game, snap: Snapshot) -> dict[str, Any]:
             "comp": {"id": r.comp, "name": snap.comp(r.comp).name, "hits": r.comp_hits} if r.comp else None,
         })
     return {
-        "t0": round(game.t0, 1), "t1": round(game.t1, 1), "last_rank": game.last_rank,
+        "t0": round(game.t0, 1), "t1": round(game.t1, 1), "last_rank": game.last_rank, "place": game.place,
+        "final": named(game.final),
         "augments": named(game.augments),
         "picks": [{"stage": p.stage, "kind": p.kind, "t0": p.t0, "seconds": round(p.t1 - p.t0, 1),
                    "offered": [named(slot) for slot in p.offered], "rerolls": p.rerolls,

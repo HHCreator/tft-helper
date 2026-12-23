@@ -3,8 +3,9 @@
 云顶之弈的独立客户端（2026-11 起）界面按画面高度缩放，所以位置都按“画面高 1080”来记，别的分辨率先缩放到同样大小再认。
 画面不是 16:9 时，左边的东西贴着左边，右边的贴着右边，其余跟着画面正中走。
 
-位置是 2026-12-21 从 1080p 录像上量的。中文客户端和英文客户端布局一样，只有底部那一条（等级、金币、商店）
-会整体左右挪动，每个录像要先用 find_bar() 对准一次：商店五张卡的名字条是纯色的，颜色只有几种（按费用），很好找。
+位置是 2026-12-21 从 1080p 画面上量的，12-23 用一整局 1080p 录像（英文客户端）核对过。中文客户端和英文客户端布局一样，
+只有底部那一条（等级、金币、商店）会整体左右挪动，每个录像要先用 find_bar() 对准一次：
+商店五张卡的名字条是纯色的，颜色只有几种（按费用），很好找。
 """
 
 from __future__ import annotations
@@ -38,12 +39,15 @@ class Box:
 
 # ---- 顶部 ----
 STAGE = Box(763, 3, 812, 32)                     # “4-2”
+STAGE_ONE = STAGE.moved(dx=57)                   # 第一阶段只有四回合，那一条更短，“1-3”靠右
 CHOICE_HEADER = Box(820, 178, 1100, 228)         # 三选一界面最上面的“选择一个”
 
 # ---- 棋盘上 ----
-UNIT_COUNT = Box(890, 218, 1140, 302)            # 备战时棋盘上的大字“6/6”
+UNIT_COUNT = Box(885, 226, 1140, 318)            # 备战时棋盘上的大字“6/6”
+UNIT_COUNT_WIDE = Box(826, 226, 1214, 318)       # “10/10”更宽；都是一位数时，这个框会带进左边的头盔图标
 AUGMENT_CENTER = (512.0, 245.0)                  # 自己已选海克斯那排小图标的正中
 AUGMENT_PITCH = 37.75
+AUGMENT_AWAY = 13.0                              # 去别人棋盘打的时候，这一排往右挪这么多
 
 # ---- 左边：装备栏和羁绊栏 ----
 BENCH_X, BENCH_Y0, BENCH_PITCH, BENCH_SLOTS = 33.0, 283.0, 54.0, 10
@@ -57,6 +61,14 @@ TRAIT_HIDDEN = Box(66, 744, 104, 774, "left")    # 羁绊多于 9 个时最下�
 # ---- 右边：玩家列表 ----
 HEALTH = Box(1783, 183, 1833, 223, "right")      # 自己排第一时的血量；排第几就往下加几个 HEALTH_PITCH
 HEALTH_PITCH, PLAYERS = 80.0, 8
+
+# ---- 打完了 ----
+PLACE = Box(760, 304, 1160, 356)                 # 出局时画面中间的大字“6TH PLACE”
+RESULT_TITLE = Box(240, 8, 440, 48)              # 结算页左上角的“6TH PLACE”
+# 结算页每人一行，第几名就是第几行：头像从左往右，超过 8 个时只显示 7 个，后面写“+3”
+RESULT_X0, RESULT_PITCH, RESULT_SLOTS = 709.0, 86.3, 8
+RESULT_Y0, RESULT_ROW = 130.5, 100.7
+RESULT_MORE = Box(1322, 114, 1372, 147)          # 第一行的“+3”
 
 # ---- 底部那一条 ----
 LEVEL = Box(276, 880, 350, 912, "bar")           # “6级” / “Lvl. 6”
@@ -72,6 +84,7 @@ BAR_PATCHES = (
     (Box(905, 882, 926, 912, "bar"), (22, 33, 34)),
 )
 BAR_TOLERANCE = 16.0
+BAR_GREEN = 0.65           # 打开阵容规划器时整个画面蒙了一层灰，底色还差不多，但没这么绿了：也当成看不见
 
 # 名字条的颜色 → 费用。卡上有时会扫过一道光，所以允许整体亮一些（SHOP_LIGHT），比的是颜色的比例
 SHOP_COLORS = {
@@ -83,6 +96,8 @@ SHOP_COLORS = {
 }
 SHOP_LIGHT = (0.85, 1.4)
 SHOP_TOLERANCE = 15.0
+# 阵容规划器里选中的英雄，在商店里带高亮：整张卡加了一层白光，减掉这层再比
+LIT_LIGHT, LIT_WHITE, LIT_TOLERANCE = (0.8, 1.25), (0.0, 70.0), 10.0
 GOLD_TOLERANCE = 40.0      # 五费是渐变的橙色，放宽一些
 EMPTY = 14.0               # 比这还暗就是已经买走的空格
 DARK = 34                  # 一列像素最亮的通道低于这个就算暗（卡之间的缝、空格）
@@ -133,7 +148,11 @@ class Hud:
         return part
 
     def bar_visible(self, frame: Frame) -> bool:
-        return all(_close(patch_color(self.crop(frame, box)), color, BAR_TOLERANCE) for box, color in BAR_PATCHES)
+        colors = [patch_color(self.crop(frame, box)) for box, _ in BAR_PATCHES]
+        wanted = [want for _, want in BAR_PATCHES]
+        if not all(_close(color, want, BAR_TOLERANCE) for color, want in zip(colors, wanted)):
+            return False
+        return sum(c[1] - c[0] for c in colors) >= BAR_GREEN * sum(w[1] - w[0] for w in wanted)
 
     def shop_costs(self, frame: Frame) -> tuple[int | None, ...]:
         """五张卡各是几费（0 = 空格，None = 颜色对不上，比如正在翻牌）。"""
@@ -166,7 +185,22 @@ def shop_costs_of(colors: np.ndarray) -> np.ndarray:
 
 def shop_cost(color: np.ndarray) -> int | None:
     cost = int(shop_costs_of(color)[0])
-    return cost if cost >= 0 else None
+    return cost if cost >= 0 else _lit_cost(np.asarray(color, dtype=float))
+
+
+def _lit_cost(color: np.ndarray) -> int | None:
+    """带高亮的卡是几费。"""
+    best: tuple[float, int] | None = None
+    mine = color - color.mean()
+    for cost, want in SHOP_COLORS.items():
+        base = np.asarray(want, dtype=float)
+        tint = base - base.mean()
+        light = float(np.clip(mine @ tint / (tint @ tint), *LIT_LIGHT))
+        white = color.mean() - light * base.mean()
+        distance = float(np.linalg.norm(mine - light * tint))
+        if distance <= LIT_TOLERANCE and LIT_WHITE[0] <= white <= LIT_WHITE[1] and (best is None or distance < best[0]):
+            best = (distance, cost)
+    return best[1] if best else None
 
 
 def find_bar(frame: Frame) -> float | None:

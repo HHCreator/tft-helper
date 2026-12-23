@@ -1,6 +1,6 @@
 """测试用的假 MetaTFT 和 fixture。
 
-测试模块里 `from tft_fake import fake, snap` 就能用这两个 fixture。
+测试模块里 `from tft_fake import fake, snap` 就能用这两个 fixture（选路的 planner 要连 details、snap 一起导入）。
 
 tests/fixtures/metatft 里是 2026-12-20 从 MetaTFT（api-hc.metatft.com / data.metatft.com，S19 19.2b）取的真实数据，
 已裁剪：阵容只留 5 个（431004 古典乐锤石、431000 主宰艾希、431010 非主流奇亚娜、431022 花式射手德莱文、
@@ -22,6 +22,7 @@ import pytest
 
 from tft_helper.data.metatft import MetaTftClient
 from tft_helper.data.snapshot import Snapshot, build_snapshot
+from tft_helper.dev.routes import Planner
 
 FIXTURES = Path(__file__).parent / "fixtures" / "metatft"
 
@@ -92,3 +93,37 @@ def fake() -> FakeMetaTft:
 @pytest.fixture(scope="session")
 def snap() -> Snapshot:
     return build_snapshot(raw_data())
+
+
+# ---- 选路要用的阵容详情 ----------------------------------------------------------
+
+THRESH, ASHE, QIYANA, DRAVEN = "431004", "431000", "431010", "431022"
+
+
+def made_up(chased: dict[str, tuple[int, float, float, float]], rolls: dict[int, float], items: dict[str, float], clash: dict[str, float]) -> dict:
+    """编一份 comp_details。chased：英雄 → (要几星, 做到的比例, 做到时的平均名次, 没做到时的)。"""
+    return {"results": {
+        "unit_stats": [{"unit": u, "count": 900, "avg": 4.3, "pcnt": 0.95, "tiers": [
+            {"tier": star, "pcnt": share, "avg": hit}, {"tier": star - 1, "pcnt": 1 - share, "avg": miss},
+        ]} for u, (star, share, hit, miss) in chased.items()],
+        "rerolls": {str(k): {"rerolls": v * 1000, "matches": 1000} for k, v in rolls.items()},
+        "itemNames": [{"itemNames": i, "pcnt": v, "count": 100, "avg": 4.2} for i, v in items.items()],
+        "counters": [{"against": k, "place_change": v} for k, v in clash.items()],
+        "players": {"0": 700, "1": 250, "2": 50},
+    }}
+
+
+@pytest.fixture(scope="session")
+def details() -> dict[str, dict]:
+    """古典乐锤石（8 级找四费）和主宰艾希（6 级追二费）是真实数据，非主流奇亚娜（6 级追二费）和花式射手德莱文（7 级追三费）是编的。"""
+    edge, whisper = "DA_InfinityEdge", "DA_LastWhisper"
+    return {
+        THRESH: load("comp_details_431004"), ASHE: load("comp_details_431000"),
+        QIYANA: made_up({"DA_Qiyana19": (3, .7, 3.9, 6.2)}, {6: 40, 7: 4}, {edge: .3, whisper: .2}, {QIYANA: .8, DRAVEN: 0.}),
+        DRAVEN: made_up({"DA_Draven19": (3, .6, 3.4, 5.8)}, {7: 40, 8: 6}, {edge: 1.0, whisper: .9}, {DRAVEN: .6, QIYANA: 0.}),
+    }
+
+
+@pytest.fixture(scope="session")
+def planner(snap, details) -> Planner:
+    return Planner(snap, details)

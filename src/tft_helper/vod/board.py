@@ -45,6 +45,7 @@ LEAVE_EASIER = (0.0, -0.5, 0.0, 1.0, 3.3, 6.3, 9.3)  # 一回合换下几个：�
 TOO_FEW, TOO_MANY = -1.5, -6.0                       # 不重复的英雄比人数少一个（带了两个同名的）；比人数还多一个
 KNOWN_EMBLEM, GUESSED_EMBLEM = -0.3, -6.5            # 新戴上一个见过的纹章；新戴上一个没见过的
 DROP_EMBLEM = -1.5                                   # 戴着的纹章没了（英雄换下去了）
+MISSING_SURE = -12.0                                 # 看到了在场的英雄，组合里却没有：每少一个
 SURE = 0.85
 # 每一级商店里开始能刷出几费（再高的不靠海克斯之类拿不到）
 MAX_COST_AT = {1: 1, 2: 1, 3: 3, 4: 3, 5: 4, 6: 5}
@@ -75,6 +76,7 @@ class Clue:
     bought: Mapping[str, int] = field(default_factory=dict)      # 上一次线索以后买了哪些、几张
     emblems: tuple[str, ...] = ()                                # 到这时为止见过的纹章（对应的羁绊）
     maybe: tuple[str, ...] = ()                                  # 买过其中一张，但不知道是哪张
+    sure: tuple[str, ...] = ()                                   # 看到了、一定在场的（结算页上的头像）
 
 
 @dataclass(frozen=True)
@@ -343,7 +345,7 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
                     last[at[same]] = now
                     fresh[at[same]] = True
         known |= Counter(table.alias.get(t, t) for t in clue.emblems)
-        maybe = {same for unit in clue.maybe for same in table.same_name(unit)}
+        maybe = {same for unit in (*clue.maybe, *clue.sure) for same in table.same_name(unit)}
         hinted |= maybe
         owned = {names[i] for i in np.flatnonzero(copies)} | seen | hinted
         found: dict[tuple[frozenset[str], tuple[str, ...]], Candidate] = {}
@@ -370,7 +372,8 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
                 enter[i] = ENTER_MAYBE if unit in maybe else ENTER_OLD
             else:
                 enter[i] = ENTER_NEVER + TOO_DEAR * max(0, table.cost[unit] - MAX_COST_AT.get(clue.size, 7))
-        own = np.array([_size_fit(len(c.units) - clue.size) + float(np.log(max(c.weight, 0.02))) for c in options])
+        own = np.array([_size_fit(len(c.units) - clue.size) + float(np.log(max(c.weight, 0.02)))
+                        + MISSING_SURE * len(set(clue.sure) - c.units) for c in options])
         # 上回合在场的：这回合有没有买它；再加上“全都换下去”的几率当底数，前面 keep、enter 都是跟它比的
         more = np.where(fresh, BOUGHT_ON_BOARD, NOT_BOUGHT_ON_BOARD) - np.logaddexp(0, keep) + np.logaddexp(0, enter)
         steps.append((now, options, on, own + on @ enter, keep - enter, more, Counter(known)))

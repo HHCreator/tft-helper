@@ -15,6 +15,7 @@ from tft_helper.vod.game import (
     build,
     choices,
     emblem_traits,
+    game_over,
     item_events,
     likely_comp,
     match_picks,
@@ -240,6 +241,52 @@ def test_an_augment_icon_lost_later_is_filled_in_from_the_pick(zh):
     assert match_picks(picks, log.rows, 100) == ("DA_EpicRolldown", "DA_ClearMind", "DA_BeltSmith1")
     assert picks[0].picked == "DA_ClearMind"
     assert match_picks([], log.rows, 100) == ("DA_EpicRolldown", "DA_BeltSmith1")
+
+
+def test_the_game_ends_when_the_place_is_shown(zh, table):
+    """出局以后画面上还会跳出下一回合，那不是自己的；最后的棋盘照结算页上看到的头像来定。"""
+    log = Log(zh, table)(0, stage="4-6", bar=True, level=8, health=[24, 6]).shop(1, "Thresh Mel Jhin Taric Zac", 50)
+    log.board(5, "Thresh Mel Jhin Taric Nasus KSante")
+    log(40, stage="4-7").board(45, "Thresh Mel Jhin Taric Nasus KSante")
+    log(66, bar=False)(68, health=[-8, 6])(80, result={"place": 6})(82, stage="5-1")(84, health=[0, 6])
+    log(90, result={"place": 6, "units": ["DA_Thresh19", "", "DA_Zac19"], "more": 0})
+    (game,) = build(log.rows, zh, table, 100.0)
+    assert [r.stage for r in game.rounds] == ["4-6", "4-7"] and game.place == 6 and game.t1 == 68
+    assert game.final == units("Thresh Zac") and unit("Zac") in game.rounds[-1].board.units    # 塔里克和扎克羁绊一样
+    assert game.rounds[-1].health == 24 and "最后第 6 名" in text(game, zh) and "最后第 6 名" in render(game, zh, title="t")
+    assert to_dict(game, zh)["place"] == 6 and [u["name"] for u in to_dict(game, zh)["final"]] == ["锤石", "扎克"]
+
+
+def test_misread_health_does_not_end_the_game():
+    """血量读成负的，但自己的商店后来还在：没有出局。"""
+    log = Log()(0, bar=True, health=[30, 4])(10, bar=False, health=[-3, 4])(20, bar=True, health=[27, 4])
+    assert game_over(log.rows) is None
+    assert game_over(log(50, bar=False)(52, health=[-5, 7]).rows) == 52
+    assert game_over(Log()(0, bar=True)(30, result={"place": 1}).rows) == 30      # 吃鸡：血量没归零，看写的名次
+
+
+def test_board_size_counts_the_extra_slots(zh, table):
+    """海克斯给了额外人口：看不到“8/8”的那回合（特效挡住了），也按等级加上多出来的算。"""
+    log = Log(zh, table)(0, stage="3-5", bar=True, level=6)(2, units=[8, 8])(40, stage="3-6", level=7)(42, units=[9, 9])
+    log(80, stage="3-7")
+    assert [r.size for r in build(log.rows, zh, table, 120.0)[0].rounds] == [8, 9, 9]
+    hidden = [r for r in log.rows if not (r.kind == "units" and r.t > 40)]       # 升级以后一直没看到大字
+    assert [r.size for r in build(hidden, zh, table, 120.0)[0].rounds] == [8, 9, 9]
+
+
+def test_items_picked_up_and_put_back_did_not_move(zh):
+    """拖起来看了看又放回去：不算用掉又得到。放回去得太久，就当成真的动过。"""
+    log = Log()(0, items=bench("BFSword ChainVest NegatronCloak"))(10, items=bench("ChainVest NegatronCloak"))
+    log(11, items=bench("NegatronCloak"))(13, items=bench("BFSword ChainVest NegatronCloak"))(30, items=bench("BFSword NegatronCloak"))
+    log(37, items=bench("BFSword ChainVest NegatronCloak"))
+    events = item_events(log.rows, zh, 60)
+    assert [(e.t, e.kind, e.item) for e in events if e.t > 0] == [(30, "use", item("ChainVest")), (37, "gain", item("ChainVest"))]
+
+
+def test_an_item_crafted_on_the_bench_stays_there(zh):
+    log = Log()(0, items=bench("BFSword SparringGloves"))(10, items=["DA_InfinityEdge"])(20, items=[])
+    found = item_events(log.rows, zh, 60)[2:]
+    assert [(e.kind, e.item, e.kept) for e in found] == [("craft", "DA_InfinityEdge", True), ("use", "DA_InfinityEdge", False)]
 
 
 def test_result_is_plain_json_with_names(game, zh):
