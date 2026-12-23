@@ -93,8 +93,10 @@ def test_one_game_in_a_few_lines(game, zh, planner):
 def test_the_tool_checks_itself_with_the_damage_numbers(zh, table):
     """伤害统计里的头像和羁绊栏是分开认的：对得上几回合，就知道这局认得准不准，不用一帧帧翻。"""
     rows, end = played(zh, table)
-    seen = [Reading(40.0 * k + 38, "team", sorted(units("Olaf Taric" if k < 7 else "Jhin Olaf"))) for k in range(8)]
-    d = D.digest(build(sorted([*rows, *seen], key=lambda r: r.t), zh, table, end)[0], zh)
+    seen = Log(zh, table)
+    for k in range(8):
+        seen.team(40.0 * k + 38, "Olaf Taric" if k < 7 else "Jhin Olaf")
+    d = D.digest(build([*rows, *seen.rows], zh, table, end)[0], zh)
     assert d.faces == (8, 7) and "4-2" in d.unsure                       # 4-2 场上没有奥拉夫，头像认错了
     assert "  自查 8 回合看到了伤害统计里的英雄，7 回合和羁绊栏对得上" in D.text(d, zh).splitlines()
     assert D.summary([d, d], zh).endswith("自查：16 回合看到了伤害统计里的英雄，和羁绊栏对得上 88%")
@@ -193,7 +195,7 @@ def test_sheets_show_hud_pieces_without_other_players(en, zh, table, tmp_path):
     log = Log(zh, table)(0, bar=True, level=5, gold=10, health=[90, 2], units=[5, 5])
     for k in range(1, 8):
         log(7.0 * (k - 1), stage=f"2-{k}").board(7.0 * (k - 1) + .5, "Olaf Taric Nasus Sett Kennen")
-        log(7.0 * k - .5, team=sorted(units("Olaf Taric Nasus")))
+        log.team(7.0 * k - .5, "Olaf Taric Nasus")
     (game,) = build(log.rows, zh, table, 49.0)
     out = sheets(video, Hud(), game, log.rows, 49.0, en, tmp_path, "对局")
     assert [p.name for p in out] == ["对局_核对拼图1.png", "对局_核对拼图2.png"]
@@ -201,8 +203,8 @@ def test_sheets_show_hud_pieces_without_other_players(en, zh, table, tmp_path):
         assert image.size == (TILE_W, PER_IMAGE * (TILE_H + 6) - 6) and max(image.size) <= 1568
         assert np.asarray(image)[:TILE_H].std() > 20
         x, y = TEAM_AT                                        # 打完时的头像从左到右排开，第一个就是奥拉夫
-        face = np.asarray(image)[y + 3:y + 36, x + 3:x + 36].astype(float)
-    drawn = np.asarray(Image.fromarray(pattern(units("Olaf")[0])[..., :3]).resize((35, 35), Image.LANCZOS))[1:34, 1:34].astype(float)
+        face = np.asarray(image)[y + 6:y + 28, x + 6:x + 34].astype(float)          # 再往下压着星星
+    drawn = np.asarray(Image.fromarray(pattern(units("Olaf")[0])[..., :3]).resize((28, 28), Image.LANCZOS))[:22].astype(float)
     assert np.corrcoef(face.ravel(), drawn.ravel())[0, 1] > 0.9
     # 只裁自己的东西：玩家列表里除了自己那一格血量，别的都不在拼图上；头像也只在看得到伤害统计的那一刻才裁
     from tft_helper.vod.sheet import PIECES
@@ -217,7 +219,7 @@ def test_sheet_rounds_start_with_the_doubtful_ones(game):
     readings = [Reading(0, "bar", True), Reading(10, "units", [5, 6]), Reading(20, "units", [6, 6]), Reading(30, "bar", False)]
     assert moment(game.rounds[0], readings, 40) == 21
     assert moment(game.rounds[3], readings, 500) is None                 # 这回合一直看不到自己的商店
-    assert team_moments(game, readings) == {} and team_moments(game, [Reading(38, "team", ["DA_Olaf19"])]) == {"3-1": 38}
+    assert team_moments(game, readings) == {} and team_moments(game, Log().team(37, "Olaf ?").team(38, "Olaf Nasus").rows) == {"3-1": 38}
 
 
 # ---- 整个文件夹 ----------------------------------------------------------------

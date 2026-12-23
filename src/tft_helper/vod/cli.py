@@ -30,6 +30,7 @@ from tft_helper.vod.hud import Frame, Hud
 from tft_helper.vod.icons import (
     RESULT_FACE,
     TEAM_FACE,
+    WORN_ITEM,
     AugmentIcons,
     IconFiles,
     ItemIcons,
@@ -135,13 +136,15 @@ class Session:
                     "先用 --check 看看位置对不对")
             hud, best, _ = found
         snap = best.snap
-        items = ItemIcons(self.files.load("items", item_order({i.id: i.kind for i in snap.items.values()})))
+        pictures = self.files.load("items", item_order({i.id: i.kind for i in snap.items.values()}))
+        items = ItemIcons(pictures)
         augments = AugmentIcons(self.files.load("augments", snap.augments))
         faces = self.files.load("champions", best.table.units)
         if not items.ids or not augments.ids:
             print("提示：图标没下载到，这次不认装备栏和已选海克斯", file=sys.stderr)
         return HudReader(best, text, hud, items if items.ids else None, augments if augments.ids else None,
-                         UnitIcons(faces, RESULT_FACE) if faces else None, UnitIcons(faces, TEAM_FACE) if faces else None)
+                         UnitIcons(faces, RESULT_FACE) if faces else None, ItemIcons(pictures, WORN_ITEM) if pictures else None,
+                         UnitIcons(faces, TEAM_FACE) if faces else None)
 
 
 def _language(reader: HudReader) -> str:

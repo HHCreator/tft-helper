@@ -50,6 +50,10 @@ class Log:
         self(t, traits={"rows": [[r.trait, r.count, r.active] for r in panel.rows], "hidden": panel.hidden, "missing": missing})
         return self(t, units=[len(on), len(on)])
 
+    def team(self, t: float, names: str) -> "Log":
+        """打完时的伤害统计，伤害高的在前。名字后面的数字是几星，不写是一星；? 是没认出来的那行。"""
+        return self(t, team=[["", None] if n == "?" else [unit(n.rstrip("23")), int(n[-1]) if n[-1] in "23" else 1] for n in names.split()])
+
 
 def kinds(events: list[ShopEvent]) -> list[str]:
     return [e.kind for e in events]
@@ -282,23 +286,56 @@ def test_the_portal_does_not_change_how_many_are_on_board(zh, table):
 
 
 def test_faces_in_the_damage_numbers_are_on_the_board(zh, table):
-    """打完才有伤害统计，留到下一回合开头：算上一回合的。塔里克和扎克羁绊一样，看到谁就是谁。"""
+    """打完时的伤害统计偶尔拖到下一回合开头：算上一回合的。塔里克和扎克羁绊一样，看到谁就是谁。"""
     first, later = "Nasus Mel Thresh Jhin Galio KSante Zac", "Nasus Mel Thresh Jhin Galio KSante Taric"
-    log = Log(zh, table)(0, stage="4-2", bar=True, level=7).board(5, first)(38, team=sorted(units(first)[:5]))
-    log(40, stage="4-3")(41, team=sorted(units("Zac Mel"))).board(50, later)(78, team=sorted(units("Taric")))
+    log = Log(zh, table)(0, stage="4-2", bar=True, level=7).board(5, first).team(38, "Jhin Thresh Mel ? Nasus")
+    log(40, stage="4-3").team(41, "Jhin Thresh Mel Zac Galio Nasus").board(50, later).team(78, "Taric")
     log(80, stage="4-4").board(85, later)
     (game,) = build(log.rows, zh, table, 120.0)
     boards = [r.board for r in game.rounds]
     assert [set(b.seen) for b in boards] == [set(units("Nasus Mel Thresh Jhin Galio Zac")), {unit("Taric")}, set()]
     assert set(boards[0].units) == set(units(first)) and set(boards[1].units) == set(units(later))
     assert game.rounds[1].entered == units("Taric") and game.rounds[1].left == units("Zac")
+    assert tuple(game.rounds[0].fought) == units("Jhin Thresh Mel Zac Galio Nasus")          # 顺序照看得最全的那一份
     row = to_dict(game, zh)["rounds"][1]
     assert row["agrees"] is True and [u["name"] for u in row["board"] if u["seen"]] == [zh.name(unit("Taric"))]
+    assert "伤害最高</span>烬、锤石、梅尔</span>" in render(game, zh, title="t")
+
+
+def test_stars_are_read_when_seen_and_guessed_otherwise(zh, table):
+    """打的时候看到几星就是几星；没看到的回合，按以前看到的和买过几张估，取大的。"""
+    log = Log(zh, table)(0, stage="3-1", bar=True, level=5).shop(1, "Nasus Nasus Nasus Olaf Sett", 40).board(3, "Olaf Taric Nasus Sett Kennen")
+    for k in range(3):
+        log.shop(4 + k, " ".join(["-"] * (k + 1) + ["Nasus"] * (2 - k) + ["Olaf", "Sett"]), 38 - 2 * k)
+    log(40, stage="3-2").board(45, "Olaf Taric Nasus Sett Kennen").team(75, "Nasus2 Taric2 Olaf Olaf2 Sett")
+    log(80, stage="3-3").board(85, "Olaf Taric Nasus Sett Kennen")
+    (game,) = build(log.rows, zh, table, 120.0)
+    nasus, taric, olaf, sett = units("Nasus Taric Olaf Sett")
+    first, second, third = (r.stars for r in game.rounds)
+    assert first[nasus] == 2 and first[taric] == 1                       # 买过三张；没买过也没看到
+    assert second == {nasus: 2, taric: 2, olaf: 2, sett: 1, unit("Kennen"): 1}       # 带了两个奥拉夫，记星级高的
+    assert third[taric] == 2 and [r.fought for r in game.rounds] == [{}, {nasus: 2, taric: 2, olaf: 2, sett: 1}, {}]
+    page = render(game, zh, title="t")
+    assert "内瑟斯，约 2 星" in page and "内瑟斯，2 星" in page
+
+
+def test_the_last_page_says_who_wears_what(zh, table):
+    log = Log(zh, table)(0, stage="5-1", bar=True, level=6).board(5, "Thresh Jhin Mel Galio KSante Nasus")(60, bar=False)
+    log(70, result={"place": 3, "units": ["DA_Jhin19", "", "DA_Thresh19"], "stars": [2, 1, 1], "more": 0,
+                    "items": [["DA_InfinityEdge", "DA_LastWhisper"], ["DA_Deathblade"], []]})
+    (game,) = build(log.rows, zh, table, 90.0)
+    jhin, thresh = units("Jhin Thresh")
+    assert game.final == (jhin, thresh) and game.final_stars == {jhin: 2, thresh: 1}
+    assert game.final_worn == {jhin: ("DA_InfinityEdge", "DA_LastWhisper"), thresh: ()}
+    assert game.final_items == ("DA_InfinityEdge", "DA_LastWhisper", "DA_Deathblade")        # 没认出头像的那个带着的也算
+    assert to_dict(game, zh)["final"][0]["items"][0]["name"] == "无尽之刃"
+    page = render(game, zh, title="t")
+    assert "最后的棋盘" in page and 'title="烬，2 星"' in page and "无尽之刃" in page
 
 
 def test_faces_that_contradict_the_traits_are_pointed_out(zh, table):
     log = Log(zh, table)(0, stage="4-2", bar=True, level=4).board(5, "Olaf Taric Nasus Sett")
-    log(38, team=sorted(units("Olaf Jhin")))(40, stage="4-3").board(45, "Olaf Taric Nasus Sett")
+    log.team(38, "Olaf Jhin")(40, stage="4-3").board(45, "Olaf Taric Nasus Sett")
     (game,) = build(log.rows, zh, table, 80.0)
     assert not game.rounds[0].board.agrees and game.rounds[1].board.agrees
     assert unit("Jhin") in game.rounds[0].board.units
@@ -308,7 +345,7 @@ def test_faces_that_contradict_the_traits_are_pointed_out(zh, table):
 def test_more_faces_than_the_level_allows(zh, table):
     """没看到“9/9”、也不知道人口多了一个：看到几个头像，场上就至少有几个。"""
     board = "Thresh Jhin Mel Galio KSante Nasus Lucian Olaf"
-    log = Log(zh, table)(0, stage="4-2", bar=True, level=7).board(5, board)(38, team=sorted(units(board)))(40, stage="4-3")
+    log = Log(zh, table)(0, stage="4-2", bar=True, level=7).board(5, board).team(38, board)(40, stage="4-3")
     rows = [r for r in log.rows if r.kind != "units"]
     (game,) = build(rows, zh, table, 80.0)
     assert [r.size for r in game.rounds] == [8, 7] and set(game.rounds[0].board.units) == set(units(board))
@@ -318,9 +355,9 @@ def test_items_picked_up_and_put_back_did_not_move(zh):
     """拖起来看了看又放回去：不算用掉又得到。放回去得太久，就当成真的动过。"""
     log = Log()(0, items=bench("BFSword ChainVest NegatronCloak"))(10, items=bench("ChainVest NegatronCloak"))
     log(11, items=bench("NegatronCloak"))(13, items=bench("BFSword ChainVest NegatronCloak"))(30, items=bench("BFSword NegatronCloak"))
-    log(37, items=bench("BFSword ChainVest NegatronCloak"))
+    log(40, items=bench("BFSword ChainVest NegatronCloak"))
     events = item_events(log.rows, zh, 60)
-    assert [(e.t, e.kind, e.item) for e in events if e.t > 0] == [(30, "use", item("ChainVest")), (37, "gain", item("ChainVest"))]
+    assert [(e.t, e.kind, e.item) for e in events if e.t > 0] == [(30, "use", item("ChainVest")), (40, "gain", item("ChainVest"))]
 
 
 def test_an_item_crafted_on_the_bench_stays_there(zh):

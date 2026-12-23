@@ -136,6 +136,8 @@ class Screen:
     cards: tuple[str, ...] = ()                    # 三选一的三张（海克斯或装备 id）
     damage: tuple[int, ...] = ()                   # 每回合打完那几秒，右边换成伤害统计
     team: tuple[str, ...] = ()                     # 伤害统计里从上到下是哪些英雄
+    stars: tuple[int, ...] = ()                    # 伤害统计（和结算页）里他们各几星，没写的是一星
+    worn: tuple[tuple[str, ...], ...] = ()         # 结算页上他们各带着什么
     guest: bool = False                            # 在别人的棋盘上打
     dim: bool = False                              # 打开了阵容规划器，画面变暗
     lit: tuple[int, ...] = ()                      # 商店里哪几格带高亮
@@ -238,13 +240,20 @@ class Painter:
                 self._digits(d, 1842, y, 77 - 6 * k, 10, "right")
 
     def _damage(self, image: Image.Image, d: ImageDraw.ImageDraw, s: Screen) -> None:
-        """伤害统计：每个英雄一行，头像和伤害。"""
+        """伤害统计：每个英雄一行，头像（边框的颜色说明几星，下沿压着星星）和伤害。"""
+        if s.team or s.damage:
+            d.rectangle([self._x(1722, "right"), 326, self._x(1915, "right"), 764], fill=H.TEAM_COLOR)
         for k in range(max(len(s.team), len(s.damage))):
-            y = H.TEAM_Y0 + k * H.TEAM_PITCH
-            d.rectangle([self._x(1738, "right"), y - 21, self._x(1915, "right"), y + 21], fill=(20, 28, 32))
+            x, y = self._x(H.TEAM_X, "right"), H.TEAM_Y0 + k * H.TEAM_PITCH
             if k < len(s.team):
-                icon = Image.fromarray(pattern(s.team[k])[..., :3]).resize((35, 35), Image.LANCZOS)
-                image.paste(icon, (round(self._x(H.TEAM_X, "right") - 17.5), round(y - 17.5)))
+                stars = s.stars[k] if k < len(s.stars) else 1
+                edge = {1: (80, 60, 45), 2: (108, 127, 136), 3: (190, 150, 60)}[stars]
+                d.rectangle([x - 18, y - 18, x + 17, y + 17], fill=edge)
+                icon = Image.fromarray(pattern(s.team[k])[..., :3]).resize((28, 28), Image.LANCZOS)
+                image.paste(icon, (round(x - 14), round(y - 14)))
+                for i in range(stars):
+                    sx = x + (i - (stars - 1) / 2) * 10
+                    d.rectangle([sx - 4, y + 11, sx + 3, y + 17], fill=tuple(min(255, c + 60) for c in edge))
             if k < len(s.damage):
                 self._digits(d, 1808, y, s.damage[k], 12, "right")
 
@@ -276,7 +285,15 @@ class Painter:
                 icon = Image.fromarray(pattern(ident)[..., :3]).resize((62, 62), Image.LANCZOS)
                 x = self._x(H.RESULT_X0 + i * H.RESULT_PITCH, "center")
                 image.paste(icon, (round(x - 31), round(y - 31)))
-                d.rectangle([x - 22, y + 18, x + 22, y + 40], fill=(90, 60, 130))        # 装备压着头像的下沿
+                stars = s.stars[i] if own and i < len(s.stars) else 1
+                for j in range(stars if stars > 1 else 0):                               # 星星在上沿，一星不画
+                    sx = x + (j - (stars - 1) / 2) * H.RESULT_STAR_PITCH
+                    d.rectangle([sx - 4, y - 36, sx + 4, y - 28], fill=(186, 152, 67) if stars == 3 else (165, 178, 175))
+                worn = s.worn[i] if own and i < len(s.worn) else ()
+                for j, one in enumerate(worn):                                           # 装备压着头像的下沿
+                    small = Image.fromarray(pattern(one)[..., :3]).resize((22, 22), Image.LANCZOS)
+                    ix = x + (j - (len(worn) - 1) / 2) * H.RESULT_ITEM_PITCH
+                    image.paste(small, (round(ix - 11), round(y + H.RESULT_ITEM_DY - 11)))
             if len(board) > H.RESULT_SLOTS:
                 self._text(d, 1346, y, f"+{len(board) - H.RESULT_SLOTS + 1}", 20)
         return np.asarray(image)

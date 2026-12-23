@@ -42,6 +42,7 @@ class Point:
     routes: tuple[tuple[str, float], ...] = ()       # 选路排的前几条：(阵容, 预计名次)
     pick: str = ""                                   # 选路的首选
     went: float | None = None                        # 他最后走的阵容在选路里的预计名次；接不上装备时没有
+    top: str = ""                                    # 上回合打完时伤害最高的英雄
 
     def verdict(self, final: str) -> str:
         """same 选得一样，near 差不多一样好，other 不一样；没法比时是空。"""
@@ -112,13 +113,12 @@ def big_turns(game: Game, held: Sequence[Stock]) -> tuple[Turn, ...]:
     for k, r in enumerate(game.rounds):
         if r.turn:
             recent = {x.stage for x in game.rounds[max(0, k - 1):k + 1]}
-            copies = held[k + 1].copies if k + 1 < len(held) else held[k].copies
             out.append(Turn(
                 r.stage, r.level, r.gold_start, r.health, like, r.comp, r.entered, r.left,
                 leveled=k > 0 and None not in (r.level, game.rounds[k - 1].level) and r.level > game.rounds[k - 1].level,
                 augments=tuple(p.picked for p in game.picks if p.kind == "augment" and p.picked and p.stage in recent),
                 items=tuple(i for s in held[max(0, k - 1):k + 1] for i in s.coming),
-                ready=tuple(u for u in r.entered if copies.get(u, 0) >= 3),
+                ready=tuple(u for u in r.entered if r.stars.get(u, 1) >= 2),
             ))
         if r.board is not None:
             like = r.comp
@@ -142,6 +142,7 @@ class Digest:
     rounds: int                         # 一共几回合
     tempo: Tempo = Tempo()
     faces: tuple[int, int] = (0, 0)     # 自查：几回合在伤害统计里看到了自己的英雄，其中几回合和羁绊栏对得上
+    final: tuple[tuple[str, int, tuple[str, ...]], ...] = ()     # 结算页上：(英雄, 几星, 带着什么)
 
     @property
     def shaky(self) -> bool:
@@ -176,8 +177,9 @@ def settled_at(rounds: Sequence[Round], units: Iterable[str]) -> str:
 def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: str = "") -> Digest:
     comp_id, hits, size = final_comp(game, snap)
     comp = snap.comp(comp_id) if comp_id else None
-    points, held = [], stocks(game, snap)
+    points, held, top = [], stocks(game, snap), ""
     for r, stock in zip(game.rounds, held):
+        before, top = top, next(iter(r.fought), "")
         if r.stage not in POINTS:
             continue
         routes: tuple[tuple[str, float], ...] = ()
@@ -187,7 +189,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
             routes = tuple((x.comp.id, round(x.place, 2)) for x in advice.routes[:SHOWN_ROUTES])
             pick = advice.pick.comp.id if advice.pick else ""
             went = next((round(x.place, 2) for x in advice.routes if x.comp.id == comp_id), None)
-        points.append(Point(r.stage, r.level, r.gold_start, r.health, stock, r.comp, routes, pick, went))
+        points.append(Point(r.stage, r.level, r.gold_start, r.health, stock, r.comp, routes, pick, went, before))
     seen = [r.board for r in game.rounds if r.board and r.board.seen]
     return Digest(
         label, game.place or game.last_rank, comp_id, hits, size, settled_at(game.rounds, comp.units) if comp else "",
@@ -195,6 +197,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         game.augments, tuple(points), big_turns(game, held), tuple(doubts(game)),
         tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
         (len(seen), sum(b.agrees for b in seen)),
+        tuple((u, game.final_stars.get(u, 1), game.final_worn.get(u, ())) for u in game.final),
     )
 
 
@@ -239,7 +242,7 @@ def hand_text(p: Point, snap: Snapshot, *, names: int = 5) -> str:
     many = sorted(((n, u) for u, n in p.stock.copies.items() if n >= 3), key=lambda x: (-x[0], x[1]))[:names]
     hand = "、".join(f"{snap.short_name(u)} {n}" for n, u in many)
     head = f"{p.stage} {p.level or '?'} 级 {'?' if p.gold is None else p.gold} 金 {'?' if p.health is None else p.health} 血"
-    return f"{head}｜{items}" + (f"｜{hand}" if hand else "")
+    return f"{head}｜{items}" + (f"｜{hand}" if hand else "") + (f"｜上回合伤害最高 {snap.short_name(p.top)}" if p.top else "")
 
 
 def point_text(p: Point, final: str, snap: Snapshot) -> str:
@@ -308,6 +311,10 @@ def text(d: Digest, snap: Snapshot) -> str:
         lines.append("  节奏 " + tempo_text(d.tempo))
     lines += ["  " + point_text(p, d.comp, snap) for p in d.points]
     lines += ["  " + turn_text(t, snap) for t in d.turns]
+    if d.final:
+        lines.append("  结算页 " + "、".join(
+            snap.short_name(u) + (f" {stars} 星" if stars > 1 else "") + (f"（{'、'.join(map(snap.name, worn))}）" if worn else "")
+            for u, stars, worn in d.final))
     if d.doubts:
         lines.append("  疑点 " + "；".join(d.doubts))
     if d.unsure:
@@ -431,7 +438,7 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
             "stage": p.stage, "level": p.level, "gold": p.gold, "health": p.health,
             "built": [snap.name(i) for i in p.stock.built], "parts": [snap.name(i) for i in p.stock.parts],
             "copies": {snap.name(u): n for u, n in sorted(p.stock.copies.items(), key=lambda kv: -kv[1])},
-            "like": comp(p.like), "routes": [{"name": snap.comp(i).name, "place": place} for i, place in p.routes],
+            "top": snap.name(p.top) if p.top else None, "like": comp(p.like), "routes": [{"name": snap.comp(i).name, "place": place} for i, place in p.routes],
             "pick": comp(p.pick), "went": p.went, "verdict": p.verdict(d.comp),
         } for p in d.points],
     }

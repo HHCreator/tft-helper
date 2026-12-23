@@ -61,8 +61,11 @@ TRAIT_HIDDEN = Box(66, 744, 104, 774, "left")    # 羁绊多于 9 个时最下�
 # ---- 右边：玩家列表 ----
 HEALTH = Box(1783, 183, 1833, 223, "right")      # 自己排第一时的血量；排第几就往下加几个 HEALTH_PITCH
 HEALTH_PITCH, PLAYERS = 80.0, 8
-# 每回合打完，玩家列表换成几秒伤害统计：自己上场的英雄从上到下排（伤害高的在前），最多 9 个。这是第一个头像的中心
-TEAM_X, TEAM_Y0, TEAM_PITCH, TEAM_ROWS = 1759.5, 350.5, 49.0, 9
+# 每回合打完，玩家列表换成最多 5 秒伤害统计：自己上场的英雄从上到下排（伤害高的在前），最多显示 9 个
+TEAM_X, TEAM_Y0, TEAM_PITCH, TEAM_ROWS = 1760.0, 350.0, 49.0, 9    # 第一个头像的中心，往下每行加 TEAM_PITCH
+TEAM_BACK, TEAM_COLOR = Box(1722, 330, 1738, 760, "right"), (21, 32, 33)      # 头像左边那条底色：面板开着时上下一样
+TEAM_FLAT, TEAM_CLOSE = 5.0, 9.0                 # 实测起伏不到 3、颜色差不到 4；录像压得糊时放宽一些
+TEAM_FRAME = Box(1748, 333, 1772, 335, "right")  # 第一个头像边框的上沿，颜色说明几星
 
 # ---- 打完了 ----
 PLACE = Box(760, 304, 1160, 356)                 # 出局时画面中间的大字“6TH PLACE”
@@ -71,6 +74,8 @@ RESULT_TITLE = Box(240, 8, 440, 48)              # 结算页左上角的“6TH P
 RESULT_X0, RESULT_PITCH, RESULT_SLOTS = 709.0, 86.3, 8
 RESULT_Y0, RESULT_ROW = 130.5, 100.7
 RESULT_MORE = Box(1322, 114, 1372, 147)          # 第一行的“+3”
+RESULT_ITEM_DY, RESULT_ITEM_PITCH = 29.0, 21.6   # 装备在头像中心往下这么多，几件一起居中排
+RESULT_STAR_DY, RESULT_STAR_PITCH = -31.8, 16.6  # 星星在头像上沿，也是居中排；一星不画
 
 # ---- 底部那一条 ----
 LEVEL = Box(276, 880, 350, 912, "bar")           # “6级” / “Lvl. 6”
@@ -155,6 +160,11 @@ class Hud:
         if not all(_close(color, want, BAR_TOLERANCE) for color, want in zip(colors, wanted)):
             return False
         return sum(c[1] - c[0] for c in colors) >= BAR_GREEN * sum(w[1] - w[0] for w in wanted)
+
+    def team_visible(self, frame: Frame) -> bool:
+        """右边是不是正在显示伤害统计。"""
+        back = self.crop(frame, TEAM_BACK).reshape(-1, 3)
+        return float(back.std(axis=0).max()) <= TEAM_FLAT and _close(np.median(back, axis=0), TEAM_COLOR, TEAM_CLOSE)
 
     def shop_costs(self, frame: Frame) -> tuple[int | None, ...]:
         """五张卡各是几费（0 = 空格，None = 颜色对不上，比如正在翻牌）。"""

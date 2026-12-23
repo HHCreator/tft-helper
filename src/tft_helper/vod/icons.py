@@ -28,6 +28,7 @@ from tft_helper.vod.hud import (
     BENCH_SLOTS,
     BENCH_X,
     BENCH_Y0,
+    RESULT_ITEM_PITCH,
     Box,
     Frame,
     Hud,
@@ -36,10 +37,22 @@ from tft_helper.vod.hud import (
 CDN = "https://cdn.metatft.com"
 ICON_SIZE = 64
 
-ITEM_SIZE, ITEM_CORE = 38, 30           # 装备图标在 1080p 画面上的边长；只比中间这么大一块（去掉边框）
-ITEM_REACH = 2                          # 位置允许差几个像素
+
+@dataclass(frozen=True)
+class Look:
+    """装备图标在某一处有多大、怎么算认对。"""
+
+    size: int                           # 1080p 画面上的边长
+    core: int                           # 只比中间这么大一块（去掉边框）
+    score: float
+    lead: float
+    reach: int = 2                      # 位置允许差几个像素
+
+
+BENCH_ITEM = Look(38, 30, 0.55, 0.06)   # 装备栏
+WORN_ITEM = Look(22, 18, 0.65, 0.2)     # 结算页上头像下面的小图标：实测对的 0.72~0.97、领先 0.35 以上，没有装备的位置最高 0.53
+MAX_WORN = 3                            # 一个英雄最多带几件
 ITEM_EMPTY = 22.0                       # 格子里亮度变化比这小就是空的（实测空格 11~12，有装备 50 以上）
-ITEM_SCORE, ITEM_LEAD = 0.55, 0.06
 ITEM_SAME = 0.97                        # 两张图标像到这个程度就是同一张图
 ITEM_ORDER = ("component", "craftable", "emblem", "artifact", "other", "radiant")
 UNKNOWN = ""                            # 格子里有东西，但没认出来
@@ -65,8 +78,11 @@ class Face:
 
 # 结算页：上沿有星星，下沿压着装备。实测对的 0.63~0.83，第二像的 0.29~0.57，两者至少差 0.23
 RESULT_FACE = Face(62, (6, 12, 56, 42), 3, 0.5, 0.1)
-# 每回合打完，右边伤害统计里的小头像
-TEAM_FACE = Face(35, (3, 3, 32, 32), 2, 0.5, 0.1, "right")
+# 每回合打完，右边伤害统计里的小头像：下沿压着星星。实测 2900 多格，对的最低 0.88、领先最少 0.40；光标压着时 0.43。
+# 没在显示统计时，平的画面偶尔有 0.81，但只领先 0.11
+TEAM_FACE = Face(28, (2, 3, 26, 22), 1, 0.75, 0.25, "right")
+# MetaTFT 的图取景比游戏里宽的：只用 64×64 图标里的这一块（左、上、边长）
+ZOOMED = {"DA_Sett19": (23, 2, 31)}
 
 
 # ---- 图标文件 ----------------------------------------------------------------
@@ -183,12 +199,15 @@ def item_order(kinds: Mapping[str, str]) -> list[str]:
 
 
 class ItemIcons:
-    def __init__(self, icons: Mapping[str, np.ndarray]) -> None:
+    """画面上某一处的装备图标（装备栏的、结算页上英雄带着的）。"""
+
+    def __init__(self, icons: Mapping[str, np.ndarray], look: Look = BENCH_ITEM) -> None:
+        self.look = look
         self.ids: list[str] = []
         rows: list[np.ndarray] = []
         for ident, picture in icons.items():
             icon = picture.astype(np.float32)
-            row = _flat_rgb(_core(icon[..., :3] * (icon[..., 3:] / 255), ITEM_SIZE, ITEM_CORE))
+            row = _flat_rgb(_core(icon[..., :3] * (icon[..., 3:] / 255), look.size, look.core))
             if not rows or float((np.stack(rows) @ row).max()) < ITEM_SAME:
                 self.ids.append(ident)
                 rows.append(row)
@@ -201,10 +220,8 @@ class ItemIcons:
         空格下面认不出来的不算（那里多半本来就没有东西）。"""
         items: list[str] = []
         gap = False
-        half = ITEM_CORE / 2 + ITEM_REACH + 1
         for k in range(BENCH_SLOTS):
-            y = BENCH_Y0 + k * BENCH_PITCH
-            area = hud.crop(frame, Box(BENCH_X - half, y - half, BENCH_X + half, y + half, "left"))
+            area = self._area(hud, frame, BENCH_X, BENCH_Y0 + k * BENCH_PITCH, "left")
             if float(area.std()) < ITEM_EMPTY:
                 gap = True
                 continue
@@ -213,17 +230,32 @@ class ItemIcons:
                 items.append(found[0] if found else UNKNOWN)
         return tuple(items)
 
+    def worn(self, hud: Hud, frame: Frame, cx: float, cy: float) -> tuple[str, ...]:
+        """头像下面居中排的几件，正中在 (cx, cy)。有几件，位置就不同：每种件数都试，取认出来最多的；一样多时取件数少的。"""
+        best: tuple[str, ...] = ()
+        for count in range(1, MAX_WORN + 1):
+            found = [self.match(self._area(hud, frame, cx + (k - (count - 1) / 2) * RESULT_ITEM_PITCH, cy)) for k in range(count)]
+            items = tuple(hit[0] for hit in found if hit)
+            if len(items) > len(best):
+                best = items
+        return best
+
+    def _area(self, hud: Hud, frame: Frame, cx: float, cy: float, anchor: str = "center") -> np.ndarray:
+        half = self.look.core / 2 + self.look.reach + 1
+        return hud.crop(frame, Box(cx - half, cy - half, cx + half, cy + half, anchor))
+
     def match(self, area: np.ndarray) -> tuple[str, float] | None:
         h, w = area.shape[:2]
-        top, left = (h - ITEM_CORE) // 2, (w - ITEM_CORE) // 2
+        core, reach = self.look.core, self.look.reach
+        top, left = (h - core) // 2, (w - core) // 2
         queries = np.stack([
-            _flat_rgb(area[top + dy:top + dy + ITEM_CORE, left + dx:left + dx + ITEM_CORE].astype(np.float32))
-            for dy in range(-ITEM_REACH, ITEM_REACH + 1) for dx in range(-ITEM_REACH, ITEM_REACH + 1)])
+            _flat_rgb(area[top + dy:top + dy + core, left + dx:left + dx + core].astype(np.float32))
+            for dy in range(-reach, reach + 1) for dx in range(-reach, reach + 1)])
         scores = (queries @ self._bank.T).max(axis=0)
         order = np.argsort(-scores)
         best = float(scores[order[0]])
         second = float(scores[order[1]]) if len(order) > 1 else -1.0
-        if best < ITEM_SCORE or best - second < ITEM_LEAD:
+        if best < self.look.score or best - second < self.look.lead:
             return None
         return self.ids[int(order[0])], round(best, 3)
 
@@ -287,6 +319,9 @@ class UnitIcons:
         rows = []
         for ident in self.ids:
             icon = icons[ident].astype(np.float32)
+            if ident in ZOOMED:
+                left, top, side = ZOOMED[ident]
+                icon = icon[top:top + side, left:left + side]
             picture = cv2.resize(icon[..., :3] * (icon[..., 3:] / 255), (face.size, face.size), interpolation=cv2.INTER_AREA)
             rows.append(_flat_rgb(picture[y0:y1, x0:x1]))
         self._bank = np.stack(rows) if rows else np.zeros((0, 1), np.float32)

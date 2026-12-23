@@ -30,7 +30,7 @@ from tft_helper.vod.board import TraitPanel
 from tft_helper.vod.debug import annotate, describe, values
 from tft_helper.vod.game import build
 from tft_helper.vod.hud import Frame, Hud, find_bar, settle_bar
-from tft_helper.vod.icons import RESULT_FACE, TEAM_FACE, AugmentIcons, IconFiles, ItemIcons, UnitIcons, item_order
+from tft_helper.vod.icons import RESULT_FACE, TEAM_FACE, WORN_ITEM, AugmentIcons, IconFiles, ItemIcons, UnitIcons, item_order
 from tft_helper.vod.reader import HudReader, Names, Reading, _count, calibrate, place_of, scan
 from tft_helper.vod.text import NameIndex, TextReader
 from tft_helper.vod.video import Video, VideoError
@@ -47,8 +47,9 @@ def text() -> TextReader:
 @pytest.fixture(scope="module")
 def icons(zh):
     faces = {u: pattern(u) for u in zh.units}
-    return (ItemIcons({i: pattern(i) for i in zh.items}), AugmentIcons({a: pattern(a, True) for a in zh.augments}),
-            UnitIcons(faces, RESULT_FACE), UnitIcons(faces, TEAM_FACE))
+    pictures = {i: pattern(i) for i in zh.items}
+    return (ItemIcons(pictures), AugmentIcons({a: pattern(a, True) for a in zh.augments}), UnitIcons(faces, RESULT_FACE),
+            ItemIcons(pictures, WORN_ITEM), UnitIcons(faces, TEAM_FACE))
 
 
 @pytest.fixture(scope="module")
@@ -162,14 +163,15 @@ def test_health_when_the_list_turns_into_damage_numbers(en, reader, screen):
 
 
 def test_own_team_is_read_from_the_damage_numbers(en, reader, screen):
-    """伤害统计里每行一个头像：按 id 排，伤害高低变了也一样；认不出来的那行不算；平时的玩家列表不会认成英雄。"""
+    """伤害统计里每行一个头像，边框的颜色说明几星；认不出来的那行空着；平时的玩家列表不会认成英雄。"""
     team = units("Thresh Jhin Mel Galio KSante Nasus Lucian Olaf Taric")
     read = lambda **change: reader.team(Frame(Painter(en)(replace(screen, **change))))  # noqa: E731
-    assert read(team=team, damage=(900, 675, 429)) == read(team=team[::-1]) == sorted(team)
-    assert read(team=("召唤物", *team[:4])) == sorted(team[:4]) and read(team=team[:1]) == [team[0]]
+    assert read(team=team, damage=(900, 675, 429), stars=(1, 2, 3)) == [[u, s] for u, s in zip(team, (1, 2, 3, 1, 1, 1, 1, 1, 1))]
+    assert read(team=("召唤物", *team[:4], "召唤物")) == [["", None], *([u, 1] for u in team[:4])]
+    assert read(team=team[:1]) == [[team[0], 1]]
     assert read() == [] and read(health=(62, 1)) == [] and read(damage=(675, 429)) == []
     wide = Frame(Painter(en, width=2560)(replace(screen, team=team[:3])))
-    assert reader.team(wide) == sorted(team[:3])
+    assert [u for u, _ in reader.team(wide)] == list(team[:3])
     assert HudReader(reader.names, reader.text, reader.hud).team(wide) == []         # 图标没下载到
 
 
@@ -198,10 +200,12 @@ def test_final_place_and_final_board(en, reader, screen, place):
     paint = Painter(en)
     board = units("Thresh Jhin Mel Galio KSante Nasus Lucian Olaf Taric Zac")
     assert reader.result(Frame(paint(replace(screen, away="out", place=place)))) == {"place": place}
-    seen = reader.result(Frame(paint(replace(screen, away="result", place=place, final=board))))
-    assert seen == {"place": place, "units": list(board[:7]), "more": 3}
+    worn = (("DA_InfinityEdge", "DA_LastWhisper", "DA_Deathblade"), ("DA_SunfireCape",), (), ("DA_BlueBuff", item("RecurveBow")))
+    seen = reader.result(Frame(paint(replace(screen, away="result", place=place, final=board, worn=worn, stars=(3, 2, 2)))))
+    assert (seen["place"], seen["units"], seen["more"]) == (place, list(board[:7]), 3)
+    assert seen["items"] == [list(w) for w in worn] + [[]] * 3 and seen["stars"] == [3, 2, 2, 1, 1, 1, 1]
     few = reader.result(Frame(paint(replace(screen, away="result", place=place, final=board[:5]))))
-    assert few == {"place": place, "units": list(board[:5]), "more": 0}
+    assert few == {"place": place, "units": list(board[:5]), "more": 0, "stars": [1] * 5, "items": [[]] * 5}
     assert reader.result(Frame(paint(screen))) is None
 
 
@@ -374,7 +378,7 @@ def test_the_end_of_a_game_and_the_start_of_the_next(en, zh, table, text, icons)
     g = Script(en, table, extra=2, stage="4-7", level=8, xp=(2, 68), gold=20, health=(24, 6),
                shop=units("Senna Draven Yone Taric Sett"))
     g.board(board, 3).board(board, 3, fight=True)
-    g.wait(3, damage=(675, 429, 270), team=units(board)[1:])               # 打完：右边是伤害统计，最多 9 行
+    g.wait(3, damage=(675, 429, 270), team=units(board)[1:], stars=(2,))   # 打完：右边是伤害统计，最多 9 行
     g.board(board, 2, stage="5-1", gold=22).board(board, 3, damage=(), team=()).board(board, 3, fight=True)
     g.wait(2.4, damage=(446, 270), away="other", health=(-8, 6)).wait(3, damage=())
     g.wait(3, away="out", place=6).wait(3, stage="5-2", health=(0, 6))
@@ -390,6 +394,7 @@ def test_the_end_of_a_game_and_the_start_of_the_next(en, zh, table, text, icons)
     assert [r.rank for r in first.rounds] == [6, 6] and [r.size for r in first.rounds] == [10, 10]
     before = first.rounds[0].board    # 伤害统计里看到了 9 个，剩下一个由羁绊栏补上；下一回合开头还开着的不算下一回合的
     assert set(before.seen) == set(units(board)[1:]) and set(before.units) == set(units(board)) and before.agrees
+    assert tuple(first.rounds[0].fought) == units(board)[1:] and first.rounds[0].stars[unit("Jhin")] == 2
     last = first.rounds[-1]           # 没看过他买牌，羁绊一样的分不清；结算页上露脸的 7 个一定要在
     assert set(first.final) <= set(last.board.units) and len(last.board.units) == 10 and last.unseen == 0
     assert second.rounds[0].gold_start == 3 and second.rounds[0].health == 100 and second.rounds[0].level == 3

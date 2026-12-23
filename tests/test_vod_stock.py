@@ -80,6 +80,12 @@ def test_the_reforger_changes_one_item_into_another(held):
     assert unknown["2-6"][:2] == ("", "BFSword ChainVest SparringGloves") and unknown["2-7"][:2] == ("GuinsoosRageblade", "ChainVest")
 
 
+def test_the_reforger_can_change_a_component_first(held):
+    """装备栏里的锁子甲重铸成反曲（只闪了一下，没认出来），再和早就带着的拳套合成轻语。"""
+    found = held((1, "SparringGloves ChainVest DA_Reforger"), (10, "ChainVest DA_Reforger"), (50, "DA_Reforger"), (51, ""), (130, "LastWhisper"))
+    assert found["2-6"][:2] == ("", "ChainVest SparringGloves") and found["2-7"] == found["3-1"] == ("LastWhisper", "", "")
+
+
 def test_the_remover_gives_back_what_was_worn(held):
     found = held((1, "BFSword DA_ItemRemover"), (10, "DA_ItemRemover"), (124, ""), (126, "BFSword"))
     assert found["3-1"][2] == "" and found["3-2"] == ("", "BFSword", "")

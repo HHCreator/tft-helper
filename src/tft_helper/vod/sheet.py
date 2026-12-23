@@ -64,7 +64,7 @@ def moment(r: Round, readings: Sequence[Reading], end: float) -> float | None:
 def team_moments(game: Game, readings: Sequence[Reading]) -> dict[str, float]:
     """每回合在哪一刻看伤害统计里的头像：认出来最多的那一刻。没看到的回合没有。"""
     found = teams(readings, [Span(r.t0, r.t1, r.stage) for r in game.rounds])
-    return {r.stage: max(seen, key=lambda x: len(x.value)).t for r, seen in zip(game.rounds, found) if seen}
+    return {r.stage: max(seen, key=lambda x: sum(bool(unit) for unit, _ in x.value)).t for r, seen in zip(game.rounds, found) if seen}
 
 
 def choose(game: Game, doubtful: Iterable[str], count: int) -> list[Round]:

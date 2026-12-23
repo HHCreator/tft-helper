@@ -30,7 +30,7 @@ WHOLE = ("craftable", "emblem", "artifact", "radiant")
 class Stock:
     built: tuple[str, ...] = ()          # 合好的装备（装备栏里的和英雄身上的）
     parts: tuple[str, ...] = ()          # 还没合的散件（同上）
-    copies: Mapping[str, int] = field(default_factory=dict)    # 英雄 → 买过几张；没见他买过、但在场上的算 1 张
+    copies: Mapping[str, int] = field(default_factory=dict)    # 英雄 → 手里几张：买过的，再照看到的星级改；没见他买过、但在场上的算 1 张
     coming: tuple[str, ...] = ()         # 这回合里新得到的装备（拆下来的、合成的、重铸换来的不算）
 
 
@@ -134,14 +134,26 @@ class Ledger:
         return [first[0], second[0]] if first and second else None
 
     def _new(self, item: str, t: float) -> None:
-        reforged = self._used[REFORGER]
+        when = self._used[REFORGER]
         piece = _Piece(item, t)
-        if item in self.whole and reforged > -math.inf and item in self.recipe:
-            # 用过重铸器、又不是英雄身上的散件合得出来的成装：多半就是重铸出来的
-            piece.t0, piece.new = reforged, False
-            self._reforged.append((piece, reforged))
+        if item in self.recipe and when > -math.inf:
+            # 用过重铸器、又不是英雄身上的散件合得出来的成装：多半就是重铸来的
+            piece.t0, piece.new = when, False
             self._used[REFORGER] = -math.inf
+            if not self._remade_part(item, when):
+                self._reforged.append((piece, when))
         self.pieces.append(piece)
+
+    def _remade_part(self, item: str, when: float) -> bool:
+        """重铸的是一个散件，正好换来合 item 缺的那一个，另一个早就带在英雄身上了。"""
+        for have in self.recipe[item]:
+            other = self._worn(have)[:1]
+            turned = [p for part in self.single for p in self._worn(part) if abs(p.worn - when) <= TOOL_TIME and p not in other]
+            if other and turned:
+                other[0].t1 = max(when, other[0].worn)
+                max(turned, key=lambda p: p.worn).t1 = when
+                return True
+        return False
 
     def _back(self, t: float, stage: str, together: int) -> bool:
         """装备栏里多了一个散件，英雄身上也有同样的：是拿回来的，还是又得到一个？together：同时多了几件。"""
@@ -168,10 +180,10 @@ class Ledger:
         left = Counter(final) - Counter(p.item for p in self.pieces if p.t1 == math.inf)
         self._formed(list(left.elements()), None)
         for piece, when in self._reforged:
-            for lost in self._remade(piece, when, final):
+            for lost in self._source(piece, when, final):
                 lost.t1 = when
 
-    def _remade(self, piece: _Piece, when: float, final: Sequence[str]) -> list[_Piece]:
+    def _source(self, piece: _Piece, when: float, final: Sequence[str]) -> list[_Piece]:
         """piece 是 when 那一刻拿哪件重铸出来的：那时带着、后来再没下落的成装；没有的话，就是没见它合起来的两个散件。"""
         def worn(kinds: Iterable[str]) -> list[_Piece]:
             return sorted((p for p in self.pieces if p.item in kinds and p is not piece and p.t1 == math.inf
@@ -214,6 +226,11 @@ def stocks(game: Game, snap: Snapshot) -> list[Stock]:
         until = game.rounds[k + 1].t0 if k + 1 < len(game.rounds) else math.inf
         coming = tuple(p.item for p in ledger.pieces if p.new and r.t0 <= p.t0 < until and p.item in ledger.whole | ledger.single)
         out.append(Stock(*ledger.held(r.t0), seen, coming))
+        # 三张一定会合起来：打的时候是一星，回合开始时最多两张（多的是卖了）；两星至少三张（没见他买的，是野怪掉的、海克斯给的）
+        for unit, stars in r.fought.items():
+            copies[unit] = min(copies[unit], 3 ** stars - 1)
         copies.update(e.unit for e in r.bought)
+        for unit, stars in r.fought.items():
+            copies[unit] = max(copies[unit], 3 ** (stars - 1))
         board = r.board.units if r.board else board
     return out

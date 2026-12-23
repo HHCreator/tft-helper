@@ -11,7 +11,7 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
 from itertools import combinations
-from typing import Any, Iterable, Sequence
+from typing import Any, Collection, Iterable, Sequence
 
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod.board import BoardGuess, Clue, TraitCount, TraitPanel, TraitTable, solve_game
@@ -23,8 +23,8 @@ LONG_ENOUGH = 6.0
 REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
 PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
-PUT_BACK = 6.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过
-TEAM_LAG = 12.0               # 回合开头这么多秒里看到的伤害统计，还是上一回合打完的
+PUT_BACK = 8.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过（实测拖着看最长 7 秒）
+TEAM_LAG = 5.0                # 伤害统计在打完时弹出、最多 5 秒，偶尔拖到下一回合开头：这么多秒里看到的还是上一回合的
 MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就不拿来推棋盘
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
@@ -93,6 +93,8 @@ class Round:
     gold_end: int | None = None
     health: int | None = None
     rank: int | None = None
+    fought: dict[str, int] = field(default_factory=dict)    # 打完时伤害统计里看到的英雄 → 几星，伤害高的在前
+    stars: dict[str, int] = field(default_factory=dict)     # 场上每个英雄几星：看到的，没看到的按以前看到的、买过几张估
     rolls: int = 0
     bought: list[ShopEvent] = field(default_factory=list)
     items: list[ItemEvent] = field(default_factory=list)
@@ -121,7 +123,9 @@ class Game:
     last_rank: int | None = None                 # 玩家列表里最后一次看到排第几
     place: int | None = None                     # 最后第几：出局画面、结算页上写的
     final: tuple[str, ...] = ()                  # 结算页上看到的最后棋盘（最多显示 8 个）
-    final_items: tuple[str, ...] = ()            # 结算页上看到的装备
+    final_stars: dict[str, int] = field(default_factory=dict)
+    final_worn: dict[str, tuple[str, ...]] = field(default_factory=dict)      # 他们各带着什么
+    final_items: tuple[str, ...] = ()            # 结算页上看到的全部装备，头像没认出来的也算
 
     @property
     def t0(self) -> float:
@@ -513,9 +517,7 @@ def head_count(readings: Iterable[Reading], t0: float, t1: float) -> tuple[int, 
 
 
 def teams(readings: Iterable[Reading], timeline: Sequence[Span]) -> list[list[Reading]]:
-    """每回合打完时看到的伤害统计（一回合可能有好几份：有的行认不出来、被挡住）。
-
-    统计要留到下一回合开头才收起来，所以回合刚开始时看到的是上一回合的。"""
+    """每回合打完时看到的伤害统计。一回合可能有好几份：光标、说明框会挡住几行。"""
     out: list[list[Reading]] = [[] for _ in timeline]
     starts = [s.t0 for s in timeline]
     for r in readings:
@@ -529,12 +531,24 @@ def teams(readings: Iterable[Reading], timeline: Sequence[Span]) -> list[list[Re
     return out
 
 
+def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]:
+    """一回合的几份伤害统计合成一份：英雄 → 几星，伤害高的在前。"""
+    out: dict[str, int] = {}
+    # 顺序照看得最全的那一份，别的份里多出来的补在后面
+    for r in sorted(found, key=lambda r: -sum(bool(unit) for unit, _ in r.value)):
+        for unit, stars in r.value:
+            if unit in known:
+                out[unit] = max(out.get(unit, 1), stars or 1)       # 上了两个同名的，记星级高的那个
+    return out
+
+
 def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float) -> Game:
     level, gold, health, traits, bar = (spans(readings, k, end) for k in ("level", "gold", "health", "traits", "bar"))
-    faces = [tuple(dict.fromkeys(u for r in found for u in r.value if u in table.units)) for found in teams(readings, timeline)]
+    fought = [fighters(found, table.units) for found in teams(readings, timeline)]
     items = benches(readings, end)
     results = [r.value for r in readings if r.kind == "result"]
-    final = tuple(u for u in results[-1].get("units", ()) if u in table.units) if results else ()
+    last = results[-1] if results else {}
+    final = tuple(u for u in last.get("units", ()) if u in table.units)
     events = shop_events(readings, [s.t0 for s in timeline], {u.id: u.cost for u in snap.units.values()})
     used = item_events(readings, snap, end)
     emblems = emblem_traits(snap)
@@ -547,7 +561,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     top_level = extra = 0          # extra：人口比等级多几个（海克斯、金铲铲冠冕给的）
     for k, span in enumerate(timeline):
         t0, t1 = span.t0, timeline[k + 1].t0 if k + 1 < len(timeline) else end
-        r = Round(span.value, t0, t1)
+        r = Round(span.value, t0, t1, fought=fought[k])
         current = longest(level, t0, t1)
         if current is not None:
             top_level = max(top_level, current) if current <= top_level + 2 or not top_level else top_level
@@ -578,9 +592,8 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         if shown:
             count, cap, when = shown
             extra = max(0, cap - (at(level, when + STAGE_LAG) or cap))
-        team = faces[k]        # 亲眼看到上场的
         counted.append(count)
-        r.size = max(count or (r.level + extra if r.level else 0), len(team)) or None
+        r.size = max(count or (r.level + extra if r.level else 0), len(r.fought)) or None
         last_change = max((s.t0 for s in traits if t0 <= s.t0 < t1), default=t0)
         deadline = max(t0 + PLANNING, last_change + 1)
         pending += Counter(e.unit for e in r.bought if e.t <= deadline)
@@ -590,7 +603,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         if panels and r.size:
             clues.append(Clue(panels, r.size, dict(pending), tuple(worn.elements()),
                               tuple(u for e in maybe for u in e.options),
-                              tuple(dict.fromkeys((*team, *(final if k + 1 == len(timeline) else ()))))))
+                              tuple(dict.fromkeys((*r.fought, *(final if k + 1 == len(timeline) else ()))))))
             pending, maybe = Counter(), []
         else:
             clues.append(None)
@@ -611,6 +624,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         r.comp, r.comp_hits = likely_comp(guess.units, snap)
         previous = guess
     _settle_maybe(rounds, events)
+    _settle_stars(rounds)
 
     game = Game(rounds)
     game.picks = choices(readings, end)
@@ -622,7 +636,21 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     game.last_rank = next((s.value[1] for s in reversed(health) if s.value[1]), None)
     game.place = results[-1]["place"] if results else None
     game.final = final
+    shown = list(zip(last.get("units", ()), last.get("stars", ()), last.get("items", ())))
+    game.final_stars = {u: stars for u, stars, _ in shown if u in final}
+    game.final_worn = {u: tuple(items) for u, _, items in shown if u in final}
+    game.final_items = tuple(i for _, _, items in shown for i in items)
     return game
+
+
+def _settle_stars(rounds: list[Round]) -> None:
+    """场上每个英雄几星。伤害统计里看到的是准的；这回合没看到，就用以前看到的和按买过几张估的里大的那个。"""
+    copies: Counter[str] = Counter()
+    known: dict[str, int] = {}
+    for r in rounds:
+        copies.update(e.unit for e in r.bought)
+        known.update(r.fought)
+        r.stars = {u: r.fought.get(u) or max(known.get(u, 1), star_guess(copies[u])) for u in (r.board.units if r.board else r.fought)}
 
 
 def _settle_maybe(rounds: list[Round], events: Sequence[ShopEvent]) -> None:
@@ -657,10 +685,8 @@ def to_dict(game: Game, snap: Snapshot) -> dict[str, Any]:
     def named(ids: Iterable[str]) -> list[dict[str, str]]:
         return [{"id": i, "name": name(i)} for i in ids]
 
-    copies: Counter[str] = Counter()
     rounds = []
     for r in game.rounds:
-        copies.update(e.unit for e in r.bought)
         rounds.append({
             "stage": r.stage, "t0": round(r.t0, 1), "t1": round(r.t1, 1), "level": r.level,
             "gold": [r.gold_start, r.gold_end], "health": r.health, "rank": r.rank, "rolls": r.rolls,
@@ -672,7 +698,8 @@ def to_dict(game: Game, snap: Snapshot) -> dict[str, Any]:
             "traits": [{"id": t.trait, "name": name(t.trait), "count": t.count, "active": t.active}
                        for t in r.panel.rows] if r.panel else None,
             "board": [{"id": u, "name": name(u), "chance": r.board.chance.get(u), "seen": u in r.board.seen,
-                       "stars": star_guess(copies[u])} for u in r.board.units] if r.board else None,
+                       "stars": r.stars.get(u, 1)} for u in r.board.units] if r.board else None,
+            "damage": [name(u) for u in r.fought],
             "agrees": r.board.agrees if r.board else None,
             "unseen": r.unseen,
             "emblems": named(r.board.emblems) if r.board else [],
@@ -681,7 +708,8 @@ def to_dict(game: Game, snap: Snapshot) -> dict[str, Any]:
         })
     return {
         "t0": round(game.t0, 1), "t1": round(game.t1, 1), "last_rank": game.last_rank, "place": game.place,
-        "final": named(game.final),
+        "final": [{"id": u, "name": name(u), "stars": game.final_stars.get(u), "items": named(game.final_worn.get(u, ()))}
+                  for u in game.final],
         "augments": named(game.augments),
         "picks": [{"stage": p.stage, "kind": p.kind, "t0": p.t0, "seconds": round(p.t1 - p.t0, 1),
                    "offered": [named(slot) for slot in p.offered], "rerolls": p.rerolls,
