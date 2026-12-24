@@ -43,8 +43,9 @@ class Tape:
         where = lambda t: max(k for k, (start, _) in enumerate(parts) if start <= max(t, 0.0))  # noqa: E731
         for k, group in groupby(times, key=where):
             start, path = parts[k]
-            for frame in Video(path).at([t - start for t in group]):
-                yield Frame(frame.image, frame.t + start)
+            wanted = {t - start: t for t in group}
+            for frame in Video(path).at(wanted):
+                yield Frame(frame.image, wanted[frame.t])
 
 
 @dataclass(frozen=True)

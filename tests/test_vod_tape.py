@@ -108,12 +108,12 @@ def test_pictures_come_from_the_file_they_are_in(monkeypatch):
             self.image = np.full((4, 4, 3), int(path.name[1:]), np.uint8)
 
         def at(self, times):
-            return (Frame(self.image, t) for t in times)
+            return (Frame(self.image, t) for t in times if t < 100)            # 每个文件 100 秒，再往后取不到
 
     monkeypatch.setattr(T, "Video", Fake)
     a = T.Tape(Path("P1"), [], {"end": 100.0}, more=[(101.0, Path("P2")), (202.0, Path("P3"))])
-    assert [(f.image[0, 0, 0], f.t) for f in a.at([-1, 50, 100, 101, 150, 203])] == [
-        (1, -1), (1, 50), (1, 100), (2, 101), (2, 150), (3, 203)]
+    assert [(f.image[0, 0, 0], f.t) for f in a.at([-1, 50.3, 100.5, 101, 150.3, 203])] == [
+        (1, -1), (1, 50.3), (2, 101), (2, 150.3), (3, 203)]
 
 
 # ---- 命令行 ----------------------------------------------------------------------

@@ -142,15 +142,18 @@ def _wrap(text: str, font: Any, width: int) -> list[str]:
 
 def sheets(video: Any, hud: Hud, game: Game, readings: Sequence[Reading], end: float, snap: Snapshot,
            folder: Path, stem: str, *, doubtful: Iterable[str] = (), count: int = ROUNDS) -> list[Path]:
-    """video 要有 at(times)。返回存好的图。"""
+    """video 要有 at(times)，取不到的那一帧可以不给。返回存好的图。"""
     chosen = [(r, t) for r in choose(game, doubtful, count) if (t := moment(r, readings, end)) is not None]
     fought = {stage: t for stage, t in team_moments(game, readings).items() if stage in {r.stage for r, _ in chosen}}
-    faces = dict(zip(fought, video.at(fought.values())))
+    faces = {frame.t: frame for frame in video.at(fought.values())}
+    frames = {frame.t: frame for frame in video.at([t for _, t in chosen])}
     tiles = []
-    for (r, t), frame in zip(chosen, video.at([t for _, t in chosen])):
+    for r, t in chosen:
+        if t not in frames:
+            continue
         v = values(t, readings, end)
         rank = (v["health"] or [None, None])[1]
-        tiles.append(tile(frame, hud, lines(r, t, v, snap), f"{r.stage}   {clock(t)}", rank, faces.get(r.stage)))
+        tiles.append(tile(frames[t], hud, lines(r, t, v, snap), f"{r.stage}   {clock(t)}", rank, faces.get(fought.get(r.stage))))
     out = []
     for k in range(0, len(tiles), PER_IMAGE):
         part = tiles[k:k + PER_IMAGE]
