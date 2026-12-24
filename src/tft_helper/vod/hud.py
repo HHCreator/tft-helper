@@ -6,6 +6,8 @@
 位置是 2026-12-21 从 1080p 画面上量的，12-23 用一整局 1080p 录像（英文客户端）核对过。中文客户端和英文客户端布局一样，
 只有底部那一条（等级、金币、商店）会整体左右挪动，每个录像要先用 find_bar() 对准一次：
 商店五张卡的名字条是纯色的，颜色只有几种（按费用），很好找。
+
+主播在录屏软件里把游戏画面缩小、拖动过的话，所有东西都会偏几个像素：偏了多少由 align.py 量，记在 Place 里。
 """
 
 from __future__ import annotations
@@ -61,9 +63,11 @@ TRAIT_HIDDEN = Box(66, 744, 104, 774, "left")    # 羁绊多于 9 个时最下�
 # ---- 右边：玩家列表 ----
 HEALTH = Box(1783, 183, 1833, 223, "right")      # 自己排第一时的血量；排第几就往下加几个 HEALTH_PITCH
 HEALTH_PITCH, PLAYERS = 80.0, 8
-# 每回合打完，玩家列表换成最多 5 秒伤害统计：自己上场的英雄从上到下排（伤害高的在前），最多显示 9 个
+# 每回合打完，玩家列表换成最多 5 秒伤害统计：自己上场的英雄从上到下排（伤害高的在前），最多显示 9 个。
+# 面板多宽每个录像不一样，里面的东西居中，头像跟着左右挪。头像左边有一条上下一样的底色，照它的右边沿找头像在哪一列
 TEAM_X, TEAM_Y0, TEAM_PITCH, TEAM_ROWS = 1760.0, 350.0, 49.0, 9    # 第一个头像的中心，往下每行加 TEAM_PITCH
-TEAM_BACK, TEAM_COLOR = Box(1722, 330, 1738, 760, "right"), (21, 32, 33)      # 头像左边那条底色：面板开着时上下一样
+TEAM_SIDE, TEAM_EDGE = Box(1690, 350, 1790, 740, "right"), 1742.0  # 在哪一块里找那条底色；头像中心在 TEAM_X 时，它到哪里为止
+TEAM_COLOR, TEAM_STRIPE = (21, 32, 33), 10       # 底色，和它至少有多宽
 TEAM_FLAT, TEAM_CLOSE = 5.0, 9.0                 # 实测起伏不到 3、颜色差不到 4；录像压得糊时放宽一些
 TEAM_FRAME = Box(1748, 333, 1772, 335, "right")  # 第一个头像边框的上沿，颜色说明几星
 
@@ -82,6 +86,7 @@ LEVEL = Box(276, 880, 350, 912, "bar")           # “6级” / “Lvl. 6”
 XP = Box(392, 880, 446, 910, "bar")              # “20/36”
 GOLD = Box(950, 880, 1002, 914, "bar")
 SHOP_X0, SHOP_PITCH, SHOP_SLOTS, CARD_W = 483.0, 202.3, 5, 191.0
+SHOP_LINE = 1041.0                               # 英雄的画和名字条之间有一道两个像素的黑线，这是它的正中
 SHOP_NAME = Box(SHOP_X0 + 4, 1045, SHOP_X0 + 160, 1072, "bar")
 SHOP_PATCH = Box(SHOP_X0 + 138, 1048, SHOP_X0 + 157, 1070, "bar")   # 名字条上没有字的一小块，看颜色
 FREE_ROLLS = Box(386, 1012, 420, 1036, "bar")    # 刷新按钮上的免费次数
@@ -121,11 +126,35 @@ class Frame:
         self.width = image.shape[1] / self.scale   # 换算成高 1080 以后有多宽
 
 
-class Hud:
-    """知道底部那一条挪了多少，就能从任何一帧里裁出要的那块。"""
+@dataclass(frozen=True)
+class Place:
+    """游戏画面在录像里摆在哪：缩放几倍，左上角往右、往下挪了几个像素（按画面高 1080 算）。"""
 
-    def __init__(self, bar_dx: float = 0.0) -> None:
+    zoom: float = 1.0
+    dx: float = 0.0
+    dy: float = 0.0
+
+
+STRAIGHT = Place()
+
+
+class Hud:
+    """知道游戏画面摆在哪、底部那一条挪了多少，就能从任何一帧里裁出要的那块。"""
+
+    def __init__(self, bar_dx: float = 0.0, place: Place = STRAIGHT) -> None:
         self.bar_dx = bar_dx
+        self.place = place
+
+    def window(self, frame: Frame) -> tuple[int, int, int, int]:
+        """整个游戏画面在录像里的位置（像素）：左、上、宽、高。拖出录像的部分也算在里面。"""
+        s, k = frame.scale, self.place.zoom * frame.scale
+        return round(self.place.dx * s), round(self.place.dy * s), round(frame.width * k), round(REF_H * k)
+
+    def where(self, frame: Frame, box: Box) -> tuple[float, float, float, float]:
+        """一块东西在录像里的位置（像素）：左、上、右、下。"""
+        s, k, dx = frame.scale, self.place.zoom * frame.scale, self.offset(frame, box.anchor)
+        left, top = self.place.dx * s, self.place.dy * s
+        return left + (box.x0 + dx) * k, top + box.y0 * k, left + (box.x1 + dx) * k, top + box.y1 * k
 
     def offset(self, frame: Frame, anchor: str) -> float:
         extra = frame.width - REF_W
@@ -137,9 +166,10 @@ class Hud:
 
     def crop(self, frame: Frame, box: Box) -> np.ndarray:
         """裁出一块，缩放成 1080p 时的大小。超出画面的地方是黑的。"""
-        dx, s = self.offset(frame, box.anchor), frame.scale
+        s = self.place.zoom * frame.scale
         w, h = box.size
-        x0, y0 = round((box.x0 + dx) * s), round(box.y0 * s)
+        left, top, _, _ = self.where(frame, box)
+        x0, y0 = round(left), round(top)
         x1, y1 = x0 + max(1, round(w * s)), y0 + max(1, round(h * s))
         fh, fw = frame.image.shape[:2]
         part = frame.image[max(0, y0):max(0, min(fh, y1)), max(0, x0):max(0, min(fw, x1))]
@@ -161,10 +191,14 @@ class Hud:
             return False
         return sum(c[1] - c[0] for c in colors) >= BAR_GREEN * sum(w[1] - w[0] for w in wanted)
 
-    def team_visible(self, frame: Frame) -> bool:
-        """右边是不是正在显示伤害统计。"""
-        back = self.crop(frame, TEAM_BACK).reshape(-1, 3)
-        return float(back.std(axis=0).max()) <= TEAM_FLAT and _close(np.median(back, axis=0), TEAM_COLOR, TEAM_CLOSE)
+    def team_dx(self, frame: Frame) -> float | None:
+        """右边正在显示伤害统计的话，头像那一列比 TEAM_X 往右多少；没在显示是 None。"""
+        side = self.crop(frame, TEAM_SIDE).astype(np.float32)
+        far = np.linalg.norm(np.median(side, axis=0) - np.asarray(TEAM_COLOR, np.float32), axis=1)
+        flat = (side.std(axis=0).max(axis=1) <= TEAM_FLAT) & (far <= TEAM_CLOSE)
+        ends = np.flatnonzero(np.diff(np.concatenate([[False], flat, [False]]).astype(int))).reshape(-1, 2)      # 每一段从哪列到哪列
+        start, end = max(ends.tolist(), key=lambda e: e[1] - e[0], default=(0, 0))
+        return TEAM_SIDE.x0 + end - TEAM_EDGE if TEAM_STRIPE <= end - start and end < len(flat) else None
 
     def shop_costs(self, frame: Frame) -> tuple[int | None, ...]:
         """五张卡各是几费（0 = 空格，None = 颜色对不上，比如正在翻牌）。"""
@@ -215,12 +249,12 @@ def _lit_cost(color: np.ndarray) -> int | None:
     return best[1] if best else None
 
 
-def find_bar(frame: Frame) -> float | None:
+def find_bar(frame: Frame, place: Place = STRAIGHT) -> float | None:
     """底部那一条往右挪了多少（像素，1080p）。商店里至少要有三张卡才找得准，找不到返回 None。
 
     名字条左边暗、右边才是纯色，所以分两步：先看五张卡右侧那一小块的颜色对不对，再拿“卡是亮的、
     两张卡之间 10 像素的缝是暗的”找准确的位置。"""
-    strip = Hud().crop(frame, Box(0, SHOP_NAME.y0 + 3, frame.width, SHOP_NAME.y1 - 3, "left"))
+    strip = Hud(place=place).crop(frame, Box(0, SHOP_NAME.y0 + 3, frame.width, SHOP_NAME.y1 - 3, "left"))
     columns = np.median(strip, axis=0)
     costs = shop_costs_of(columns)
     bright = np.concatenate([[0], np.cumsum(columns.max(axis=1) >= DARK)])

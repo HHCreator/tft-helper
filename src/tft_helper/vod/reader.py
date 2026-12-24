@@ -32,6 +32,7 @@ import numpy as np
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vision.augments import AugmentIndex, detect_cards, normalize_name, ocr_scale, title_band, unscale_lines
 from tft_helper.vision.ocr import OcrLine
+from tft_helper.vod.align import Ruler
 from tft_helper.vod.board import TraitTable
 from tft_helper.vod.hud import (
     CHOICE_HEADER,
@@ -56,6 +57,7 @@ from tft_helper.vod.hud import (
     SHOP_SLOTS,
     STAGE,
     STAGE_ONE,
+    STRAIGHT,
     TEAM_FRAME,
     TEAM_PITCH,
     TEAM_ROWS,
@@ -75,13 +77,14 @@ from tft_helper.vod.hud import (
     Box,
     Frame,
     Hud,
+    Place,
     find_bar,
     settle_bar,
 )
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 5                   # 认法变了就加一：以前认过的录像可以用 --again 重认
+VERSION = 6                   # 认法变了就加一：以前认过的录像可以用 --again 重认
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 MAX_EXTRA_UNITS = 4           # 人口最多比等级多几个（海克斯、金铲铲冠冕给的）
 OWN_HEALTH_HEIGHT = 14        # 自己的血量字比别人的大：1080p 上 16~17 像素，别人的最多 11
@@ -190,12 +193,13 @@ class HudReader:
 
     def team(self, frame: Frame) -> list[list[Any]]:
         """伤害统计里自己上场的英雄，从上到下，每个是 [id, 几星]。没在显示伤害统计时是空的。"""
-        if self.fighters is None or not self.hud.team_visible(frame):
+        dx = self.hud.team_dx(frame) if self.fighters else None
+        if dx is None:
             return []
         rows: list[list[Any]] = []
         for k in range(TEAM_ROWS):
-            unit = self.fighters.match(self.hud, frame, TEAM_X, TEAM_Y0 + k * TEAM_PITCH)
-            rows.append([unit, frame_stars(self.hud.crop(frame, TEAM_FRAME.moved(dy=k * TEAM_PITCH)))] if unit else ["", None])
+            unit = self.fighters.match(self.hud, frame, TEAM_X + dx, TEAM_Y0 + k * TEAM_PITCH)
+            rows.append([unit, frame_stars(self.hud.crop(frame, TEAM_FRAME.moved(dx, k * TEAM_PITCH)))] if unit else ["", None])
         while rows and not rows[-1][0]:       # 英雄从第一行往下连着排：后面的是真没有
             rows.pop()
         return rows
@@ -297,11 +301,14 @@ class HudReader:
 
     def choice(self, frame: Frame) -> Choice | None:
         """三选一界面上的几张卡：海克斯，或者几件装备。"""
-        h, w = frame.image.shape[:2]
+        left, top, w, h = self.hud.window(frame)
         band = title_band(w, h)
-        image = frame.image[band.top:band.top + band.height, band.left:band.left + band.width]
+        left, top = max(0, left + band.left), max(0, top + band.top)
+        image = frame.image[top:top + band.height, left:left + band.width]
         scale = ocr_scale(h)
-        if scale != 1.0:
+        if scale < 1.02:                          # 差这么点不值得放大
+            scale = 1.0
+        else:
             import cv2
 
             image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
@@ -400,24 +407,34 @@ def _same_row(found: Iterable[tuple[OcrLine, Any]], height: float) -> list[str]:
 NAME_FRAMES = 8
 
 
-def calibrate(frames: Iterable[Frame], languages: Sequence[Names], text: TextReader) -> tuple[Hud, Names, float] | None:
-    """用几十帧对准底部那一条，并看商店名字用哪种语言认得多。返回 (Hud, 名字表, 认出来的比例)，对不上时 None。"""
+def calibrate(frames: Iterable[Frame], languages: Sequence[Names], text: TextReader, ruler: Ruler | None = None,
+              place: Place = STRAIGHT) -> tuple[Hud, Names, float] | None:
+    """用几十帧对准画面，并看商店名字用哪种语言认得多。返回 (Hud, 名字表, 认出来的比例)，对不上时 None。
+
+    ruler 用来量整张画面偏了多少；已经知道怎么摆的，就给 place。"""
     kept: dict[int, list[Frame]] = {}      # 偏移差不多的放一起，每组只留几帧（一帧 1080p 有 6 MB）
     shifts: list[float | None] = []
     for frame in frames:
-        dx = find_bar(frame)
+        dx = find_bar(frame, place)
         if dx is None:
             continue
         shifts.append(dx)
+        if ruler:
+            ruler.look(frame, dx)
         group = kept.setdefault(round(dx / 3), [])
         if len(group) < NAME_FRAMES:
             group.append(frame)
     dx = settle_bar(shifts)
     if dx is None:
         return None
-    hud = Hud(dx)
     near = round(dx / 3)
     good = [f for k in (near, near - 1, near + 1) for f in kept.get(k, [])][:NAME_FRAMES]
+    moved = ruler.place() if ruler else place
+    if moved != place:
+        again = settle_bar(find_bar(frame, moved) for frame in good)
+        if again is not None:              # 摆正以后反而找不到商店的话，是量错了
+            dx, place = again, moved
+    hud = Hud(dx, place)
     best: tuple[float, Names] | None = None
     for names in languages:
         reader = HudReader(names, text, hud)

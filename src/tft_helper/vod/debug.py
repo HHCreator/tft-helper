@@ -25,7 +25,7 @@ def boxes(hud: Hud, frame: Frame) -> list[tuple[str, Box]]:
     out += [("hp" if k == 0 else "", H.HEALTH.moved(dy=k * H.HEALTH_PITCH)) for k in range(H.PLAYERS)]
     out += [("items" if k == 0 else "", Box(H.BENCH_X - 19, y - 19, H.BENCH_X + 19, y + 19, "left"))
             for k in range(H.BENCH_SLOTS) for y in [H.BENCH_Y0 + k * H.BENCH_PITCH]]
-    x, y = H.TEAM_X, H.TEAM_Y0
+    x, y = H.TEAM_X + (hud.team_dx(frame) or 0), H.TEAM_Y0
     out += [("team" if k == 0 else "", Box(x - 18, y - 18, x + 18, y + 18, "right").moved(dy=k * H.TEAM_PITCH))
             for k in range(H.TEAM_ROWS)]
     x, y = H.AUGMENT_CENTER
@@ -58,8 +58,7 @@ def annotate(frame: Frame, reader: HudReader, read: dict[str, Any]) -> Image.Ima
     except TypeError:      # 老版本的 Pillow 不能选大小
         font = ImageFont.load_default()
     for name, box in boxes(reader.hud, frame):
-        dx = reader.hud.offset(frame, box.anchor)
-        x0, y0, x1, y1 = (box.x0 + dx) * s, box.y0 * s, (box.x1 + dx) * s, box.y1 * s
+        x0, y0, x1, y1 = reader.hud.where(frame, box)
         draw.rectangle([x0, y0, x1, y1], outline=GREEN)
         value = read.get(name)
         if name.startswith("card"):

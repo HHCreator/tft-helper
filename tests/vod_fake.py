@@ -23,7 +23,7 @@ from tft_helper.data.models import pretty_id
 from tft_helper.data.snapshot import Snapshot, build_snapshot
 from tft_helper.vod import hud as H
 from tft_helper.vod.board import TraitCount, TraitPanel, TraitTable
-from tft_helper.vod.hud import Frame
+from tft_helper.vod.hud import STRAIGHT, Frame, Place
 
 W, HEIGHT = H.REF_W, H.REF_H
 
@@ -150,11 +150,22 @@ def font(size: int):
     return ImageFont.load_default(size)
 
 
+def put(image: np.ndarray, place: Place) -> np.ndarray:
+    """主播把游戏画面缩放、拖动过以后录下来的样子，空出来的地方是黑的。"""
+    import cv2
+
+    move = np.array([[place.zoom, 0, place.dx], [0, place.zoom, place.dy]], np.float64)
+    return cv2.warpAffine(image, move, (image.shape[1], image.shape[0]), flags=cv2.INTER_LINEAR)
+
+
 class Painter:
-    def __init__(self, snap: Snapshot, bar_dx: int = 0, width: int = W) -> None:
+    def __init__(self, snap: Snapshot, bar_dx: int = 0, width: int = W, place: Place = STRAIGHT, stats_dx: int = 0) -> None:
+        """stats_dx：伤害统计的面板窄一些，里面的头像往右挪了几个像素。"""
         self.snap = snap
         self.bar_dx = bar_dx
         self.width = width
+        self.place = place
+        self.stats_dx = stats_dx
         self.extra = width - W
         rng = np.random.default_rng(7)
         small = rng.integers(50, 95, (68, 120, 3), dtype=np.uint8)
@@ -165,7 +176,8 @@ class Painter:
         if screen not in self._memo:
             if len(self._memo) > 40:
                 self._memo.clear()
-            self._memo[screen] = self._paint(screen)
+            image = self._paint(screen)
+            self._memo[screen] = image if self.place == STRAIGHT else put(image, self.place)
         return self._memo[screen]
 
     def _x(self, x: float, anchor: str) -> float:
@@ -242,9 +254,9 @@ class Painter:
     def _damage(self, image: Image.Image, d: ImageDraw.ImageDraw, s: Screen) -> None:
         """伤害统计：每个英雄一行，头像（边框的颜色说明几星，下沿压着星星）和伤害。"""
         if s.team or s.damage:
-            d.rectangle([self._x(1722, "right"), 326, self._x(1915, "right"), 764], fill=H.TEAM_COLOR)
+            d.rectangle([self._x(1705 + 2 * self.stats_dx, "right"), 326, self._x(1919, "right"), 764], fill=H.TEAM_COLOR)
         for k in range(max(len(s.team), len(s.damage))):
-            x, y = self._x(H.TEAM_X, "right"), H.TEAM_Y0 + k * H.TEAM_PITCH
+            x, y = self._x(H.TEAM_X + self.stats_dx, "right"), H.TEAM_Y0 + k * H.TEAM_PITCH
             if k < len(s.team):
                 stars = s.stars[k] if k < len(s.stars) else 1
                 edge = {1: (80, 60, 45), 2: (108, 127, 136), 3: (190, 150, 60)}[stars]
@@ -330,8 +342,9 @@ class Painter:
             color = H.SHOP_COLORS[self.snap.units[ident].cost]
             if k in s.lit:
                 color = tuple(round(0.87 * c + 46) for c in color)
-            box(H.Box(x, 926, x + H.CARD_W, 1042), tuple(min(255, c + 50) for c in color))
-            box(H.Box(x, 1042, x + H.CARD_W, 1076), color)
+            box(H.Box(x, 926, x + H.CARD_W, 1040), tuple(min(255, c + 50) for c in color))          # 英雄的画，下面空两行是黑线
+            box(H.Box(x, 1042, x + H.CARD_W, 1074), tuple(round(1.2 * c) for c in color))           # 名字条，有两个像素的亮边
+            box(H.Box(x + 2, 1044, x + H.CARD_W - 2, 1072), color)
             self._text(d, x + 10, 1059, self.snap.name(ident), 20, "bar", "lm")
 
 

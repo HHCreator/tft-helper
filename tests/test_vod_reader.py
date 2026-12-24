@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 
@@ -26,12 +27,13 @@ from vod_fake import (  # noqa: F401 — zh / en / table 是 fixture
 from tft_helper.vision.ocr import OcrUnavailable
 from tft_helper.vod import cli
 from tft_helper.vod import hud as H
+from tft_helper.vod.align import Ruler
 from tft_helper.vod.board import TraitPanel
-from tft_helper.vod.debug import annotate, describe, values
+from tft_helper.vod.debug import GREEN, annotate, describe, values
 from tft_helper.vod.game import build
-from tft_helper.vod.hud import Frame, Hud, find_bar, settle_bar
+from tft_helper.vod.hud import STRAIGHT, Frame, Hud, Place, find_bar, settle_bar
 from tft_helper.vod.icons import RESULT_FACE, TEAM_FACE, WORN_ITEM, AugmentIcons, IconFiles, ItemIcons, UnitIcons, bench_name, item_order
-from tft_helper.vod.reader import HudReader, Names, Reading, _count, calibrate, level_of, place_of, scan
+from tft_helper.vod.reader import Choice, HudReader, Names, Reading, _count, calibrate, level_of, place_of, scan
 from tft_helper.vod.text import NameIndex, TextReader
 from tft_helper.vod.video import Video, VideoError
 
@@ -109,6 +111,76 @@ def test_language_is_the_one_with_more_known_names(en, zh, text, screen):
     assert calibrate(frames[1:2], [Names(en)], text) is None
 
 
+# ---- 主播把游戏画面缩小、拖动过 -------------------------------------------------
+
+
+def furthest(a: Place, b: Place) -> float:
+    """两种摆法，画面四个角最多差几个像素。"""
+    sides = ((H.REF_W, a.dx - b.dx), (H.REF_H, a.dy - b.dy))
+    return max(abs((a.zoom - b.zoom) * at + shift) for size, shift in sides for at in (0, size))
+
+
+@pytest.fixture(scope="module")
+def moments(screen) -> list[Screen]:
+    """录像里随便抽的几个时刻：平时、装备少了一件、打完时有伤害统计、在看别人、三选一。"""
+    team = units("Thresh Jhin Mel Galio KSante")
+    return [screen, replace(screen, items=screen.items[:2], gold=12), replace(screen, away="other"),
+            replace(screen, team=team, damage=(900, 800, 70)), replace(screen, team=team[:4], stars=(2,), health=(55, 4)),
+            replace(screen, away="choice", cards=("DA_BeltSmith1", "DA_ClearMind", "DA_EpicRolldown"))]
+
+
+@pytest.mark.parametrize("place", [Place(0.998, 0, 8), Place(1.004, -3, -6), Place(0.99, 9.6, 5.4)])
+def test_a_picture_the_streamer_moved_is_read_the_same(en, text, icons, reader, moments, place):
+    plain, moved = Painter(en, 64), Painter(en, 64, place=place, stats_dx=8)
+    found = calibrate([Frame(moved(s), t) for t, s in enumerate(moments)], [Names(en)], text, Ruler(icons[0], icons[4]))
+    assert found and furthest(found[0].place, place) < 0.7 and found[0].bar_dx == pytest.approx(64, abs=1)
+    straight, right = HudReader(Names(en), text, Hud(64), *icons), HudReader(Names(en), text, found[0], *icons)
+    assert icons[0].read(Hud(64), Frame(moved(moments[0]))) != moments[0].items == icons[0].read(found[0], Frame(moved(moments[0])))
+    for s in moments:
+        want = values(Frame(plain(s)), straight)
+        assert values(Frame(moved(s)), right) == want
+    assert right.choice(Frame(moved(moments[-1]))) == straight.choice(Frame(plain(moments[-1]))) == Choice("augment", moments[-1].cards)
+    # 核对图上的框也跟着画面走：左上角那块装备栏的框，正好画在挪过的图标外面
+    frame = Frame(moved(moments[0]))
+    drawn = np.asarray(annotate(frame, right, values(frame, right)))
+    x, y = round(place.dx + place.zoom * (H.BENCH_X - 19)), round(place.dy + place.zoom * (H.BENCH_Y0 - 19))
+    assert any(tuple(drawn[y + k, x + 10]) == GREEN for k in (-1, 0, 1))
+
+
+def test_a_straight_picture_is_left_alone(en, text, icons, moments):
+    frames = [Frame(Painter(en, 64)(s), t) for t, s in enumerate(moments)]
+    ruler = Ruler(icons[0], icons[4])
+    hud, _, _ = calibrate(frames, [Names(en)], text, ruler)
+    assert hud.place == STRAIGHT and {m.name for m in ruler.marks()} == {"名字条", "装备栏", "伤害统计"}
+    assert Ruler().place() == STRAIGHT and Ruler().marks() == []
+
+
+def test_without_icons_only_the_way_down_is_known(en, screen):
+    """装备栏被挡住、一次伤害统计也没看到：只能看商店的名字条往下挪了多少。"""
+    ruler, paint = Ruler(), Painter(en, place=Place(1, 0, 6))
+    for _ in range(2):
+        ruler.look(Frame(paint(screen)), 0.0)
+    assert ruler.place() == Place(1, 0, 6)
+
+
+def test_marks_that_disagree_are_not_used():
+    ruler = Ruler()
+    for dy in (8.0, 7.8, 8.1, -3.0):
+        ruler._add("装备栏", H.BENCH_X, 283.0, 0.0, dy)
+    for dy in (-9.0, 2.0, 14.0):                                  # 每次都不一样：不知道是什么
+        ruler._add("装备栏", H.BENCH_X, 337.0, 0.0, dy)
+    ruler._add("装备栏", H.BENCH_X, 391.0, 0.0, 5.0)               # 只看到一次
+    assert [(m.y, m.dy, m.count) for m in ruler.marks()] == [(283.0, 8.0, 3)]
+    assert ruler.place() == Place(1, 0, 8)
+
+
+def test_place_argument():
+    assert cli.parse_place("0.998,0,8") == cli.parse_place("0.998，0，8") == Place(0.998, 0, 8)
+    for bad in ("", "8", "0.998,0", "0,0,8", "a,b,c"):
+        with pytest.raises(argparse.ArgumentTypeError, match="缩放,右移,下移"):
+            cli.parse_place(bad)
+
+
 # ---- 一帧 --------------------------------------------------------------------
 
 
@@ -172,6 +244,9 @@ def test_own_team_is_read_from_the_damage_numbers(en, reader, screen):
     assert read() == [] and read(health=(62, 1)) == [] and read(damage=(675, 429)) == []
     wide = Frame(Painter(en, width=2560)(replace(screen, team=team[:3])))
     assert [u for u, _ in reader.team(wide)] == list(team[:3])
+    for dx in (8, -6):                          # 面板宽窄每个录像不一样，头像跟着左右挪
+        narrow = Frame(Painter(en, stats_dx=dx)(replace(screen, team=team[:3], stars=(1, 2, 3))))
+        assert reader.hud.team_dx(narrow) == dx and reader.team(narrow) == [[u, s] for u, s in zip(team, (1, 2, 3))]
     assert HudReader(reader.names, reader.text, reader.hud).team(wide) == []         # 图标没下载到
 
 
@@ -434,21 +509,25 @@ def test_the_end_of_a_game_and_the_start_of_the_next(en, zh, table, text, icons)
 # ---- 视频文件和命令行 --------------------------------------------------------
 
 
-@pytest.fixture(scope="module")
-def clip(tmp_path_factory, en, screen):
+def film(path, paint: Painter, screens, frames: int):
+    """每个界面停 frames 帧（一秒 10 帧）的录像。"""
     import cv2
 
-    path = tmp_path_factory.mktemp("vod") / "对局 1.avi"
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10, (1920, 1080))
     if not writer.isOpened():
         pytest.skip("这台机器的 OpenCV 不能写视频")
-    paint = Painter(en, 67)
-    for gold, stage in ((12, "4-1"), (53, "4-2")):
-        image = np.ascontiguousarray(paint(replace(screen, gold=gold, stage=stage))[..., ::-1])
-        for _ in range(35):
+    for one in screens:
+        image = np.ascontiguousarray(paint(one)[..., ::-1])
+        for _ in range(frames):
             writer.write(image)
     writer.release()
     return path
+
+
+@pytest.fixture(scope="module")
+def clip(tmp_path_factory, en, screen):
+    return film(tmp_path_factory.mktemp("vod") / "对局 1.avi", Painter(en, 67),
+                [replace(screen, gold=gold, stage=stage) for gold, stage in ((12, "4-1"), (53, "4-2"))], 35)
 
 
 def test_video_gives_frames_at_the_wanted_pace(clip):
@@ -512,6 +591,25 @@ def test_command_line_check_pictures(offline, clip, tmp_path, capsys):
     assert list(tmp_path.glob("对局 1_核对_*.png"))
     said = capsys.readouterr().out
     assert re.search("底部那一条偏移 6[678] 像素", said) and "金币" in said
+
+
+def test_command_line_puts_a_moved_picture_right(offline, en, screen, tmp_path, capsys):
+    """量出来的摆法存在读数里，出核对拼图时照着裁。"""
+    place, items = Place(0.998, 0, 8), screen.items
+    path = film(tmp_path / "挪过.avi", Painter(en, 67, place=place),
+                [replace(screen, stage="4-1"), replace(screen, items=items[:2])], 35)
+    assert cli.main([str(path), "--sheet", "1"]) == 0
+    assert re.search(r"游戏画面缩放 0\.99[78]\d 倍、右移 -?0\.\d、下移 [78]\.\d 像素", capsys.readouterr().err)
+    readings, meta = cli.load_readings(tmp_path / "挪过.readings.jsonl")
+    assert furthest(Place(*meta["place"]), place) < 0.7
+    assert [r.value for r in readings if r.kind == "items"] == [list(items), list(items[:2])]
+    assert len(list(tmp_path.glob("挪过_核对拼图*.png"))) == 1
+
+    assert cli.main([str(path), "--check", "--bar", "67", "--place", "0.998,0,8"]) == 0       # 手动指定的不再量
+    said = capsys.readouterr().out
+    assert "缩放 0.9980 倍、右移 0.0、下移 8.0 像素" in said and "量到的偏移" not in said
+    assert cli.main([str(path), "--check"]) == 0
+    assert re.search(r"量到的偏移：.*装备栏（33, 283）右 [+-]0\.\d 下 \+7\.\d", capsys.readouterr().out)
 
 
 def test_command_line_errors(offline, tmp_path, capsys):

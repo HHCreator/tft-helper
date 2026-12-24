@@ -115,8 +115,8 @@ def tile(frame: Frame, hud: Hud, said: Sequence[str], head: str, rank: int | Non
         piece = Image.fromarray(hud.crop(frame, box))
         out.paste(piece.resize((round(piece.width * scale), round(piece.height * scale)), Image.LANCZOS), where)
     if team is not None:
-        half = TEAM_TILE / 2
-        face = Box(H.TEAM_X - half, H.TEAM_Y0 - half, H.TEAM_X + half, H.TEAM_Y0 + half, "right")
+        half, x = TEAM_TILE / 2, H.TEAM_X + (hud.team_dx(team) or 0)
+        face = Box(x - half, H.TEAM_Y0 - half, x + half, H.TEAM_Y0 + half, "right")
         for k in range(H.TEAM_ROWS):
             out.paste(Image.fromarray(hud.crop(team, face.moved(dy=k * H.TEAM_PITCH))), (TEAM_AT[0] + k * TEAM_TILE, TEAM_AT[1]))
     draw = ImageDraw.Draw(out)

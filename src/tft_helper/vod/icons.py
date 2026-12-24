@@ -83,8 +83,8 @@ class Face:
 # 结算页：上沿有星星，下沿压着装备。实测对的 0.63~0.83，第二像的 0.29~0.57，两者至少差 0.23
 RESULT_FACE = Face(62, (6, 12, 56, 42), 3, 0.5, 0.1)
 # 每回合打完，右边伤害统计里的小头像：下沿压着星星。实测 2900 多格，对的最低 0.88、领先最少 0.40；光标压着时 0.43。
-# 没在显示统计时，平的画面偶尔有 0.81，但只领先 0.11
-TEAM_FACE = Face(28, (2, 3, 26, 22), 1, 0.75, 0.25, "right")
+# 没在显示统计时，平的画面偶尔有 0.81，但只领先 0.11。它在哪一列是照旁边的底色找的，可能差一两个像素
+TEAM_FACE = Face(28, (2, 3, 26, 22), 2, 0.75, 0.25, "right")
 # MetaTFT 的图取景比游戏里宽的：只用 64×64 图标里的这一块（左、上、边长）
 ZOOMED = {"DA_Sett19": (23, 2, 31)}
 
@@ -202,6 +202,32 @@ def _windows(area: np.ndarray, core: int, reach: int) -> np.ndarray:
     return np.asarray(rows, dtype=np.float32)
 
 
+def _slide(area: np.ndarray, core: tuple[int, int, int, int], reach: int) -> np.ndarray:
+    """core（左、上、右、下）那一块，以及往右、往下各挪 1 到 2×reach 个像素的每一块，各摊成一行（和 _flat_rgb 一样处理过）。
+    先往右挪，再往下挪，所以正中间那行是不偏的。"""
+    x0, y0, x1, y1 = core
+    part = area[y0:y1 + 2 * reach, x0:x1 + 2 * reach].astype(np.float32)
+    blocks = np.lib.stride_tricks.sliding_window_view(part, (y1 - y0, x1 - x0), axis=(0, 1))      # 行、列、通道、高、宽
+    blocks = blocks - blocks.mean(axis=(3, 4), keepdims=True)
+    rows = blocks.transpose(0, 1, 3, 4, 2).reshape(blocks.shape[0] * blocks.shape[1], -1)
+    return rows / (np.linalg.norm(rows, axis=1, keepdims=True) + 1e-6)
+
+
+def _peak(scores: np.ndarray, reach: int) -> tuple[float, float] | None:
+    """scores 是 _slide() 每一行的分数：最高的那处离正中多远（右、下），看旁边两格估到零点几个像素。在最边上的不算。"""
+    grid = scores.reshape(2 * reach + 1, 2 * reach + 1)
+    y, x = np.unravel_index(int(grid.argmax()), grid.shape)
+    if not (0 < x < 2 * reach and 0 < y < 2 * reach):
+        return None
+
+    def between(before: float, top: float, after: float) -> float:
+        bend = before - 2 * top + after
+        return float((before - after) / (2 * bend)) if bend < 0 else 0.0
+
+    return (x - reach + between(grid[y, x - 1], grid[y, x], grid[y, x + 1]),
+            y - reach + between(grid[y - 1, x], grid[y, x], grid[y + 1, x]))
+
+
 def item_order(kinds: Mapping[str, str]) -> list[str]:
     """装备 id 按常见程度排（kinds：id → 种类）。图标一样的几件，ItemIcons 只认排在最前面的那件。"""
     return sorted(kinds, key=lambda i: (ITEM_ORDER.index(kinds[i]) if kinds[i] in ITEM_ORDER else len(ITEM_ORDER), i))
@@ -255,19 +281,33 @@ class ItemIcons:
 
     def match(self, area: np.ndarray) -> tuple[str, bool] | None:
         """(最像哪件, 有没有把握)。哪件都不像是 None。"""
+        found = self._best(area, self.look.reach)
+        if found is None:
+            return None
+        who, sure, _ = found
+        return self.ids[who], sure
+
+    def find(self, hud: Hud, frame: Frame, cx: float, cy: float, reach: int, anchor: str = "center") -> tuple[float, float] | None:
+        """(cx, cy) 周围 reach 个像素以内有没有一件有把握的装备：有的话，它的正中往右、往下偏了多少。"""
+        if float(self._area(hud, frame, cx, cy, anchor).std()) < ITEM_EMPTY:
+            return None
+        half = self.look.core / 2 + reach
+        found = self._best(hud.crop(frame, Box(cx - half, cy - half, cx + half, cy + half, anchor)), reach)
+        return _peak(found[2], reach) if found and found[1] else None
+
+    def _best(self, area: np.ndarray, reach: int) -> tuple[int, bool, np.ndarray] | None:
+        """(最像第几件, 有没有把握, 每挪一处的分数)。"""
         h, w = area.shape[:2]
-        core, reach = self.look.core, self.look.reach
-        top, left = (h - core) // 2, (w - core) // 2
-        queries = np.stack([
-            _flat_rgb(area[top + dy:top + dy + core, left + dx:left + dx + core].astype(np.float32))
-            for dy in range(-reach, reach + 1) for dx in range(-reach, reach + 1)])
-        scores = (queries @ self._bank.T).max(axis=0)
+        core = self.look.core
+        left, top = (w - core) // 2 - reach, (h - core) // 2 - reach
+        every = _slide(area, (left, top, left + core, top + core), reach) @ self._bank.T
+        scores = every.max(axis=0)
         order = np.argsort(-scores)
         best = float(scores[order[0]])
         lead = best - float(scores[order[1]]) if len(order) > 1 else 1.0
         if best < self.look.score or lead < self.look.lead:
             return None
-        return self.ids[int(order[0])], best >= self.look.sure[0] and lead >= self.look.sure[1]
+        return int(order[0]), best >= self.look.sure[0] and lead >= self.look.sure[1], every[:, order[0]]
 
 
 def _flat_rgb(image: np.ndarray) -> np.ndarray:
@@ -339,16 +379,24 @@ class UnitIcons:
 
     def match(self, hud: Hud, frame: Frame, cx: float, cy: float) -> str | None:
         """中心在 (cx, cy) 的头像是谁。"""
+        found = self._best(hud, frame, cx, cy, self.face.reach)
+        return self.ids[int(np.flatnonzero(self._same[found[0]])[0])] if found else None
+
+    def find(self, hud: Hud, frame: Frame, cx: float, cy: float, reach: int) -> tuple[float, float] | None:
+        """(cx, cy) 周围 reach 个像素以内有没有认得出的头像：有的话，它的中心往右、往下偏了多少。"""
+        found = self._best(hud, frame, cx, cy, reach)
+        return _peak(found[1], reach) if found else None
+
+    def _best(self, hud: Hud, frame: Frame, cx: float, cy: float, reach: int) -> tuple[int, np.ndarray] | None:
+        """(最像第几个, 每挪一处的分数)。"""
         if not self.ids:
             return None
-        half, reach = self.face.size / 2 + self.face.reach, self.face.reach
-        area = hud.crop(frame, Box(cx - half, cy - half, cx + half, cy + half, self.face.anchor)).astype(np.float32)
-        x0, y0, x1, y1 = self.face.core
-        queries = np.stack([_flat_rgb(area[dy + y0:dy + y1, dx + x0:dx + x1])
-                            for dy in range(2 * reach + 1) for dx in range(2 * reach + 1)])
-        scores = (queries @ self._bank.T).max(axis=0)
+        half = self.face.size / 2 + reach
+        area = hud.crop(frame, Box(cx - half, cy - half, cx + half, cy + half, self.face.anchor))
+        every = _slide(area, self.face.core, reach) @ self._bank.T
+        scores = every.max(axis=0)
         top = int(scores.argmax())
         others = scores[~self._same[top]]
         if scores[top] < self.face.score or (len(others) and scores[top] - others.max() < self.face.lead):
             return None
-        return self.ids[int(np.flatnonzero(self._same[top])[0])]
+        return top, every[:, top]

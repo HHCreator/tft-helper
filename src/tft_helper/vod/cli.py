@@ -20,6 +20,7 @@ import os
 import re
 import sys
 import time
+from dataclasses import astuple
 from itertools import islice
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
@@ -28,7 +29,8 @@ from tft_helper.data.metatft import MetaTftError
 from tft_helper.data.snapshot import Snapshot, load_snapshot
 from tft_helper.kit.cache import CachingClient, cache_dir
 from tft_helper.vision import ocr
-from tft_helper.vod.hud import Frame, Hud
+from tft_helper.vod.align import Ruler
+from tft_helper.vod.hud import STRAIGHT, Frame, Hud, Place
 from tft_helper.vod.icons import (
     RESULT_FACE,
     TEAM_FACE,
@@ -66,6 +68,17 @@ def parse_time(text: str) -> float:
     return total
 
 
+def parse_place(text: str) -> Place:
+    """"0.998,0,8" → 缩到 0.998 倍、往下挪了 8 个像素"""
+    try:
+        zoom, dx, dy = (float(p) for p in re.split("[,，]", text))
+    except ValueError:
+        zoom = dx = dy = 0.0
+    if not 0.5 <= zoom <= 2:
+        raise argparse.ArgumentTypeError(f"要写成 缩放,右移,下移，比如 0.998,0,8，不是“{text}”")
+    return Place(zoom, dx, dy)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="vod", description="云顶之弈录像识别：一局录像 → 每回合的数据和变阵时间线")
     p.add_argument("video", type=Path, nargs="+", metavar="录像",
@@ -75,6 +88,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--end", type=parse_time, metavar="分:秒", help="看到哪里")
     p.add_argument("--lang", choices=("auto", *LANGS), default="auto", help="游戏客户端的语言（默认自动判断）")
     p.add_argument("--bar", type=float, metavar="像素", help="底部那一条往右挪了多少（默认自动对准，对不准时手动指定）")
+    p.add_argument("--place", type=parse_place, metavar="缩放,右移,下移",
+                   help="整个游戏画面在录像里缩放了几倍、左上角挪了几个像素，比如 0.998,0,8（默认自动量，量不准时手动指定）")
     p.add_argument("--check", action="store_true", help="只看几帧，存几张画了框的核对图，看位置对不对")
     p.add_argument("--sheet", type=int, nargs="?", const=SHEET_ROUNDS, default=0, metavar="几回合",
                    help=f"另外出核对拼图：每个录像抽几个回合（默认 {SHEET_ROUNDS}），画面上的几小块和读数放一起，不含别人的名字")
@@ -96,6 +111,7 @@ class Session:
     def __init__(self, fresh: bool = False) -> None:
         self.client = CachingClient(fresh=fresh)
         self.files = IconFiles(cache_dir() / "icons", http_fetch())
+        self.ruler: Ruler | None = None                   # 上一个录像是照着什么对准的
         self._snaps: dict[str, Snapshot] = {}
         self._planner: Any = None
         self._asked = False
@@ -131,36 +147,43 @@ class Session:
         ocr.OCR_THREADS = max(ocr.OCR_THREADS, min(6, (os.cpu_count() or 2) // 2))
         return TextReader()
 
-    def reader(self, video: Video, lang: str, bar: float | None) -> HudReader:
+    def reader(self, video: Video, lang: str, bar: float | None = None, place: Place | None = None) -> HudReader:
+        """对准了画面、认出了语言的 HudReader。bar、place 是手动指定的，没给就自己量。"""
         text = self.text()
         names = [Names(self.snap(k)) for k in (LANGS if lang == "auto" else [lang])]
+        snap = names[0].snap                              # 图标和语言没关系
+        pictures = self.files.load("items", item_order({i.id: i.kind for i in snap.items.values()}))
+        items = ItemIcons(pictures) if pictures else None
+        faces = self.files.load("champions", names[0].table.units)
+        team = UnitIcons(faces, TEAM_FACE) if faces else None
         frames = video.at(video.spread(CALIBRATE_FRAMES))
         if bar is not None:
-            hud, best = Hud(bar), names[0]
+            hud, best = Hud(bar, place or STRAIGHT), names[0]
             if len(names) > 1:
                 shown = list(islice((f for f in frames if hud.bar_visible(f)), 8))
                 best = max(names, key=lambda n: _named(shown, HudReader(n, text, hud)))
         else:
-            found = calibrate(frames, names, text)
+            self.ruler = None if place else Ruler(items, team)
+            found = calibrate(frames, names, text, self.ruler, place or STRAIGHT)
             if found is None:
                 raise VideoError(
                     "没找到底部的商店。要整局全屏录的画面（1080p 最好），商店别被摄像头、弹幕挡住；"
                     "先用 --check 看看位置对不对")
             hud, best, _ = found
-        snap = best.snap
-        pictures = self.files.load("items", item_order({i.id: i.kind for i in snap.items.values()}))
-        items = ItemIcons(pictures)
         augments = AugmentIcons(self.files.load("augments", snap.augments))
-        faces = self.files.load("champions", best.table.units)
-        if not items.ids or not augments.ids:
+        if not items or not augments.ids:
             print("提示：图标没下载到，这次不认装备栏和已选海克斯", file=sys.stderr)
-        return HudReader(best, text, hud, items if items.ids else None, augments if augments.ids else None,
-                         UnitIcons(faces, RESULT_FACE) if faces else None, ItemIcons(pictures, WORN_ITEM) if pictures else None,
-                         UnitIcons(faces, TEAM_FACE) if faces else None)
+        return HudReader(best, text, hud, items, augments if augments.ids else None,
+                         UnitIcons(faces, RESULT_FACE) if faces else None, ItemIcons(pictures, WORN_ITEM) if pictures else None, team)
 
 
-def _language(reader: HudReader) -> str:
-    return "中文" if reader.names.snap.lang == LANGS["zh"] else "英文"
+def _aligned(reader: HudReader) -> str:
+    """客户端语言和画面怎么摆的，写成一句话。"""
+    place = reader.hud.place
+    said = f"客户端语言：{'中文' if reader.names.snap.lang == LANGS['zh'] else '英文'}，底部那一条偏移 {reader.hud.bar_dx:.0f} 像素"
+    if place != STRAIGHT:
+        said += f"；游戏画面缩放 {place.zoom:.4f} 倍、右移 {place.dx:.1f}、下移 {place.dy:.1f} 像素，已经照着对准"
+    return said
 
 
 def _named(frames: Sequence[Frame], reader: HudReader) -> int:
@@ -213,16 +236,16 @@ def recognize(session: Session, path: Path, args: argparse.Namespace) -> tuple[l
     print(f"{path.name}：{video.width}×{video.height}，{video.fps:.0f} 帧/秒", file=sys.stderr)
     if video.height < 700:
         print("提示：画面高度不到 720，商店和羁绊的小字可能认不准，最好用 1080p 的录像", file=sys.stderr)
-    reader = session.reader(video, args.lang, args.bar)
+    reader = session.reader(video, args.lang, args.bar, args.place)
     lang = next(k for k, v in LANGS.items() if v == reader.names.snap.lang)
-    print(f"客户端语言：{_language(reader)}，底部那一条偏移 {reader.hud.bar_dx:.0f} 像素。开始认，可以去做别的事。",
-          file=sys.stderr, flush=True)
+    print(f"{_aligned(reader)}。开始认，可以去做别的事。", file=sys.stderr, flush=True)
     end = args.end if args.end is not None else video.duration
     began = time.monotonic()
     readings = scan(video, reader, Progress(args.start, end))
     last = max([r.t for r in readings], default=end)
     meta = {"video": path.name, "start": args.start, "end": round(max(last, min(end, video.duration or end)), 2),
             "asked": [args.start, args.end], "size": [video.width, video.height], "lang": lang, "bar": reader.hud.bar_dx,
+            "place": [round(x, 5) for x in astuple(reader.hud.place)],
             "set": reader.names.snap.tft_set, "patch": reader.names.snap.patch, "version": VERSION}
     print(f"认完了，用了 {round(time.monotonic() - began)} 秒，{len(readings)} 条读数", file=sys.stderr)
     return readings, meta
@@ -337,9 +360,10 @@ def write_sheets(session: Session, tape: Tape, args: argparse.Namespace, games: 
     if any(path.name.endswith(READINGS) for path in tape.paths):
         raise VideoError("核对拼图要从录像里取画面：给录像文件，不是 .readings.jsonl")
     snap, stem, out = session.snap(tape.meta.get("lang", "zh")), tape.path.stem, []
+    hud = Hud(float(tape.meta["bar"]), Place(*tape.meta.get("place", ())))
     each = max(1, -(-args.sheet // max(1, len(games))))
     for i, (game, d) in enumerate(zip(games, digests), 1):
-        out += sheets(tape, Hud(float(tape.meta["bar"])), game, tape.readings, tape.end, snap, folder,
+        out += sheets(tape, hud, game, tape.readings, tape.end, snap, folder,
                       stem if len(games) == 1 else f"{stem}_第{i}局",
                       doubtful=[*(x.split(" ")[0] for x in d.doubts), *d.unsure], count=each)
     return out
@@ -353,12 +377,14 @@ def check(session: Session, path: Path, args: argparse.Namespace, folder: Path) 
     print(f"{path.name}：{video.width}×{video.height}，{video.fps:.0f} 帧/秒，{video.duration / 60:.1f} 分钟")
     reader: HudReader | None = None
     try:
-        reader = session.reader(video, args.lang, args.bar)
-        print(f"客户端语言：{_language(reader)}，底部那一条偏移 {reader.hud.bar_dx:.0f} 像素")
+        reader = session.reader(video, args.lang, args.bar, args.place)
+        print(_aligned(reader))
+        if session.ruler:
+            print("量到的偏移：" + ("；".join(map(str, session.ruler.marks())) or "什么都没量到"))
     except VideoError as exc:
         print(f"没对准：{exc}")
         lang = "zh" if args.lang == "auto" else args.lang
-        reader = HudReader(Names(session.snap(lang)), session.text(), Hud(args.bar or 0.0))
+        reader = HudReader(Names(session.snap(lang)), session.text(), Hud(args.bar or 0.0, args.place or STRAIGHT))
     out = []
     good = [f for f in video.at(video.spread(12)) if reader.hud.bar_visible(f)]
     # 前期、中期、后期各一张：后期羁绊多、数字大，最容易看出问题
