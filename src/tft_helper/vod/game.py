@@ -12,7 +12,7 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
 from itertools import combinations
-from typing import Any, Callable, Collection, Iterable, Sequence
+from typing import Any, Callable, Collection, Iterable, Mapping, Sequence
 
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
@@ -25,7 +25,8 @@ LONG_ENOUGH = 6.0
 REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
 PAID_AFTER = 2.5              # 回合开始后这么多秒里金币变多是发钱，再往后是卖牌
 SETTLE = 0.5                  # 秒：从选海克斯、选秀回来，界面出全要这么久。这时金币变了是走开时变的
-TOO_SOON = 1.0                # 秒：刚发完钱就又多了，人来不及卖牌，多半是捡到的（真实录像里捡钱隔 0.7 秒，卖牌隔 1.2 秒以上）
+TOO_SOON = 1.0                # 秒：刚发完钱就又多了一两块，人来不及卖牌，多半是捡到的（真实录像里捡钱隔 0.7 秒，卖牌隔 1 秒以上）
+COINS = 2                     # 捡钱是一枚一枚捡的：一眼里多的比这还多，不是捡到的
 SAME_MOMENT = 0.3             # 秒：商店变和金币变隔这么短，就是同一次买牌、搜牌
 PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
@@ -77,7 +78,7 @@ class Offer:
 class Sale:
     """金币自己变多了：卖了牌（不知道是哪张），也可能是捡到了钱。
 
-    early：刚发完钱就又多了，多半是捡到的。这回合真有人下场、价钱又对得上才算卖牌。"""
+    early：刚发完钱就又多了一两块，多半是捡到的。这回合真有人下场、价钱又对得上才算卖牌。"""
 
     t: float
     gold: int
@@ -445,14 +446,19 @@ def sales(found: Sequence[Gain], paid: Sequence[tuple[float, float | None, Gain 
         since = pay.t if pay else seen or start
         if start - REFRESH_BEFORE <= g.t <= since:          # 在发钱前面的是上一回合赢的
             continue
-        out.append(Sale(g.t, g.gold, early=since < g.t <= since + TOO_SOON))
+        out.append(Sale(g.t, g.gold, early=since < g.t <= since + TOO_SOON and g.gold <= COINS))
     return out
 
 
 # ---- 装备 --------------------------------------------------------------------
 
 
-def benches(readings: Sequence[Reading], end: float) -> list[Span]:
+def _recipes(snap: Snapshot) -> dict[tuple[str, ...], str]:
+    """两个散件（按编号排好）→ 合成的装备。"""
+    return {tuple(sorted(i.composition)): i.id for i in snap.items.values() if len(i.composition) == 2}
+
+
+def benches(readings: Sequence[Reading], snap: Snapshot, end: float) -> list[Span]:
     """装备栏的时间线，值是认出来的那些装备。
 
     有格子突然认不出来，多半是说明框挡着，过几秒就好：这种不算。一直认不出来的那格就当它不存在。"""
@@ -464,7 +470,25 @@ def benches(readings: Sequence[Reading], end: float) -> list[Span]:
             continue
         blind = unknown
         out.append(Span(span.t0, span.t1, tuple(i for i in span.value if i)))
-    return _put_back(out)
+    return _put_back(_half_hidden(out, _recipes(snap)))
+
+
+def _half_hidden(found: list[Span], made: Mapping[tuple[str, ...], str]) -> list[Span]:
+    """拖着一件装备划过别的格子时，底下那件半遮着，会闪一下认成不相干的装备：换回后一眼里认出来的那件。
+
+    只看到一眼、前后都没有，后一眼又多出这一眼没有的，才算认错。两个散件合成的不算：合好马上就能拿走。"""
+    out = list(found)
+    for i in range(1, len(found) - 1):
+        before, now, after = (Counter(span.value) for span in out[i - 1:i + 2])
+        crafted = made.get(tuple(sorted((before - now).elements())))
+        odd = [item for item in (now - (before | after)).elements() if item != crafted]
+        hidden = list((after - now).elements())
+        if out[i].seconds <= BLIP and odd and hidden:
+            value = list(out[i].value)
+            for wrong, right in zip(odd, hidden):
+                value[value.index(wrong)] = right
+            out[i] = Span(out[i].t0, out[i].t1, tuple(value))
+    return out
 
 
 def _put_back(found: list[Span]) -> list[Span]:
@@ -484,11 +508,11 @@ def _put_back(found: list[Span]) -> list[Span]:
 
 
 def item_events(readings: Sequence[Reading], snap: Snapshot, end: float) -> list[ItemEvent]:
-    made = {tuple(sorted(i.composition)): i.id for i in snap.items.values() if len(i.composition) == 2}
+    made = _recipes(snap)
     parts = {i.id for i in snap.items.values() if i.kind == "component"}
     out: list[ItemEvent] = []
     before: Counter[str] = Counter()
-    for span in benches(readings, end):
+    for span in benches(readings, snap, end):
         now = Counter(span.value)
         gone, new = list((before - now).elements()), list((now - before).elements())
         pair = tuple(sorted(gone))
@@ -701,13 +725,18 @@ def teams(readings: Iterable[Reading], timeline: Sequence[Span]) -> list[list[Re
 
 
 def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]:
-    """一回合的几份伤害统计合成一份：英雄 → 几星，伤害高的在前。"""
+    """一回合的几份伤害统计合成一份：英雄 → 几星，伤害高的在前。
+
+    星级照后看到的：刚弹出来那一下边框还在闪，一星会看成两星。上了两个同名的，照两个都看得到的那份，记星级高的。"""
     out: dict[str, int] = {}
+    rows: dict[str, int] = {}
     # 顺序照看得最全的那一份，别的份里多出来的补在后面
     for r in sorted(found, key=lambda r: -sum(bool(unit) for unit, _ in r.value)):
-        for unit, stars in r.value:
-            if unit in known:
-                out[unit] = max(out.get(unit, 1), stars or 1)       # 上了两个同名的，记星级高的那个
+        out |= {unit: 1 for unit, _ in r.value if unit in known and unit not in out}
+    for r in found:
+        for unit, stars in ((u, [s or 1 for v, s in r.value if v == u]) for u in out):
+            if len(stars) >= max(1, rows.get(unit, 0)):
+                rows[unit], out[unit] = len(stars), max(stars)
     return out
 
 
@@ -715,7 +744,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     level, health, traits, bar = (spans(readings, k, end) for k in ("level", "health", "traits", "bar"))
     after_fight = teams(readings, timeline)
     fought = [fighters(found, table.units) for found in after_fight]
-    items = benches(readings, end)
+    items = benches(readings, snap, end)
     results = [r.value for r in readings if r.kind == "result"]
     last = results[-1] if results else {}
     final = tuple(u for u in last.get("units", ()) if u in table.units)

@@ -276,6 +276,13 @@ def test_a_card_sold_just_after_the_income(zh, table):
     assert _sold(log, zh, table, 80) == [(40.7, 2, True), (41.7, 1, False), (50, 4, False), (72, 1, False)]
 
 
+def test_three_gold_at_once_is_not_picked_up(zh, table):
+    """钱是一枚一枚捡的：刚发完就一下多了 3 块，是手快卖了牌。"""
+    log = Log(zh, table)(0, stage="4-2", bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 10)
+    log(40, stage="4-3", gold=17)(40.9, gold=20)
+    assert _sold(log, zh, table, 80) == [(40.9, 3, False)]
+
+
 def test_gold_right_after_the_carousel(zh, table):
     """选秀时发的钱，回来的那一刻才看到。搜牌的同时捡到钱，一笔都不多加。选秀那回合没看到过金币，就是不知道。"""
     log = Log(zh, table)(0, stage="4-3", bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 8)(38, bar=False)(40, stage="4-4")
@@ -398,6 +405,15 @@ def test_stars_are_read_when_seen_and_guessed_otherwise(zh, table):
     assert "内瑟斯，约 2 星" in page and "内瑟斯，2 星" in page
 
 
+def test_the_star_level_seen_last_counts(zh, table):
+    """伤害统计刚弹出来那一下，一星会看成两星：照后看到的。上了两个同名的，照两个都看得到的那份。"""
+    log = Log(zh, table)(0, stage="3-2", bar=True, level=4).board(5, "Olaf Taric Nasus Varus")
+    log.team(36, "Varus2 Nasus2 Olaf").team(37.6, "Varus Nasus2 Olaf Olaf2").team(39.2, "Varus ? Olaf")(40, stage="3-3")
+    (game,) = build(log.rows, zh, table, 60.0)
+    varus, nasus, olaf = units("Varus Nasus Olaf")
+    assert game.rounds[0].fought == {varus: 1, nasus: 2, olaf: 2} and list(game.rounds[0].fought) == [varus, nasus, olaf]
+
+
 def test_the_last_page_says_who_wears_what(zh, table):
     log = Log(zh, table)(0, stage="5-1", bar=True, level=6).board(5, "Thresh Jhin Mel Galio KSante Nasus")(60, bar=False)
     log(70, result={"place": 3, "units": ["DA_Jhin19", "", "DA_Thresh19"], "stars": [2, 1, 1], "more": 0,
@@ -437,6 +453,27 @@ def test_items_picked_up_and_put_back_did_not_move(zh):
     log(40, items=bench("BFSword ChainVest NegatronCloak"))
     events = item_events(log.rows, zh, 60)
     assert [(e.t, e.kind, e.item) for e in events if e.t > 0] == [(30, "use", item("ChainVest")), (40, "gain", item("ChainVest"))]
+
+
+def test_an_item_dragged_across_another_is_not_a_new_item(zh):
+    """拖着一件划过别的格子时，底下那件会闪一下认成不相干的成装：不算得到又用掉。真拿到马上就用掉的还算。"""
+    def moved(*rows: str | list[str]) -> list[tuple[float, str, str]]:
+        log = Log()(0, items=bench("BFSword ChainVest"))
+        for k, row in enumerate(rows):
+            log(20 + k, items=bench(row) if isinstance(row, str) else row)
+        return [(e.t, e.kind, e.item) for e in item_events(log.rows, zh, 60) if e.t > 0]
+
+    sword, vest, cloak = bench("BFSword ChainVest NegatronCloak")
+    wrong = "DA_Deathblade"
+    # 新来的斗篷第一眼认错了；下一眼认对，同时大剑用掉了
+    assert moved([sword, wrong, vest], "NegatronCloak ChainVest") == [(20, "gain", cloak), (21, "use", sword)]
+    # 大剑拖到锁子甲上面，给了英雄
+    assert moved([wrong], "ChainVest") == [(20, "use", sword)]
+    # 前后没有别的变化：没有哪件可以换，照看到的记
+    assert moved([sword, vest, wrong], "BFSword") == [(20, "gain", wrong), (21, "use", vest), (21, "use", wrong)]
+    # 在装备栏里合好，一秒内就拿走了，同时又来了一件
+    edge = moved(["DA_EdgeOfNight"], "NegatronCloak")
+    assert edge == [(20, "craft", "DA_EdgeOfNight"), (21, "use", "DA_EdgeOfNight"), (21, "gain", cloak)]
 
 
 def test_an_item_crafted_on_the_bench_stays_there(zh):
