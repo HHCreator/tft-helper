@@ -52,7 +52,8 @@ AUGMENT_PITCH = 37.75
 AUGMENT_AWAY = 13.0                              # 去别人棋盘打的时候，这一排往右挪这么多
 
 # ---- 左边：装备栏和羁绊栏 ----
-BENCH_X, BENCH_Y0, BENCH_PITCH, BENCH_SLOTS = 33.0, 283.0, 54.0, 10
+# 第一格图标的正中，往下每格加 BENCH_PITCH。量到零点几个像素：对准画面要靠它，差半个像素，推到画面另一头就是两三个
+BENCH_X, BENCH_Y0, BENCH_PITCH, BENCH_SLOTS = 32.6, 283.6, 54.0, 10
 TRAITS = Box(102, 252, 266, 778, "left")         # 羁绊名字和下面那行小字
 TRAIT_ROWS, TRAIT_Y0, TRAIT_PITCH = 9, 276.0, 53.0
 TRAIT_ACTIVE_X = 137.0                           # 激活的羁绊名字从这里开始（左边留了人数）
@@ -86,7 +87,7 @@ LEVEL = Box(276, 880, 350, 912, "bar")           # “6级” / “Lvl. 6”
 XP = Box(392, 880, 446, 910, "bar")              # “20/36”
 GOLD = Box(950, 880, 1002, 914, "bar")
 SHOP_X0, SHOP_PITCH, SHOP_SLOTS, CARD_W = 483.0, 202.3, 5, 191.0
-SHOP_LINE = 1041.0                               # 英雄的画和名字条之间有一道两个像素的黑线，这是它的正中
+SHOP_LINE = 1040.75                              # 英雄的画和名字条之间有一道两个像素的黑线，这是它的正中，也量到零点几个像素
 SHOP_NAME = Box(SHOP_X0 + 4, 1045, SHOP_X0 + 160, 1072, "bar")
 SHOP_PATCH = Box(SHOP_X0 + 138, 1048, SHOP_X0 + 157, 1070, "bar")   # 名字条上没有字的一小块，看颜色
 FREE_ROLLS = Box(386, 1012, 420, 1036, "bar")    # 刷新按钮上的免费次数
@@ -183,6 +184,12 @@ class Hud:
 
             part = cv2.resize(part, (w, h), interpolation=cv2.INTER_AREA if s > 1 else cv2.INTER_CUBIC)
         return part
+
+    def slip(self, frame: Frame, box: Box) -> tuple[float, float]:
+        """crop() 只能从整数像素裁起：裁出来的比要的那块往右、往下多挪了多少（1080p 的像素，零点几个）。"""
+        k = self.place.zoom * frame.scale
+        left, top, _, _ = self.where(frame, box)
+        return (round(left) - left) / k, (round(top) - top) / k
 
     def bar_visible(self, frame: Frame) -> bool:
         colors = [patch_color(self.crop(frame, box)) for box, _ in BAR_PATCHES]

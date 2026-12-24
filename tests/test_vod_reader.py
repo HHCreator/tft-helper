@@ -152,6 +152,8 @@ def test_a_straight_picture_is_left_alone(en, text, icons, moments):
     ruler = Ruler(icons[0], icons[4])
     hud, _, _ = calibrate(frames, [Names(en)], text, ruler)
     assert hud.place == STRAIGHT and {m.name for m in ruler.marks()} == {"名字条", "装备栏", "伤害统计"}
+    # 图标不正好在整数像素上，也要量得准：这里差半个像素，画面另一头就差两三个
+    assert max(max(abs(m.dx or 0), abs(m.dy)) for m in ruler.marks()) < 0.15
     assert Ruler().place() == STRAIGHT and Ruler().marks() == []
 
 
@@ -160,7 +162,8 @@ def test_without_icons_only_the_way_down_is_known(en, screen):
     ruler, paint = Ruler(), Painter(en, place=Place(1, 0, 6))
     for _ in range(2):
         ruler.look(Frame(paint(screen)), 0.0)
-    assert ruler.place() == Place(1, 0, 6)
+    found = ruler.place()
+    assert (found.zoom, found.dx) == (1, 0) and found.dy == pytest.approx(6, abs=0.2)
 
 
 def test_marks_that_disagree_are_not_used():
@@ -609,7 +612,7 @@ def test_command_line_puts_a_moved_picture_right(offline, en, screen, tmp_path, 
     said = capsys.readouterr().out
     assert "缩放 0.9980 倍、右移 0.0、下移 8.0 像素" in said and "量到的偏移" not in said
     assert cli.main([str(path), "--check"]) == 0
-    assert re.search(r"量到的偏移：.*装备栏（33, 283）右 [+-]0\.\d 下 \+7\.\d", capsys.readouterr().out)
+    assert re.search(r"量到的偏移：.*装备栏（33, 284）右 [+-]0\.\d 下 \+7\.\d", capsys.readouterr().out)
 
 
 def test_command_line_errors(offline, tmp_path, capsys):

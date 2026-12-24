@@ -21,6 +21,7 @@ from tft_helper.vod.icons import UNSURE
 from tft_helper.vod.reader import Reading
 
 BLIP = 1.6                    # 秒：只出现这么一会儿、前后又一样的读数当成认错
+COVERED = 60.0                # 秒：血量被英雄的说明盖住，最多这么久
 FAR_STAGE = 3                 # 一下跳过这么多回合以上时，要停留 LONG_ENOUGH 秒才信
 LONG_ENOUGH = 6.0
 REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
@@ -262,6 +263,20 @@ def longest(found: Sequence[Span], t0: float, t1: float) -> Any:
             total[key] = total.get(key, 0.0) + overlap
             values[key] = span.value
     return values[max(total, key=lambda k: total[k])] if total else None
+
+
+def healths(readings: Sequence[Reading], end: float) -> list[Span]:
+    """血量的时间线。点开英雄看说明时，自己的血量会被盖住，说明上的两颗星还会认成 11：
+    过一会儿又变回原来那个数的，中间那几段不算。"""
+    out: list[Span] = []
+    found = spans(readings, "health", end)
+    for i, span in enumerate(found):
+        now = out[-1].value[0] if out else span.value[0]
+        if span.value[0] != now and any(s.value[0] == now for s in found[i + 1:] if s.t0 <= span.t0 + COVERED):
+            out[-1] = Span(out[-1].t0, span.t1, out[-1].value)
+        else:
+            out.append(span)
+    return out
 
 
 def game_over(readings: Sequence[Reading]) -> float | None:
@@ -765,7 +780,7 @@ def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]
 
 def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float) -> Game:
     level = levels(readings, end)
-    health, traits, bar = (spans(readings, k, end) for k in ("health", "traits", "bar"))
+    health, traits, bar = healths(readings, end), spans(readings, "traits", end), spans(readings, "bar", end)
     after_fight = teams(readings, timeline)
     fought = [fighters(found, table.units) for found in after_fight]
     items = benches(readings, end)

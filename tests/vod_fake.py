@@ -150,6 +150,15 @@ def font(size: int):
     return ImageFont.load_default(size)
 
 
+def paste(image: Image.Image, icon: Image.Image, x: float, y: float) -> None:
+    """把图标的左上角贴在 (x, y)，不用正好是整数像素。"""
+    import cv2
+
+    left, top = int(x), int(y)
+    move = np.array([[1, 0, x - left], [0, 1, y - top]], np.float64)
+    image.paste(Image.fromarray(cv2.warpAffine(np.asarray(icon), move, (icon.width + 1, icon.height + 1))), (left, top))
+
+
 def put(image: np.ndarray, place: Place) -> np.ndarray:
     """主播把游戏画面缩放、拖动过以后录下来的样子，空出来的地方是黑的。"""
     import cv2
@@ -220,7 +229,7 @@ class Painter:
             y = H.BENCH_Y0 + k * H.BENCH_PITCH
             if k < len(s.items) and s.items[k]:
                 icon = Image.fromarray(pattern(s.items[k])[..., :3]).resize((38, 38), Image.LANCZOS)
-                image.paste(icon, (round(H.BENCH_X - 19), round(y - 19)))
+                paste(image, icon, H.BENCH_X - 19, y - 19)
             else:
                 d.rectangle([H.BENCH_X - 22, y - 22, H.BENCH_X + 22, y + 22], fill=(16, 20, 26))
         for k, ident in enumerate(s.augments):
@@ -342,8 +351,10 @@ class Painter:
             color = H.SHOP_COLORS[self.snap.units[ident].cost]
             if k in s.lit:
                 color = tuple(round(0.87 * c + 46) for c in color)
-            box(H.Box(x, 926, x + H.CARD_W, 1040), tuple(min(255, c + 50) for c in color))          # 英雄的画，下面空两行是黑线
-            box(H.Box(x, 1042, x + H.CARD_W, 1074), tuple(round(1.2 * c) for c in color))           # 名字条，有两个像素的亮边
+            edge = tuple(round(1.2 * c) for c in color)                                             # 名字条，有两个像素的亮边
+            box(H.Box(x, 926, x + H.CARD_W, 1040), tuple(min(255, c + 50) for c in color))          # 英雄的画，下面是黑线
+            box(H.Box(x, 1041, x + H.CARD_W, 1042), tuple(c // 4 for c in edge))                    # 黑线的第二行没有全黑
+            box(H.Box(x, 1042, x + H.CARD_W, 1074), edge)
             box(H.Box(x + 2, 1044, x + H.CARD_W - 2, 1072), color)
             self._text(d, x + 10, 1059, self.snap.name(ident), 20, "bar", "lm")
 

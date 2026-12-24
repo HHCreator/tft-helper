@@ -138,7 +138,8 @@ def _shop_lines(hud: Hud, frame: Frame) -> list[tuple[float, float]]:
     out = []
     for k in range(SHOP_SLOTS):
         patch = SHOP_PATCH.moved(k * SHOP_PITCH)
-        rows = np.median(hud.crop(frame, Box(patch.x0, start, patch.x1, middle, patch.anchor)), axis=1)
+        box = Box(patch.x0, start, patch.x1, middle, patch.anchor)
+        rows = np.median(hud.crop(frame, box), axis=1)
         if shop_costs_of(rows[-1])[0] <= 0:                 # 空格子，或者正在翻牌
             continue
         light = rows.max(axis=1)
@@ -151,5 +152,6 @@ def _shop_lines(hud: Hud, frame: Frame) -> list[tuple[float, float]]:
             first -= 1
         if first and end - first < LINE:                    # 一直黑上去的是英雄的画
             weight = dark[first:end + 1]
-            out.append((patch.x0, start + first + 0.5 + float(weight @ np.arange(len(weight)) / weight.sum())))
+            line = first + 0.5 + float(weight @ np.arange(len(weight)) / weight.sum())
+            out.append((patch.x0, start + line + hud.slip(frame, box)[1]))
     return out

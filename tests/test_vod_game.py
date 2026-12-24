@@ -17,6 +17,7 @@ from tft_helper.vod.game import (
     choices,
     emblem_traits,
     game_over,
+    healths,
     item_events,
     levels,
     likely_comp,
@@ -353,6 +354,15 @@ def test_the_game_ends_when_the_place_is_shown(zh, table):
     assert game.final == units("Thresh Zac") and unit("Zac") in game.rounds[-1].board.units    # 塔里克和扎克羁绊一样
     assert game.rounds[-1].health == 24 and "最后第 6 名" in text(game, zh) and "最后第 6 名" in render(game, zh, title="t")
     assert to_dict(game, zh)["place"] == 6 and [u["name"] for u in to_dict(game, zh)["final"]] == ["锤石", "扎克"]
+
+
+def test_health_covered_by_a_champion_panel():
+    """点开两星的英雄看说明：血量被盖住，两颗星认成 11。看得再久，也还是原来那个血量。"""
+    log = Log()(0, health=[100, 4])(20, health=[11, 2])(24, health=[1, 3])(40, health=[100, 5])(60, health=[88, 5])(90, health=[88, 6])
+    assert [(s.t0, s.t1, s.value) for s in healths(log.rows, 100)] == [
+        (0, 40, [100, 4]), (40, 60, [100, 5]), (60, 90, [88, 5]), (90, 100, [88, 6])]
+    # 一直没变回去的是真的掉血了
+    assert [s.value[0] for s in healths(Log()(0, health=[40, 4])(50, health=[11, 4])(100, health=[3, 7]).rows, 150)] == [40, 11, 3]
 
 
 def test_misread_health_does_not_end_the_game():

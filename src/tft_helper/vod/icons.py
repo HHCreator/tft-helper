@@ -213,8 +213,9 @@ def _slide(area: np.ndarray, core: tuple[int, int, int, int], reach: int) -> np.
     return rows / (np.linalg.norm(rows, axis=1, keepdims=True) + 1e-6)
 
 
-def _peak(scores: np.ndarray, reach: int) -> tuple[float, float] | None:
-    """scores 是 _slide() 每一行的分数：最高的那处离正中多远（右、下），看旁边两格估到零点几个像素。在最边上的不算。"""
+def _peak(scores: np.ndarray, reach: int, slip: tuple[float, float]) -> tuple[float, float] | None:
+    """scores 是 _slide() 每一行的分数：最高的那处离正中多远（右、下），看旁边两格估到零点几个像素。在最边上的不算。
+    slip 是裁的时候取整多挪的那一点。"""
     grid = scores.reshape(2 * reach + 1, 2 * reach + 1)
     y, x = np.unravel_index(int(grid.argmax()), grid.shape)
     if not (0 < x < 2 * reach and 0 < y < 2 * reach):
@@ -224,8 +225,8 @@ def _peak(scores: np.ndarray, reach: int) -> tuple[float, float] | None:
         bend = before - 2 * top + after
         return float((before - after) / (2 * bend)) if bend < 0 else 0.0
 
-    return (x - reach + between(grid[y, x - 1], grid[y, x], grid[y, x + 1]),
-            y - reach + between(grid[y - 1, x], grid[y, x], grid[y + 1, x]))
+    return (x - reach + between(grid[y, x - 1], grid[y, x], grid[y, x + 1]) + slip[0],
+            y - reach + between(grid[y - 1, x], grid[y, x], grid[y + 1, x]) + slip[1])
 
 
 def item_order(kinds: Mapping[str, str]) -> list[str]:
@@ -292,8 +293,9 @@ class ItemIcons:
         if float(self._area(hud, frame, cx, cy, anchor).std()) < ITEM_EMPTY:
             return None
         half = self.look.core / 2 + reach
-        found = self._best(hud.crop(frame, Box(cx - half, cy - half, cx + half, cy + half, anchor)), reach)
-        return _peak(found[2], reach) if found and found[1] else None
+        box = Box(cx - half, cy - half, cx + half, cy + half, anchor)
+        found = self._best(hud.crop(frame, box), reach)
+        return _peak(found[2], reach, hud.slip(frame, box)) if found and found[1] else None
 
     def _best(self, area: np.ndarray, reach: int) -> tuple[int, bool, np.ndarray] | None:
         """(最像第几件, 有没有把握, 每挪一处的分数)。"""
@@ -385,15 +387,17 @@ class UnitIcons:
     def find(self, hud: Hud, frame: Frame, cx: float, cy: float, reach: int) -> tuple[float, float] | None:
         """(cx, cy) 周围 reach 个像素以内有没有认得出的头像：有的话，它的中心往右、往下偏了多少。"""
         found = self._best(hud, frame, cx, cy, reach)
-        return _peak(found[1], reach) if found else None
+        return _peak(found[1], reach, hud.slip(frame, self._box(cx, cy, reach))) if found else None
+
+    def _box(self, cx: float, cy: float, reach: int) -> Box:
+        half = self.face.size / 2 + reach
+        return Box(cx - half, cy - half, cx + half, cy + half, self.face.anchor)
 
     def _best(self, hud: Hud, frame: Frame, cx: float, cy: float, reach: int) -> tuple[int, np.ndarray] | None:
         """(最像第几个, 每挪一处的分数)。"""
         if not self.ids:
             return None
-        half = self.face.size / 2 + reach
-        area = hud.crop(frame, Box(cx - half, cy - half, cx + half, cy + half, self.face.anchor))
-        every = _slide(area, self.face.core, reach) @ self._bank.T
+        every = _slide(hud.crop(frame, self._box(cx, cy, reach)), self.face.core, reach) @ self._bank.T
         scores = every.max(axis=0)
         top = int(scores.argmax())
         others = scores[~self._same[top]]
