@@ -1,4 +1,4 @@
-"""⋯ 菜单和它背后的事：局内海克斯强度档（后台线程、游戏上的标签、“海克斯”页）、保存识别截图、
+"""⋯ 菜单和它背后的事：局内海克斯、装备评级（后台线程、游戏上的标签、“海克斯”页和装备榜）、保存识别截图、
 检查更新、卸载、开发者功能的开关。对话框、联网、卸载脚本都换成假的。
 
 用 Qt 的 offscreen 模式跑。
@@ -12,22 +12,25 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import threading  # noqa: E402
 import time  # noqa: E402
+from dataclasses import replace  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
 
 QtWidgets = pytest.importorskip("PySide6.QtWidgets", reason="没有可用的 Qt", exc_type=ImportError)
 
-from tft_fake import fake, snap  # noqa: E402,F401  （fixture）
+from tft_fake import HYDRA, fake, snap  # noqa: E402,F401  （fake、snap 是 fixture）
 from tft_helper import __version__, update  # noqa: E402
 from tft_helper.data.models import Augment  # noqa: E402
 from tft_helper.settings import Settings  # noqa: E402
 from tft_helper.ui import controller as controller_mod  # noqa: E402
-from tft_helper.ui.badges import LABEL_H, LABEL_W, AugmentBadges, label_rects  # noqa: E402
+from tft_helper.ui.badges import LABEL_H, LABEL_W, AugmentBadges, ItemBadges, label_rects  # noqa: E402
 from tft_helper.ui.controller import Controller  # noqa: E402
+from tft_helper.ui.icons import IconCache  # noqa: E402
 from tft_helper.ui.live import AugmentWorker  # noqa: E402
 from tft_helper.ui.overlay import Overlay  # noqa: E402
 from tft_helper.ui.store import DataStore  # noqa: E402
+from tft_helper.vision.items import ItemPick, SeenItem  # noqa: E402
 from tft_helper.vision.screen import Rect  # noqa: E402
 from tft_helper.vision.watcher import AugmentView, CaptureResult, SeenCard  # noqa: E402
 
@@ -45,6 +48,14 @@ def seen_view(missing: bool = False) -> AugmentView:
     if missing:
         return AugmentView(game=GAME, cards=cards, missing=(Rect(1245, 553, 240, 26),))
     return AugmentView(game=GAME, cards=cards + (SeenCard(NEW, Rect(1306, 553, 120, 26), 0.8, "新海克斯"),))
+
+
+def picking(snap, view: AugmentView | None = None) -> AugmentView:
+    """正在选神器：三张里认出两件。view 是同时还开着的海克斯三选一。"""
+    rooms = [Rect(960 + 241 * i - 99, 1004, 198, 49) for i in (-1, 0, 1)]
+    items = (SeenItem(snap.items["DA_Artifact_MogulsMail"], rooms[0], 1.0, "大亨之铠"),
+             SeenItem(snap.items[HYDRA], rooms[1], 0.8, "巨型九头"))
+    return replace(view or AugmentView(game=GAME, note="对局中"), pick=ItemPick(items, (rooms[2],)))
 
 
 @pytest.fixture(scope="module")
@@ -98,12 +109,13 @@ class FakeDev:
 
 
 @pytest.fixture
-def setup(qapp, snap, tmp_path):
-    store = DataStore()
+def setup(qapp, fake, snap, tmp_path):
+    store = DataStore(client_factory=fake.client)
     settings = Settings(tmp_path / "settings.json")
     window = Overlay(store, on_quit=lambda: None, settings=settings)
     worker = FakeWorker()
     badges = AugmentBadges()
+    item_badges = ItemBadges(store, IconCache())
     dialogs = FakeDialogs()
     opened: list[str] = []
     launched: list[Path] = []
@@ -116,16 +128,17 @@ def setup(qapp, snap, tmp_path):
             raise update.UpdateError(checks["error"])
         return checks["result"]
 
-    c = Controller(window, worker=worker, badges=badges, dialogs=dialogs, check_update=check,
+    c = Controller(window, worker=worker, badges=badges, item_badges=item_badges, dialogs=dialogs, check_update=check,
                    app_folder=lambda: folder["value"], launch_uninstall=launched.append, open_url=opened.append,
                    captures=tmp_path / "captures", quit=lambda: quits.append(True))
     store.loaded.emit(snap)
     window.show()
     qapp.processEvents()
-    yield type("Setup", (), dict(window=window, worker=worker, badges=badges, dialogs=dialogs, opened=opened,
-                                 launched=launched, quits=quits, folder=folder, checks=checks, controller=c,
-                                 settings=settings, tmp=tmp_path))
+    yield type("Setup", (), dict(window=window, worker=worker, badges=badges, item_badges=item_badges, store=store,
+                                 dialogs=dialogs, opened=opened, launched=launched, quits=quits, folder=folder,
+                                 checks=checks, controller=c, settings=settings, tmp=tmp_path))
     badges.close()
+    item_badges.close()
     window.close()
 
 
@@ -140,7 +153,7 @@ def wait_until(qapp, condition, timeout=5.0):
 def test_menu_has_the_expected_items(setup):
     w = setup.window
     texts = [a.text() for a in w.menu.actions() if a.isVisible() and not a.isSeparator()]
-    assert texts == ["局内显示海克斯强度档", "保存识别截图（5 秒后截）", "检查更新…", "打开下载页", f"云顶之弈助手 {__version__}"]
+    assert texts == ["局内显示海克斯、装备评级", "保存识别截图（5 秒后截）", "检查更新…", "打开下载页", f"云顶之弈助手 {__version__}"]
     assert w.badges_action.isChecked()       # 默认开着
     w.show_menu()
     assert w.menu.isVisible()
@@ -151,6 +164,8 @@ def test_new_snapshot_feeds_the_name_index(setup, snap):
     assert setup.worker.index is not None and len(setup.worker.index) > 0
     some = next(a for a in snap.augments.values() if a.tier)
     assert setup.worker.index.match(some.name).augment.id == some.id
+    # 装备的名字中文、英文都认
+    assert setup.worker.items.match("巨型九头蛇").item.id == setup.worker.items.match("Titanic Hydra").item.id == HYDRA
 
 
 def test_recognized_augments_show_on_the_game_and_the_page(setup, qapp):
@@ -174,14 +189,38 @@ def test_recognized_augments_show_on_the_game_and_the_page(setup, qapp):
     assert setup.window.tab_buttons[2].text() == "海克斯"
 
 
-def test_turning_badges_off_stops_watching_and_is_remembered(setup, qapp):
+def test_recognized_items_show_on_the_game_and_the_page(setup, snap, qapp):
+    window, tiers = setup.window, setup.window.item_tiers
     setup.controller.start()
-    setup.worker.changed.emit(seen_view())
+    setup.worker.changed.emit(picking(snap))
+    assert setup.item_badges.isVisible() and not setup.badges.isVisible()
+    assert len(setup.item_badges._labels) == 2 and len(setup.item_badges._gaps) == 1
+    assert window.tab_buttons[1].text() == "装备 ●" and window.tab_buttons[2].text() == "海克斯"
+    assert not tiers.live.isHidden() and window.items_tab.buttons[1].text() == "装备榜 ●"
+    text = tiers.text()
+    assert "刚认出的装备" in text and "大亨之铠" in text and "巨型九头蛇" in text and "还有 1 件没认出来" in text
+    assert "胜率" not in text and "名次" not in text.replace("名次提升", "")
+    assert wait_until(qapp, lambda: setup.store.fits(HYDRA) is not None)   # 适配英雄自动下载
+    # 选了给装备的海克斯：海克斯卡还没退完，选装备的面板就出来了，两边都显示
+    setup.worker.changed.emit(picking(snap, seen_view()))
+    assert setup.item_badges.isVisible() and setup.badges.isVisible()
+    assert window.tab_buttons[1].text() == "装备 ●" and window.tab_buttons[2].text() == "海克斯 ●"
+    # 选完：都收起来
+    setup.worker.changed.emit(AugmentView(game=GAME, note="对局中"))
+    assert not setup.item_badges.isVisible() and not setup.badges.isVisible()
+    assert tiers.live.isHidden() and window.tab_buttons[1].text() == "装备" and window.items_tab.buttons[1].text() == "装备榜"
+
+
+def test_turning_badges_off_stops_watching_and_is_remembered(setup, snap, qapp):
+    setup.controller.start()
+    setup.worker.changed.emit(picking(snap, seen_view()))
     qapp.processEvents()
+    assert setup.badges.isVisible() and setup.item_badges.isVisible()
     setup.window.badges_action.setChecked(False)
     qapp.processEvents()
-    assert setup.worker.stopped == 1 and not setup.badges.isVisible()
-    assert setup.window.augments_page.live.isHidden()
+    assert setup.worker.stopped == 1 and not setup.badges.isVisible() and not setup.item_badges.isVisible()
+    assert setup.window.augments_page.live.isHidden() and setup.window.item_tiers.live.isHidden()
+    assert setup.window.tab_buttons[1].text() == "装备"
     assert not setup.window.capture_action.isEnabled()
     assert Settings(setup.tmp / "settings.json").get("augment_badges") is False
     setup.window.badges_action.setChecked(True)
@@ -340,8 +379,9 @@ def test_real_worker_thread_starts_polls_and_stops(qapp):
     polls = threading.Event()
 
     class Watcher:
-        def __init__(self, index):
+        def __init__(self, index, *, items):
             self.index = index
+            self.items = items
             self.closed = False
             self.count = 0
 
@@ -367,7 +407,7 @@ def test_real_worker_thread_starts_polls_and_stops(qapp):
 
 def test_worker_survives_errors_in_poll(qapp):
     class Broken:
-        def __init__(self, index):
+        def __init__(self, index, *, items):
             pass
 
         def poll(self):

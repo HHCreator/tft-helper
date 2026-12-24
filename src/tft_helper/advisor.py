@@ -1,7 +1,7 @@
 """给新手的建议逻辑（不联网、不碰界面，界面和命令行工具共用）。
 
 - 升级节奏的中文说明（Fast 8 / lvl 6 / Standard）
-- 手里的散件能合成什么、合成后适合哪些阵容
+- 手里的散件能合成什么、合成后适合哪些阵容；一件装备适合给谁带
 - 按英雄 / 羁绊名字找阵容（“我已经有锤石和烬了，玩什么？”）
 - 站位（每个英雄放哪一格）、阵容代码（复制进游戏的阵容规划器）
 """
@@ -13,7 +13,8 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Iterable, Mapping, Sequence
 
-from tft_helper.data.models import Comp, CompDetail, CompItem, Item, ItemCarrier, ItemStat
+from tft_helper.data.models import Comp, CompDetail, CompItem, Item, ItemCarrier, ItemFit, ItemStat
+from tft_helper.data.ratings import best_fits
 from tft_helper.data.snapshot import Snapshot
 
 
@@ -71,6 +72,16 @@ def builds_into(snapshot: Snapshot, component: str) -> list[Item]:
     items = [i for i in snapshot.items.values() if component in i.composition and i.kind in ("craftable", "emblem")]
     items.sort(key=lambda i: (i.kind == "emblem", -(snapshot.item_stats[i.id].count if i.id in snapshot.item_stats else 0)))
     return items
+
+
+def item_holders(snapshot: Snapshot, item_id: str, fits: Sequence[ItemFit] | None, top: int = 5) -> list[tuple[str, str]]:
+    """适合带这件装备的英雄和档位，好的在前。fits 是 None（还没下载到）、或者没有一个够格时，
+    改列最常带它的英雄，档位是空的。"""
+    best = best_fits(fits or (), top)
+    if best:
+        return [(f.unit, f.tier) for f in best]
+    stat = snapshot.item_stats.get(item_id)
+    return [(unit, "") for unit in (stat.units[:top] if stat else ())]
 
 
 @dataclass(frozen=True)

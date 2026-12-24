@@ -8,7 +8,17 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Sequence
 
 from tft_helper import advisor, itemplan
-from tft_helper.data.models import Augment, Board, Comp, CompDetail, CompItem, ItemCarrier, UnitBuild
+from tft_helper.data.models import (
+    ITEM_KIND_LABELS,
+    Augment,
+    Board,
+    Comp,
+    CompDetail,
+    CompItem,
+    Item,
+    ItemCarrier,
+    UnitBuild,
+)
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.ui.theme import (
     DIM,
@@ -321,6 +331,38 @@ def plan_empty_html() -> str:
 
 
 # ---------------------------------------------------------------------------
+# 装备榜：评级和适配英雄（图标、头像另外画）
+# ---------------------------------------------------------------------------
+
+ITEM_TIERS_HINT = p(dim("MetaTFT 的装备评级。右边是最常带它的英雄，点一下看适配英雄", 10))
+LIVE_ITEMS_TITLE = p(f"<b>刚认出的装备</b>&nbsp; {dim('局内自动认出，MetaTFT 的评级和适配英雄', 10)}")
+
+
+def item_rating_html(item: Item, tier: str) -> str:
+    badge = tier_badge(tier) if tier else dim("没有评级", 10)
+    return p(f"{badge}&nbsp; <b>{e(item.name)}</b>&nbsp; {dim(ITEM_KIND_LABELS.get(item.kind, ''), 10)}")
+
+
+def item_desc_html(item: Item) -> str:
+    return p(dim(" ".join(item.desc.split()), 10))
+
+
+def fits_title_html(holders: Sequence[tuple[str, str]], *, waiting: bool = False, failed: bool = False) -> str:
+    """头像上面的一句话：说清楚这几个英雄是怎么来的。"""
+    if waiting:
+        return p(dim("正在下载适配英雄…", 10))
+    if not holders:
+        return p(dim("还没有英雄带它的数据", 10))
+    if holders[0][1]:
+        return p(dim("适配英雄：带上它名次提升最多的在前", 10))
+    return p(dim("最常带它的英雄（" + ("适配英雄没下载到" if failed else "没有特别适合的") + "）", 10))
+
+
+def missing_html(count: int, unit: str = "件") -> str:
+    return p(dim(f"还有 {count} {unit}没认出来", 10))
+
+
+# ---------------------------------------------------------------------------
 # 海克斯
 # ---------------------------------------------------------------------------
 
@@ -347,7 +389,7 @@ LIVE_HINT = "局内自动认出，只显示 MetaTFT 强度档"
 
 def live_augments_html(view: AugmentView) -> str:
     if not view.visible:
-        return p(dim("局内海克斯强度档：" + (view.note or "等游戏开始"), 10))
+        return p(dim("局内评级：" + (view.note or "等游戏开始"), 10))
     rows = [p(f"<b>{e(LIVE_TITLE)}</b>&nbsp; {dim(LIVE_HINT, 10)}")]
     for card in view.cards:
         aug = card.augment

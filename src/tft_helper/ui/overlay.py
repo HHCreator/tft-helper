@@ -2,7 +2,7 @@
 
 - 独立的无边框窗口，总在最前；不嵌入、不改动游戏。游戏要设成“窗口化”才能盖在上面（全屏时可能盖不到）。
 - 弹出来时不抢焦点；只有点搜索框打字时才会拿走键盘焦点（打完点回游戏即可）。
-- 拖空白处移动；右下角拖动改大小；– 缩成一个小按钮，× 退出；⋯ 是菜单（海克斯强度档开关、保存识别截图、
+- 拖空白处移动；右下角拖动改大小；– 缩成一个小按钮，× 退出；⋯ 是菜单（局内评级开关、保存识别截图、
   检查更新、卸载），菜单里的事由 app.py 接着做，这里只发信号。
 - 不弹右键菜单（游戏里右键是走路，误点到小窗上不能弹出东西）。
 """
@@ -42,6 +42,7 @@ from tft_helper.settings import Settings
 from tft_helper.ui import render
 from tft_helper.ui.compview import CompView
 from tft_helper.ui.icons import IconCache
+from tft_helper.ui.itemtiers import ItemsTab, ItemTiersPage
 from tft_helper.ui.store import DataStore
 from tft_helper.ui.theme import DIM, STAR, STYLE, WARN, dim, span
 from tft_helper.ui.widgets import CopyCodeButton, ItemStrip, ItemTile, RankButton, UnitStrip, item_tooltip
@@ -915,7 +916,7 @@ class Overlay(QWidget):
         self.subtitle.setObjectName("subtitle")
         header.addWidget(title)
         header.addWidget(self.subtitle, 1)
-        self.menu_button = self._icon_button("⋯", "菜单：海克斯强度档、检查更新、卸载", self.show_menu)
+        self.menu_button = self._icon_button("⋯", "菜单：局内评级、检查更新、卸载", self.show_menu)
         header.addWidget(self.menu_button)
         self.refresh_button = self._icon_button("↻", "重新下载 MetaTFT 数据", store.refresh)
         header.addWidget(self.refresh_button)
@@ -940,9 +941,11 @@ class Overlay(QWidget):
         self.pages = QStackedWidget()
         self.comps_page = CompsPage(store, self.icons)
         self.items_page = ItemsPage(self.icons)
+        self.item_tiers = ItemTiersPage(store, self.icons)
+        self.items_tab = ItemsTab(self.items_page, self.item_tiers)
         self.augments_page = AugmentsPage()
         self.target_page = TargetPage(store, self.icons)
-        for page in (self.comps_page, self.items_page, self.augments_page, self.target_page):
+        for page in (self.comps_page, self.items_tab, self.augments_page, self.target_page):
             self.pages.addWidget(page)
         v.addWidget(self.pages, 1)
 
@@ -973,10 +976,11 @@ class Overlay(QWidget):
     # ---- ⋯ 菜单 ----
     def _build_menu(self) -> None:
         menu = QMenu(self)
-        self.badges_action = menu.addAction("局内显示海克斯强度档")
+        self.badges_action = menu.addAction("局内显示海克斯、装备评级")
         self.badges_action.setCheckable(True)
         self.badges_action.setChecked(self.badges_enabled)
-        self.badges_action.setToolTip("海克斯三选一时截取游戏画面认出三张海克斯，在卡片上方显示 MetaTFT 的强度档")
+        self.badges_action.setToolTip("海克斯三选一、选装备（锻造器、光明装备）时截取游戏画面认出这几张，"
+                                      "在卡片上显示 MetaTFT 的档位，装备还有适配英雄")
         self.badges_action.toggled.connect(self._on_badges_toggled)
         self.capture_action = menu.addAction("保存识别截图（5 秒后截）")
         self.capture_action.setToolTip("点了以后切回游戏画面，5 秒后截图，存到本机的 captures 文件夹，认不出来时发给作者")
@@ -1011,11 +1015,17 @@ class Overlay(QWidget):
         self.settings.set("augment_badges", bool(on))
         self.capture_action.setEnabled(on)
         self.augments_page.set_live(None, enabled=on)
+        self.items_tab.set_live(())
         self.badges_toggled.emit(bool(on))
 
-    def set_live_augments(self, view: AugmentView) -> None:
-        self.augments_page.set_live(view, enabled=self.badges_action.isChecked())
+    def set_live(self, view: AugmentView) -> None:
+        """局内刚认出的海克斯、装备：列在各自那一页的最上面，标签上加个圆点。"""
+        on = self.badges_action.isChecked()
+        self.augments_page.set_live(view, enabled=on)
         self.tab_buttons[2].setText("海克斯 ●" if view.visible else "海克斯")
+        items = [s.item for s in view.pick.items] if on else []
+        self.items_tab.set_live(items, missing=len(view.pick.missing) if items else 0)
+        self.tab_buttons[1].setText("装备 ●" if items else "装备")
 
     def _icon_button(self, text: str, tip: str, slot: Callable[[], object]) -> QPushButton:
         b = QPushButton(text)
@@ -1068,7 +1078,7 @@ class Overlay(QWidget):
         self.store.accept(snap)
         self.refresh_button.setEnabled(True)
         self.subtitle.setText(f"{snap.set_name or snap.tft_set} · {snap.patch}")
-        for page in (self.comps_page, self.items_page, self.augments_page, self.target_page):
+        for page in (self.comps_page, self.items_page, self.item_tiers, self.augments_page, self.target_page):
             page.set_snapshot(snap)
         self.icons.retry_failed()
         self.icons.prefetch(sorted({u for c in snap.visible_comps() for u in c.units}))

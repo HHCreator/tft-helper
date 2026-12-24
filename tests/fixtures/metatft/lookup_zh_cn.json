@@ -4728,6 +4728,381 @@
 ]
 ]
 }
+},
+{
+"apiName": "DA_Artifact_TitanicHydra",
+"name": "巨型九头蛇",
+"composition": [],
+"tags": [
+"Artifact",
+"Item.Equippable.Item.Artifact"
+],
+"desc": "攻击对目标和邻格敌人造成相当于携带者最大生命值<TFTCurveTable row=\"PercentHealthBonusDamage\" format=\"percent\"/>外加<TFTCurveTable row=\"PercentADBonusDamage\" format=\"percent\"/>物理加成的额外物理伤害。",
+"curveValues": {
+"PercentHealthBonusDamage": [
+[
+1,
+0.02
+]
+],
+"PercentADBonusDamage": [
+[
+1,
+0.04
+]
+],
+"HealthMax": [
+[
+1,
+300
+]
+],
+"AttackDamage": [
+[
+1,
+0.2
+]
+],
+"AttackSpeed": [
+[
+1,
+1.2
+]
+]
+}
+},
+{
+"apiName": "DA_Artifact_HorizonFocus",
+"name": "视界专注",
+"composition": [],
+"tags": [
+"Artifact",
+"Item.Equippable.Item.Artifact"
+],
+"desc": "将一名敌人眩晕时会引发闪电对其进行打击，造成相当于其<TFTCurveTable row=\"HealthPercentDamage\" format=\"percent\"/>最大生命值的魔法伤害。",
+"curveValues": {
+"HealthPercentDamage": [
+[
+1,
+0.3
+]
+],
+"Base_Health": [
+[
+1,
+250
+]
+],
+"Base_Armor": [
+[
+1,
+20
+]
+],
+"Base_MagicResist": [
+[
+1,
+20
+]
+],
+"Base_ManaPerSecond": [
+[
+1,
+2
+]
+]
+}
+},
+{
+"apiName": "DA_Artifact_LichBane",
+"name": "巫妖之祸",
+"composition": [],
+"tags": [
+"Artifact",
+"Item.Equippable.Item.Artifact"
+],
+"desc": "携带者在每次技能施放后的第一次攻击造成<TFTAttribute attributeID=\"TFTCalculationAttributes.GenericCalc1\"/>额外魔法伤害。\r\n\r\n<Rules>这个伤害基于阶段数提升。</>",
+"curveValues": {
+"AbilityPower": [
+[
+1,
+0.55
+],
+[
+8,
+0.55
+]
+],
+"AttackSpeed": [
+[
+1,
+1.1
+],
+[
+8,
+1.1
+]
+]
+}
+},
+{
+"apiName": "DA_Artifact_WitsEnd",
+"name": "智慧末刃",
+"composition": [],
+"tags": [
+"Artifact",
+"Item.Equippable.Item.Artifact"
+],
+"desc": "攻击造成<TFTAttribute attributeID=\"TFTCalculationAttributes.GenericCalc1\"/>额外魔法伤害。\r\n治疗携带者，数额为造成所有魔法伤害的<TFTCurveTable row=\"MagicVampPercent\"/>%。\r\n\r\n<Rules>此伤害基于阶段提升。</>",
+"curveValues": {
+"MagicVampPercent": [
+[
+1,
+25
+],
+[
+6,
+25
+]
+],
+"Health": [
+[
+1,
+300
+],
+[
+6,
+300
+]
+],
+"Armor": [
+[
+1,
+20
+],
+[
+6,
+20
+]
+],
+"MagicResist": [
+[
+1,
+20
+],
+[
+6,
+20
+]
+],
+"AttackSpeed": [
+[
+1,
+1.25
+],
+[
+6,
+1.25
+]
+]
+}
+},
+{
+"apiName": "DA_Artifact_LudensTempest",
+"name": "卢登的激荡",
+"composition": [],
+"tags": [
+"Artifact",
+"Item.Equippable.Item.Artifact"
+],
+"desc": "在击杀目标时，会对与目标相距最近的两个敌人造成魔法伤害，伤害值为过量伤害的<TFTCurveTable row=\"OverkillDamageRatio\" format=\"percent\"/>外加<TFTCurveTable row=\"BonusFlatDamage\"/>。",
+"curveValues": {
+"OverkillDamageRatio": [
+[
+1,
+1
+]
+],
+"BonusFlatDamage": [
+[
+1,
+130
+]
+],
+"AttackDamage": [
+[
+1,
+0.55
+]
+],
+"AbilityPower": [
+[
+1,
+0.55
+]
+]
+}
+},
+{
+"apiName": "DA_InfinityEdgeRadiant",
+"name": "光明版无尽之刃",
+"composition": [],
+"tags": [
+"Radiant",
+"Item.Equippable.Item.Radiant",
+"Item.Equippable.Category.Attack"
+],
+"desc": "获得<Keyword>技能暴击</>。\r\n\r\n<Rules>【技能暴击】：技能伤害可以造成暴击。额外的【技能暴击】提供10%暴击伤害。</>",
+"curveValues": {
+"AttackDamage": [
+[
+1,
+0.75
+]
+],
+"CriticalStrikeChance": [
+[
+1,
+0.75
+]
+]
+}
+},
+{
+"apiName": "DA_BloodthirsterRadiant",
+"name": "光明版饮血剑",
+"composition": [],
+"tags": [
+"Radiant",
+"Item.Equippable.Item.Radiant",
+"Item.Equippable.Category.Attack"
+],
+"desc": "每场战斗仅触发1次：在<TFTCurveTable row=\"ThresholdMaxHealthRatio\" format=\"percent\"/>生命值时，获得相当于<TFTCurveTable row=\"ShieldMaxHealthRatio\" format=\"percent\" style=\"colorRadiant\"/>最大生命值的护盾值。在该效果触发后，获得<TFTCurveTable row=\"AdditionalOmnivamp\" format=\"percent\" style=\"colorRadiant\"/>全能吸血，持续至战斗结束。",
+"curveValues": {
+"ThresholdMaxHealthRatio": [
+[
+1,
+0.5
+]
+],
+"ShieldMaxHealthRatio": [
+[
+1,
+0.5
+]
+],
+"AdditionalOmnivamp": [
+[
+1,
+0.3
+]
+],
+"BaseAD": [
+[
+1,
+0.3
+]
+],
+"BaseAP": [
+[
+1,
+0.3
+]
+],
+"BaseMagicResist": [
+[
+1,
+40
+]
+],
+"BaseOmnivamp": [
+[
+1,
+0.4
+]
+]
+}
+},
+{
+"apiName": "DA_BlueBuffRadiant",
+"name": "光明版蓝霸符",
+"composition": [],
+"tags": [
+"Radiant",
+"Item.Equippable.Item.Radiant",
+"Item.Equippable.Category.Magic",
+"Item.Equippable.Provides.Resource.Mana"
+],
+"desc": "战斗开始时：获得<TFTCurveTable row=\"StartingMana\" style=\"colorRadiant\"/>法力值。",
+"curveValues": {
+"StartingMana": [
+[
+1,
+20
+]
+],
+"Base_AD": [
+[
+1,
+0.4
+]
+],
+"Base_AP": [
+[
+1,
+0.4
+]
+],
+"ManaRegen": [
+[
+1,
+12
+]
+]
+}
+},
+{
+"apiName": "DA_QuicksilverRadiant",
+"name": "光明版水银",
+"composition": [],
+"tags": [
+"Radiant",
+"Item.Equippable.Item.Radiant",
+"Item.Equippable.Category.Attack"
+],
+"desc": "在战斗的最初<TFTCurveTable row=\"EffectDuration\" style=\"colorRadiant\"/>秒内获得不可阻挡效果。\r\n\r\n每秒获得<TFTCurveTable row=\"StacksToAtkSpd\" format=\"percentMinusOne\" style=\"colorRadiant\"/>可叠加的攻击速度。",
+"curveValues": {
+"EffectDuration": [
+[
+1,
+45
+]
+],
+"StacksToAtkSpd": [
+[
+1,
+1.06
+]
+],
+"Base_MagicResist": [
+[
+1,
+40
+]
+],
+"Base_AttackSpeed": [
+[
+1,
+1.4
+]
+],
+"Base_CritChance": [
+[
+1,
+0.4
+]
+]
+}
 }
 ],
 "augments": [
