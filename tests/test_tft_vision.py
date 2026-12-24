@@ -155,6 +155,16 @@ def test_a_dropped_level_suffix_is_fixed_by_the_other_cards_rarity(index):
     assert [c.match.augment.id for c in cards] == ["DA_Lotus2", "DA_Cheat", "DA_Money"]
 
 
+def test_cards_with_the_same_name_are_told_apart_by_rarity():
+    # 金色和彩色的“成吨的属性”只差一个感叹号，强度档不一样：看另外两张是什么品质
+    index = AugmentIndex([*AUGS, Augment("DA_StatsI", "成吨的属性", "Gold", "", "B"), Augment("DA_StatsII", "成吨的属性！", "Prismatic", "", "A"),
+                          Augment("DA_Clone", "克隆", "Prismatic", "", "B")])
+    cards = detect_cards(scene_lines(("成吨的属性！", "珠光莲花 II", "克隆")), index, 1080)
+    assert [c.match.augment.id for c in cards] == ["DA_StatsII", "DA_Lotus2", "DA_Clone"]
+    cards = detect_cards(scene_lines(("成吨的属性！", "珠光莲花", "恶意货币化")), index, 1080)
+    assert cards[0].match.augment.id == "DA_StatsI"
+
+
 def test_infers_where_the_missing_card_is(index):
     cards = detect_cards(scene_lines(("珠光莲花 II", "", "恶意货币化")), index, 1080)
     assert [c.match.augment.id for c in cards] == ["DA_Lotus2", "DA_Money"]

@@ -72,8 +72,8 @@ class AugmentIndex:
         # 没给 en_names 又是英文名字的是录像识别（vod）：录像压得糊，字母会多错几个，门槛和中文一样
         self._table = NameTable(names, better=lambda new, old: bool(new.tier and not old.tier),
                                 min_score_en=MIN_SCORE_EN if en_names else MIN_SCORE)
-        self._families: dict[str, list[Augment]] = {}
-        for aug in dict.fromkeys(self._table.values()):
+        self._families: dict[str, list[Augment]] = {}   # 同名的也都在里面：金色和彩色的“成吨的属性”
+        for aug in augments:
             self._families.setdefault(base_name(aug.name), []).append(aug)
 
     def sibling(self, augment: Augment, rarity: str) -> Augment | None:
