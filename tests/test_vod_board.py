@@ -166,6 +166,16 @@ def test_the_rest_of_the_board_is_still_worked_out(zh, table):
         assert set(out.units) == set(board) and out.agrees and set(out.seen) == set(board[::2]), comp.name
 
 
+def test_a_seen_face_may_bring_a_trait_that_is_not_shown(zh, table):
+    """名字说明里写着一个人就激活的羁绊，录像里排在没激活的后面、没显示出来：看到的英雄照样算，没看到的那个也推得出来。"""
+    board = units("Nasus Mel Thresh Jhin Galio KSante Taric")
+    whole = trait_panel(board, zh, table)
+    rows = tuple(r for r in whole.rows if r.trait != "DA_OceanSong19")
+    assert len(rows) == len(whole.rows) - 1 and not rows[-1].active
+    out = solve_game([Clue(((TraitPanel(rows, whole.hidden + 1), 1.0),), 7, Counter(board), sure=units("Taric Nasus Mel Jhin Galio KSante"))], table)[0]
+    assert set(out.units) == set(board) and out.agrees
+
+
 def test_a_misread_trait_count_does_not_hide_a_seen_face(zh, table):
     """羁绊栏有一行的人数读错了，和看到的英雄对不上：信看到的，其余几行照样用。"""
     board = units("Thresh Jhin Mel Galio KSante Nasus")

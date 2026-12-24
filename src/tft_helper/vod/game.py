@@ -22,6 +22,8 @@ from tft_helper.vod.reader import Reading
 
 BLIP = 1.6                    # 秒：只出现这么一会儿、前后又一样的读数当成认错
 COVERED = 60.0                # 秒：血量被英雄的说明盖住，最多这么久
+QUIET = 60.0                  # 秒：自己的商店不见了、这么久没再出现，就是打完了。看别人、选秀没这么久，再排一局至少要两三分钟
+AFTERMATH = 15.0              # 秒：打完以后玩家列表还看得到这么久（真实录像里十几秒后离开对局）
 FAR_STAGE = 3                 # 一下跳过这么多回合以上时，要停留 LONG_ENOUGH 秒才信
 LONG_ENOUGH = 6.0
 REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
@@ -30,12 +32,11 @@ SETTLE = 0.5                  # 秒：从选海克斯、选秀回来，界面出
 TOO_SOON = 1.0                # 秒：刚发完钱就又多了一两块，人来不及卖牌，多半是捡到的（真实录像里捡钱隔 0.7 秒，卖牌隔 1 秒以上）
 COINS = 2                     # 捡钱是一枚一枚捡的：一眼里多的比这还多，不是捡到的
 SAME_MOMENT = 0.3             # 秒：商店变和金币变隔这么短，就是同一次买牌、搜牌
-PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
+PLANNING = 30.0               # 备战时间大约这么长
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
 SURE_AFTER = 2.0              # 秒：装备栏里没把握的图标，连着看到这么久才算
 PUT_BACK = 8.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过（实测拖着看最长 7 秒）
 WON = 1.0                     # 秒：伤害统计弹出来的前后这么久里多了 1 块，是打赢给的（真实录像里最多差 0.6 秒）
-TEAM_LAG = 5.0                # 伤害统计在打完时弹出、最多 5 秒，偶尔拖到下一回合开头：这么多秒里看到的还是上一回合的
 MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就不拿来推棋盘
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
@@ -279,11 +280,24 @@ def healths(readings: Sequence[Reading], end: float) -> list[Span]:
     return out
 
 
-def game_over(readings: Sequence[Reading]) -> float | None:
-    """这一局什么时候结束的：血量扣到 0 以下、自己的商店再也没回来，或者看到写着第几名。没看到是 None。"""
-    back = max((r.t for r in readings if r.kind == "bar" and r.value), default=float("-inf"))
-    ends = [r.t for r in readings if r.kind == "result" or (r.kind == "health" and r.value[0] <= 0 and r.t > back)]
-    return min(ends, default=None)
+def game_over(readings: Sequence[Reading], last: float, end: float) -> float | None:
+    """这一局什么时候结束的，没看到是 None。last 是最后一回合从几秒开始，end 是下一局开始或者录像结束的时候。
+
+    看到写着第几名，或者血量扣到 0 以下、自己的商店再也没回来。前两名打完，整局就结束了，“第几名”的大字只闪一下或者没有：
+    自己的商店不见了、很久没再出现，也算结束。"""
+    mine = [s for s in spans(readings, "bar", end) if s.value and s.t0 < end - 2 * STAGE_LAG]      # 最后那一下是下一局的
+    ends = [r.t for r in readings if r.kind == "result"
+            or (r.kind == "health" and r.value[0] <= 0 and r.t > (mine[-1].t0 if mine else -math.inf))]
+    if ends:
+        return min(ends)
+    gone = max(mine[-1].t1, last + PLANNING) if mine else end
+    return gone if end - gone >= QUIET else None
+
+
+def top_two(left: int, rank: int | None) -> int | None:
+    """打完了却没看到写着第几名：只剩两个人时才会这样，血量没了的是第二，还有的是第一。
+    最后排在第二以后的，是没等大字出来就走了，不知道第几。"""
+    return None if rank not in (1, 2) else 2 if left <= 0 else 1
 
 
 def split_rounds(readings: Sequence[Reading], end: float) -> list[list[Span]]:
@@ -726,12 +740,12 @@ def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: f
         start = timeline[0].t0
         stop = timelines[i + 1][0].t0 if i + 1 < len(timelines) else end
         part = [r for r in readings if start - 1 <= r.t < stop]
-        over = game_over(part)
-        if over is not None:       # 出局以后再跳出来的回合是别人的
+        over = game_over(part, timeline[-1].t0, stop)
+        if over is not None:       # 出局以后再跳出来的回合是别人的；回大厅、排队时乱认的，下一局刚开始的，都不算
             timeline = [s for s in timeline if s.t0 < over] or timeline[:1]
             stop = over
-        games.append(_build_one(timeline, part, snap, table, stop))
-        games[-1].over = over is not None
+            part = [r for r in part if r.kind == "result" or r.t <= over + AFTERMATH]
+        games.append(_build_one(timeline, part, snap, table, stop, over is not None))
     return games
 
 
@@ -748,18 +762,26 @@ def head_count(readings: Iterable[Reading], t0: float, t1: float) -> tuple[int, 
 
 
 def teams(readings: Iterable[Reading], timeline: Sequence[Span]) -> list[list[Reading]]:
-    """每回合打完时看到的伤害统计。一回合可能有好几份：光标、说明框会挡住几行。"""
+    """每回合打完时看到的伤害统计。一回合可能有好几份：光标、说明框会挡住几行。
+
+    打完时弹出来最多 5 秒，有时拖到下一回合开头；备战的时候也可以自己点开来看。所以备战时看到的都是上一次打的。"""
     out: list[list[Reading]] = [[] for _ in timeline]
     starts = [s.t0 for s in timeline]
     for r in readings:
         if r.kind != "team":
             continue
         k = bisect_right(starts, r.t) - 1
-        if k >= 0 and r.t - starts[k] < min(TEAM_LAG, timeline[k].seconds / 2):
-            k -= 1
+        if k >= 0 and r.t - starts[k] < min(PLANNING, timeline[k].seconds / 2):
+            k = next((j for j in range(k - 1, -1, -1) if not carousel(timeline[j].value)), -1)
         if k >= 0:
             out[k].append(r)
     return out
+
+
+def carousel(stage: str) -> bool:
+    """选秀的回合：2-4、3-4……不打。"""
+    a, b = stage_key(stage)
+    return a > 1 and b == 4
 
 
 def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]:
@@ -778,7 +800,7 @@ def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]
     return out
 
 
-def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float) -> Game:
+def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float, over: bool) -> Game:
     level = levels(readings, end)
     health, traits, bar = healths(readings, end), spans(readings, "traits", end), spans(readings, "bar", end)
     after_fight = teams(readings, timeline)
@@ -886,8 +908,11 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         pick.stage = next((r.stage for r in reversed(rounds) if r.t0 <= middle), rounds[0].stage)
     game.augments = match_picks(game.picks, readings, end)
     game.copies = dict(Counter(e.unit for r in rounds for e in r.bought))
-    game.last_rank = next((s.value[1] for s in reversed(health) if s.value[1]), None)
-    game.place = results[-1]["place"] if results else None
+    # 血量没了以后，自己那一行还会往上跳：排第几照刚没的那一眼
+    left, rank = next((s.value for s in health if s.value[0] <= 0), health[-1].value) if health else (None, None)
+    game.last_rank = rank
+    game.place = results[-1]["place"] if results else top_two(left, rank) if over and health else None
+    game.over = over
     game.final = final
     shown = list(zip(last.get("units", ()), last.get("stars", ()), last.get("items", ())))
     game.final_stars = {u: stars for u, stars, _ in shown if u in final}

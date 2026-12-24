@@ -137,7 +137,7 @@ def _edge(readings: Sequence[Reading], end: float, *, first: bool) -> tuple[_Edg
     timeline = games[0 if first else -1]
     stop = games[1][0].t0 if first and len(games) > 1 else math.inf
     part = [r for r in readings if timeline[0].t0 - 1 <= r.t < stop]
-    if not first and game_over(part) is not None:
+    if not first and game_over(part, timeline[-1].t0, end) is not None:
         return None, math.inf
 
     def seen(kind: str) -> Any:

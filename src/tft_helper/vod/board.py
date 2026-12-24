@@ -228,8 +228,9 @@ def _search(need: _Need, table: TraitTable, size: int, owned: Collection[str], s
                 if high[t] <= 0:
                     return False
             else:
-                # 激活的排在前面，所以没显示的一般都没激活：人数不能到第一档
-                if not need.hidden_active and extra[t] + 1 >= table.first.get(t, 1):
+                # 激活的排在前面，所以没显示的一般都没激活：人数不能到第一档。
+                # 看到了一定在场的不管这条：有的羁绊（海之歌）写着一个人就激活，录像里却排在没激活的后面，没显示出来
+                if not need.hidden_active and unit not in sure and extra[t] + 1 >= table.first.get(t, 1):
                     return False
                 new += extra[t] == 0
         return new + sum(1 for v in extra.values() if v) <= need.hidden

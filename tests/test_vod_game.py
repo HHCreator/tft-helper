@@ -26,7 +26,9 @@ from tft_helper.vod.game import (
     spans,
     split_rounds,
     star_guess,
+    teams,
     to_dict,
+    top_two,
 )
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.report import clock, render, text, tinted
@@ -368,9 +370,33 @@ def test_health_covered_by_a_champion_panel():
 def test_misread_health_does_not_end_the_game():
     """血量读成负的，但自己的商店后来还在：没有出局。"""
     log = Log()(0, bar=True, health=[30, 4])(10, bar=False, health=[-3, 4])(20, bar=True, health=[27, 4])
-    assert game_over(log.rows) is None
-    assert game_over(log(50, bar=False)(52, health=[-5, 7]).rows) == 52
-    assert game_over(Log()(0, bar=True)(30, result={"place": 1}).rows) == 30      # 吃鸡：血量没归零，看写的名次
+    assert game_over(log.rows, 0, 60) is None
+    assert game_over(log(50, bar=False)(52, health=[-5, 7]).rows, 0, 60) == 52
+    assert game_over(Log()(0, bar=True)(30, result={"place": 1}).rows, 0, 60) == 30      # 吃鸡：血量没归零，看写的名次
+
+
+def test_top_two_go_straight_back_to_the_lobby(zh, table):
+    """只剩两个人时打完，整局就结束了，没有“第几名”的大字：看最后还有没有血。时间照真实录像上的。
+
+    排队时乱认的、下一局刚开始的血量（比 1-1 早不到一秒），都不是这一局的；血量没了以后自己那一行还会往上跳。"""
+    log = Log(zh, table)(0, stage="6-2", bar=True, level=8, health=[40, 1])(60, stage="6-3", health=[31, 2])(127, bar=False)
+    log(588.7, health=[100, 4])(589.5, stage="1-1", bar=False, health=[100, 4])(610, bar=True, level=3)(630, stage="1-2")
+    log(690, stage="1-3")(737, bar=False)(739, health=[-1, 2])(741, health=[-1, 1])(803, health=[2, 5])
+    first, second = build(log.rows, zh, table, 806.0)
+    assert (first.place, first.over, first.t1, first.last_rank) == (1, True, 127, 2)          # 最后一眼排第二，可是还活着
+    assert [(r.stage, r.t1 - r.t0, r.health, r.level) for r in first.rounds] == [("6-2", 60, 40, 8), ("6-3", 67, 31, 8)]
+    assert (second.place, second.over, second.t1, second.last_rank) == (2, True, 739, 2)
+    assert [r.health for r in second.rounds] == [100, 100, 100]
+    assert "最后第 1 名" in text(first, zh) and "最后第 2 名" in text(second, zh)
+
+    # 录像在这里断了：还不知道打完没有
+    (cut,) = build([r for r in log.rows if r.t < 130], zh, table, 150.0)
+    assert (cut.place, cut.over, cut.last_rank) == (None, False, 2)
+    # 去看别人看了很久，又回来了
+    (looking,) = build(Log(zh, table)(0, stage="6-2", bar=True)(60, stage="6-3")(65, bar=False)(130, bar=True).rows, zh, table, 140.0)
+    assert not looking.over
+    # 排在第二以后，没等大字出来就走了
+    assert top_two(12, 3) is None and top_two(-4, 5) is None and top_two(-4, None) is None
 
 
 def test_board_size_counts_the_extra_slots(zh, table):
@@ -387,6 +413,15 @@ def test_the_portal_does_not_change_how_many_are_on_board(zh, table):
     log = Log(zh, table)(0, stage="4-2", bar=True, level=8)(3, units=[7, 8])(9, units=[8, 8])(30, units=[2, 8])
     log(60, stage="4-3")(62, units=[8, 8])(70, level=9, units=[8, 9])(75, units=[9, 9])(90, units=[1, 9])
     assert [r.size for r in build(log.rows, zh, table, 120.0)[0].rounds] == [8, 9]
+
+
+def test_damage_numbers_opened_while_planning_are_from_the_last_fight():
+    """备战时自己点开伤害统计，看到的是上一次打的；前面是选秀，就再往前一回合。"""
+    timeline = [Span(0, 60, "3-2"), Span(60, 120, "3-3"), Span(120, 150, "3-4"), Span(150, 210, "3-5"), Span(210, 230, "3-6")]
+    log = Log()
+    for t in (3, 55, 62, 74, 115, 152, 170, 205, 215, 228):
+        log(t, team=[[unit("Jhin"), 1]])
+    assert [[r.t for r in found] for found in teams(log.rows, timeline)] == [[55, 62, 74], [115, 152, 170], [], [205, 215], [228]]
 
 
 def test_faces_in_the_damage_numbers_are_on_the_board(zh, table):
