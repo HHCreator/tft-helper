@@ -17,6 +17,7 @@ CJK_FONTS = ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/sha
              os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "msyh.ttc")]
 PANEL_TOP, CARD_TOP, CARD_BOTTOM, CARD_HALF = 0.800, 0.845, 0.978, 0.103
 ICON_Y, ICON_SIDE = 0.861, 0.065
+TRAIT_X = 0.043      # 商店的卡上羁绊名离卡片左边多远
 
 
 def cjk_font() -> str | None:
@@ -46,12 +47,13 @@ def arena(size: tuple[int, int] = (1920, 1080)) -> Image.Image:
 
 
 def write_shop(image: Image.Image, traits: Sequence[str], units: Sequence[str] = ()) -> Image.Image:
-    """在商店的五张卡上写羁绊名（每张一个，正好写在选装备的名字那么高的地方）和英雄名。"""
+    """在商店的五张卡上写羁绊名（每张最多一个，正好写在选装备的名字那么高的地方）和英雄名。
+    羁绊名从哪开始写是照录像里误报的那几次定的：第三、第四张都是 Ionic Spark 时，离面板上卡片的位置只差 0.018 左右。"""
     w, h = image.size
     d = ImageDraw.Draw(image)
     face = font(0.0165 * h, _path([*traits, *units]))
     for i, text in enumerate(traits):
-        d.text((w / 2 + (-0.4417 + 0.1873 * i + 0.028) * h, I.NAME_Y * h), text, font=face, fill=(235, 235, 235), anchor="lm")
+        d.text((w / 2 + (-0.4417 + 0.1873 * i + TRAIT_X) * h, I.NAME_Y * h), text, font=face, fill=(235, 235, 235), anchor="lm")
     for i, text in enumerate(units):
         d.text((w / 2 + (-0.4417 + 0.1873 * i + 0.006) * h, 0.98 * h), text, font=face, fill=(235, 235, 235), anchor="lm")
     return image

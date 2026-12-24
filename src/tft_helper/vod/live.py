@@ -27,7 +27,15 @@ from tft_helper.data.metatft import MetaTftError
 from tft_helper.data.snapshot import Snapshot, build_snapshot, load_raw
 from tft_helper.kit.cache import CachingClient
 from tft_helper.vision.augments import AugmentIndex, title_band
-from tft_helper.vision.items import STRIP_CHANGE, STRIP_THUMB, ItemIndex, item_band, strip_change
+from tft_helper.vision.items import (
+    OPEN_PARTS,
+    SETTLE_S,
+    STRIP_CHANGE,
+    STRIP_THUMB,
+    ItemIndex,
+    item_band,
+    strip_changes,
+)
 from tft_helper.vision.ocr import OcrEngine, create_engine
 from tft_helper.vision.screen import GameWindow, Rect, thumbnail
 from tft_helper.vision.watcher import AugmentView, AugmentWatcher
@@ -57,8 +65,8 @@ class Result:
     shown: list[Shown] = field(default_factory=list)
     reads: list[float] = field(default_factory=list)        # 每次认字花了几秒
     item_reads: int = 0
-    changes: list[float] = field(default_factory=list)      # 每次轮询时，选装备那条和上次认字时差多少
-    opened: list[float] = field(default_factory=list)       # 认出一次选装备时那条差多少
+    changes: list[float] = field(default_factory=list)      # 每次轮询时，选装备那条和上次认字时差多少（第 OPEN_PARTS 多的那段）
+    opened: list[float] = field(default_factory=list)       # 选装备的面板滑上来时差多少
 
 
 class _Frames:
@@ -102,6 +110,7 @@ def replay(video: Video, snap: Snapshot, *, height: int | None = None, engine: C
                              make_grabber=lambda: screen, make_engine=lambda: _Timed(engine(), out.reads), game_mode=lambda: None)
     history: deque[tuple[float, np.ndarray, np.ndarray]] = deque()   # (时间, 选装备那条, 海克斯那条)
     open_: dict[str, tuple] = {}
+    polls: deque[tuple[float, float]] = deque(maxlen=20)   # 最近几次轮询：(时间, 选装备那条差多少)
     due = video.start
     frames = video.frames()
     frame = next(frames, None)
@@ -123,7 +132,8 @@ def replay(video: Video, snap: Snapshot, *, height: int | None = None, engine: C
             view = watcher.poll()
             spent = time.perf_counter() - started
             out.item_reads = watcher.items.ocr_count
-            out.changes.append(watcher.items.change)
+            out.changes.append(watcher.items.changes[OPEN_PARTS - 1])
+            polls.append((frame.t, out.changes[-1]))
             for k, (kind, cards, missing) in enumerate(_showing(view)):
                 old = open_.get(kind)
                 if old is not None and (not cards or old[0] != tuple(c[0] for c in cards)):
@@ -134,7 +144,7 @@ def replay(video: Video, snap: Snapshot, *, height: int | None = None, engine: C
                     open_[kind] = (tuple(c[0] for c in cards), missing, frame.t + spent, _settled(history, k + 1, frame.t + spent),
                                    tuple(c[1] for c in cards))
                     if kind == "装备":
-                        out.opened.append(watcher.items.change)
+                        out.opened.append(max(change for t, change in polls if frame.t - t <= SETTLE_S))
             due = frame.t + spent + view.next_poll
         frame = _send(frames, STEP_S)
     for kind, done in open_.items():
@@ -158,7 +168,7 @@ def _settled(history: Sequence[tuple], which: int, shown_at: float) -> float | N
     """从最近一帧往回找：那条画面从什么时候起就没再变过。"""
     last, since = history[-1][which], history[-1][0]
     for row in reversed(history):
-        if strip_change(row[which], last) > STILL:
+        if strip_changes(row[which], last)[0] > STILL:
             return shown_at - since
         since = row[0]
     return None
@@ -205,7 +215,8 @@ def summary(r: Result) -> list[str]:
         lines.append(f"{kind}：显示 {len(rows)} 次，{cards} 张（{exact} 张名字完全一致），{sum(s.missing for s in rows)} 张没认出")
         lines.append("  停稳到认出来（秒）：" + _spread([s.settled for s in rows if s.settled is not None], 1))
         lines.append("  显示了多久（秒）：" + _spread([s.end - s.start for s in rows], 1))
-    lines.append(f"选装备那条差多少才认字（现在是 {STRIP_CHANGE}）：平时轮询 {_spread(r.changes, 1)}；认出来那次 {_spread(r.opened, 1)}")
+    lines.append(f"选装备那条和上次认字时差多少（第 {OPEN_PARTS} 多的那段，超过 {STRIP_CHANGE} 才认字）：平时轮询 {_spread(r.changes, 1)}；"
+                 f"面板滑上来时 {_spread(r.opened, 1)}")
     return lines
 
 

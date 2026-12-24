@@ -86,7 +86,7 @@ def test_replay_lists_what_the_overlay_would_have_shown(snap, instant):
     assert items.settled is not None and 0 <= items.settled < 0.6
     assert augments.names == AUGMENTS and 2 <= augments.start < 4.5 and 7.4 <= augments.end < 9
     assert out.item_reads <= 8 and len(out.reads) > out.item_reads and out.seconds == pytest.approx(10.3, abs=0.15)
-    assert min(out.opened) > 4
+    assert min(out.opened) > live.STRIP_CHANGE
 
     line = live.line_of(items)
     assert line.startswith("0:04.") and "装备 3：大亨之铠、投机者之刃、金币收集者" in line and "秒后认出" in line

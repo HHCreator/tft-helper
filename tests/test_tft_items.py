@@ -10,6 +10,7 @@ from PIL import Image
 
 import pick_fake
 from tft_fake import snap  # noqa: F401  （fixture）
+from tft_helper.data.models import Item
 from tft_helper.vision import items as I
 from tft_helper.vision.augments import AugmentIndex
 from tft_helper.vision.items import (
@@ -17,6 +18,7 @@ from tft_helper.vision.items import (
     NAME_Y,
     NOTHING,
     REFRESH_S,
+    SETTLE_S,
     SPACING,
     FoundItems,
     ItemIndex,
@@ -134,7 +136,31 @@ def test_half_a_radiant_name_still_means_the_radiant_one(index):
         -1: "光明版饮血剑", 0: "光明版无尽之刃", 1: "光明版蓝霸符"}
     assert found(row("Bloodthirster", "Infinity Edge", "Blue Buff"), index) == {-1: "饮血剑", 0: "无尽之刃", 1: "蓝霸符"}
     # 没有光明版的照旧
-    assert found(row("光明版饮血剑", "金铲铲冠冕"), index) == {-0.5: "光明版饮血剑", 0.5: "金铲铲冠冕"}
+    assert found(row("光明版饮血剑", "光明版蓝霸符", "金铲铲冠冕"), index) == {-1: "光明版饮血剑", 0: "光明版蓝霸符", 1: "金铲铲冠冕"}
+
+
+@pytest.mark.parametrize("name", ["离子火花", "Ionic Spark"])
+@pytest.mark.parametrize("dy", [-0.011, 0.008])
+def test_a_trait_with_the_name_of_an_item_is_not_a_pick(index, name, dy):
+    # 商店里相邻两张卡都是“离子火花”羁绊的英雄，离卡片该在的位置只差 0.018 左右（录像里误报过的就是这两张）
+    shop = [text(name, 0, dx=0.0175 * H, dy=dy * H), text(name, 1, dx=-0.0182 * H, dy=dy * H)]
+    assert found(shop, index) is None
+    # 同一个名字出现在哪两张商店卡上，都不会同时对上
+    for first in range(5):
+        for second in range(first + 1, 5):
+            for shift in range(-100, 101, 2):
+                lines = [text(name, 0, dx=((i - 2) * 0.1873 + shift / 1000) * H) for i in (first, second)]
+                assert found(lines, index) is None
+
+
+def test_one_choice_is_always_between_different_items_of_the_same_kind(snap):
+    # 羁绊名也有和消耗品一样的（安可应援的英文名就是羁绊 Encore）：位置碰巧对上，也凑不出两件
+    items = [Item("spark", "离子火花", "craftable"), Item("encore", "Encore", "other"), Item("edge", "无尽之刃", "craftable")]
+    index = ItemIndex(items)
+    assert found(row("离子火花", "Encore"), index) is None and found(row("离子火花", "离子火花"), index) is None
+    assert found(row("离子火花", "无尽之刃"), index) == {-0.5: "离子火花", 0.5: "无尽之刃"}
+    # 有一张分错了种类（赛季刚换时常见），不影响别的
+    assert found(row("离子火花", "Encore", "无尽之刃"), index) == {-1: "离子火花", 0: "Encore", 1: "无尽之刃"}
 
 
 # ---- 什么时候认字 ------------------------------------------------------------
@@ -195,6 +221,33 @@ def test_reads_only_when_the_strip_changes(desk):
     desk.poll(REFRESH_S)                           # 太久没认：再认一次
     assert desk.reads == 3 and desk.panel.ocr_count == 3
     assert desk.grabs[0] == Rect(412, 1013, 1296, 54)   # 横带从游戏画面 (312, 963) 开始，游戏画面在屏幕 (100, 50)
+
+
+def test_small_changes_in_the_shop_are_not_worth_reading(desk):
+    desk.poll()
+    desk.now += SETTLE_S
+    for shade in (120, 200, 60, 220):              # 商店里一张卡闪来闪去，鼠标在上面
+        desk.image.paste((shade, shade, 40), (860, 930, 1060, 1070))
+        desk.poll()
+    assert desk.reads == 1
+    desk.shop(3)                                   # 刷新了商店：整条都变了
+    desk.poll()
+    desk.image.paste((250, 250, 250), (860, 930, 1060, 1070))
+    desk.poll()                                    # 刚有过大变化：面板可能还没滑到位，再认一次
+    assert desk.reads == 3
+    desk.image.paste((20, 20, 20), (860, 930, 1060, 1070))
+    desk.poll(SETTLE_S)
+    assert desk.reads == 3
+
+
+def test_reads_again_while_the_panel_settles(desk):
+    desk.poll()
+    desk.pick("死亡之刃", "饮血剑", slide=0.03)      # 名字还在横带下面，什么都没读到
+    desk.lines = []
+    assert desk.poll() is NOTHING and desk.reads == 2
+    desk.pick("死亡之刃", "饮血剑")                  # 滑到位了：画面只多了两行字，也要马上认
+    desk.poll()
+    assert desk.names() == ["死亡之刃", "饮血剑"] and desk.reads == 3
 
 
 def test_shows_the_pick_until_the_panel_closes(desk):
@@ -414,7 +467,9 @@ def test_real_ocr_on_drawn_panels(snap, engine, size, english):
 HYDRA_ID = "DA_Artifact_TitanicHydra"
 
 
-def test_real_ocr_on_a_shop_finds_nothing(snap, engine):
-    shop = pick_fake.write_shop(pick_fake.arena(), ["Swiftstriker", "Beach Pop", "Hitmaker", "Renegade", "Ionic Spark"],
-                                ["Jhin", "Mel", "Nasus", "Olaf", "Taric"])
+@pytest.mark.parametrize("traits", [("Swiftstriker", "Beach Pop", "Hitmaker", "Renegade", "Ionic Spark"),
+                                    ("Swiftstriker", "", "Ionic Spark", "Ionic Spark", ""),
+                                    ("Ionic Spark",) * 5, ("Ionic Spark", "Encore") * 2])
+def test_real_ocr_on_a_shop_finds_nothing(snap, engine, traits):
+    shop = pick_fake.write_shop(pick_fake.arena(), traits, ["Jhin", "Mel", "Nasus", "Olaf", "Taric"])
     assert not look(shop, snap, engine).pick

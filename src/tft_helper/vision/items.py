@@ -8,12 +8,17 @@
 所以名字只会出现在固定的几个地方：奇数张时在正中和两边整数格，偶数张时都错开半格。认出的名字不在这些地方的不算，
 商店里的羁绊名、聊天、说明框里的装备名就不会误报。
 
+有的羁绊和一件装备同名（S19 的离子火花），商店的卡上写着羁绊名，正好也在那一条里，录像里误报过。商店相邻两张卡
+差 0.187 个画面高度，面板上差 0.223，所以同一个名字在两张商店卡上，至少有一张离卡片该在的位置 0.018 以上
+（SLOT_TOLERANCE 比这小）。另外一次选的几件都是同一种、互不相同，凑不出两件的不算（羁绊名也有和消耗品同名的）。
+
 散件也在这种面板里选（四选一），但散件没有评级（见 data/ratings.py），认出来也不给界面。
 """
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from statistics import median
 from typing import Callable, Iterable, Mapping
@@ -36,8 +41,8 @@ MIN_ITEMS = 2
 # 截的横带：名字那一行，上下留了余量（窗口化时上下可能差几个像素）
 BAND_TOP, BAND_BOTTOM = NAME_Y - 0.025, NAME_Y + 0.025
 BAND_HALF_WIDTH = 0.60
-# 名字的中心离它该在的地方最多差多少（量到的最多差 0.002）；一排名字的高度最多差多少
-SLOT_TOLERANCE = 0.02
+# 名字的中心离它该在的地方最多差多少（面板上最多差 0.002，商店里和装备同名的羁绊差 0.015 以上）；一排名字的高度最多差多少
+SLOT_TOLERANCE = 0.01
 ROW_TOLERANCE = 0.01
 # 名字下面、卡片下沿上面空着的那块，标签画在这里：上下沿离名字中心多远、左右各多宽
 ROOM_TOP, ROOM_BOTTOM = 0.013, 0.058
@@ -45,10 +50,14 @@ ROOM_HALF_WIDTH = 0.092
 # 读到的字比名字短很多的不算：商店里的羁绊名和它的纹章只差“纹章”（Emblem）几个字（最长的羁绊名是纹章名的 0.73）
 MIN_LENGTH = 0.75
 
-# 横带里的画面变了才认字（面板滑上来、收起来、商店刷新）：缩成多大、分成几段来比，有一段差多少算变了（0~255）
+# 横带里的画面变了才认字：缩成多大、分成几段来比，一段里平均每个像素差多少算变了（0~255）
 STRIP_THUMB = (96, 6)
 STRIP_PARTS = 6
 STRIP_CHANGE = 4.0
+# 平时要大半的段都变了才认：面板有整个商店那么宽，滑上来时每一段都变；商店里一张卡闪一下、鼠标划过只变一两段。
+# 面板开着时，还有大半都变过以后的这几秒（可能还没滑到位），有一段变了就再认：换了一件、收起来了
+OPEN_PARTS = 4
+SETTLE_S = 1.5
 # 画面没变也隔这么久再认一次；两次认字至少隔这么久（滑上来的半秒里画面一直在变）
 REFRESH_S = 5.0
 MIN_GAP_S = 0.3
@@ -110,7 +119,7 @@ class FoundItems:
 
 
 def detect_items(lines: Iterable[OcrLine], index: ItemIndex, band: Band, game_height: float) -> FoundItems | None:
-    """认出的一排装备。同一排认不出两件，或者这一排的字大多不在卡片该在的地方时返回 None。"""
+    """认出的一排装备。同一排认不出两件同一种的，或者这一排的字大多不在卡片该在的地方时返回 None。"""
     lines = list(lines)
     # 每行字在哪张卡上：先按奇数张、偶数张分开，哪种对上的多就是哪种
     named: tuple[dict[float, tuple[ItemMatch, OcrLine]], ...] = ({}, {})
@@ -140,9 +149,13 @@ def detect_items(lines: Iterable[OcrLine], index: ItemIndex, band: Band, game_he
     # 面板上这一排只有名字，都在卡片正中；商店五张卡的间距不一样，碰巧有两张对上时别的就对不上
     if sum(abs(line.cy - row) <= tolerance for line in lines) - len(seen) > len(cards):
         return None
+    cards = same_kind(cards, index)
+    kinds = Counter(item.kind for item in {m.item.id: m.item for m in cards.values()}.values())
+    if max(kinds.values()) < MIN_ITEMS:
+        return None
     last = max(abs(slot) for slot in seen)
     slots = [-last + i for i in range(round(2 * last) + 1)]
-    return FoundItems(same_kind(cards, index), tuple(s for s in slots if s not in cards), row)
+    return FoundItems(cards, tuple(s for s in slots if s not in cards), row)
 
 
 def same_kind(cards: dict[float, ItemMatch], index: ItemIndex) -> dict[float, ItemMatch]:
@@ -189,17 +202,18 @@ def _room(game: Rect, slot: float, name_y: float) -> Rect:
 class ItemPanel:
     """每次轮询看一眼名字那一条，和上次认字时比，变了（面板滑上来、换了一批、收起来）才认字。
 
-    选装备的人很多只看两三秒就选了，所以一变就认；备战时商店刷新也会变，那一条很窄，认一次比认海克斯便宜得多。"""
+    选装备的人很多只看两三秒就选了，所以面板一滑上来就认，还没滑到位的下次接着认。"""
 
     def __init__(self) -> None:
         self.pick = NOTHING
         self.lines: tuple[OcrLine, ...] = ()   # 最近一次读到的文字（坐标相对横带），诊断用
         self.ocr_count = 0                      # 一共识别了几次（测试和诊断用）
-        self.change = 0.0                       # 这次看到的和上次认字时差多少（诊断用）
+        self.changes: tuple[float, ...] = ()    # 这次看到的和上次认字时比，每段差多少，差得多的在前（诊断用）
         self._found: FoundItems | None = None
         self._game: Rect | None = None
         self._thumb: np.ndarray | None = None   # 上次认字时的画面
         self._ocr_at = float("-inf")
+        self._replaced_at = float("-inf")       # 上次大半都变了的时间
 
     def forget(self) -> None:
         self.pick = NOTHING
@@ -215,8 +229,11 @@ class ItemPanel:
         band = item_band(game.width, game.height)
         image = grab(Rect(game.left + band.left, game.top + band.top, band.width, band.height))
         thumb = thumbnail(image, (0, 0, image.width, image.height), STRIP_THUMB)
-        self.change = strip_change(thumb, self._thumb) if self._thumb is not None else 255.0
-        changed = self.change > STRIP_CHANGE
+        self.changes = strip_changes(thumb, self._thumb) if self._thumb is not None else (255.0,) * STRIP_PARTS
+        if self.changes[OPEN_PARTS - 1] > STRIP_CHANGE:
+            self._replaced_at = now
+        closely = self._found is not None or now - self._replaced_at < SETTLE_S
+        changed = closely and self.changes[0] > STRIP_CHANGE
         if now - self._ocr_at < (MIN_GAP_S if changed else REFRESH_S):
             return self.pick
         self.lines = tuple(read(image))
@@ -244,10 +261,10 @@ class ItemPanel:
         )
 
 
-def strip_change(new: np.ndarray, old: np.ndarray) -> float:
-    """两次看到的横带差多少：分成几段，取变得最多的那段（平均每个像素差多少，0~255）。"""
+def strip_changes(new: np.ndarray, old: np.ndarray) -> tuple[float, ...]:
+    """两次看到的横带差多少：从左到右分成几段，每段平均每个像素差多少（0~255），差得多的排在前面。"""
     diff = np.abs(new - old)
-    return max(float(part.mean()) for part in np.array_split(diff, STRIP_PARTS, axis=1))
+    return tuple(sorted((float(part.mean()) for part in np.array_split(diff, STRIP_PARTS, axis=1)), reverse=True))
 
 
 def _merge(new: FoundItems, old: FoundItems | None, tolerance: float) -> FoundItems:
