@@ -164,6 +164,13 @@ def test_cards_still_needed_are_not_the_ones_sold(zh):
     assert played(zh, {**bought, "2-7": "Olaf"}, fought, {"2-6": "1"})["2-7"] == "Nasus 2 Sett 1"        # 又买过，说不准：当他卖了
 
 
+def test_one_card_of_the_right_price_beats_two_that_add_up(zh):
+    """2-6 先后多了 2、2、1、1 块：两张二费（璐璐以后又买过，说不准）、两张一费，不是把两张一费凑成一次 2 块。"""
+    bought = {"2-5": "Ashe Lulu Olaf Sett", "3-1": "Lulu"}
+    fought = {"2-5": "Olaf Nasus", "2-6": "Nasus", "2-7": "Nasus", "3-1": "Nasus", "3-2": "Lulu Nasus"}
+    assert played(zh, bought, fought, {"2-6": "2 2 1 1"})["2-7"] == "Nasus 1"
+
+
 def test_the_first_stage_only_guesses_who_left_the_board(zh):
     """1-3 卖的多半是打野怪白拿的（看不到得到它）：从场上下来的才猜，备战席上后面还要用的不猜。"""
     varus, ziggs = units("Varus Ziggs")

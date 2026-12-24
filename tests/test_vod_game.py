@@ -272,8 +272,8 @@ def test_a_card_sold_just_after_the_income(zh, table):
     log(38, gold=11)(40, stage="4-3", gold=17)(40.7, gold=19)(41.7, gold=20)(50, gold=24)
     assert _sold(log, zh, table, 80) == [(40.7, 2, True), (41.7, 1, False), (50, 4, False)]
     assert [r.gold_start for r in build(log.rows, zh, table, 80)[0].rounds] == [10, 17]      # 捡到的、卖牌的不算
-    log.team(70, "Nasus Varus")(71, gold=25)(76, gold=26)                                    # 打完时多的 1 块是打赢给的
-    assert _sold(log, zh, table, 80) == [(40.7, 2, True), (41.7, 1, False), (50, 4, False), (76, 1, False)]
+    log(69.4, gold=25).team(70, "Nasus Varus")(72, gold=26)                                  # 打完那一刻多的 1 块是打赢给的
+    assert _sold(log, zh, table, 80) == [(40.7, 2, True), (41.7, 1, False), (50, 4, False), (72, 1, False)]
 
 
 def test_gold_right_after_the_carousel(zh, table):

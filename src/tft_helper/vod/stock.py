@@ -318,5 +318,6 @@ def _sold(gold: int, copies: Mapping[str, int], snap: Snapshot, left: set[str], 
             doubt = 2 if unit in on else 0 if unit in left else 1 if unit not in later else 3
             pieces += [(doubt, sale_value(cost, stars), unit, 3 ** (stars - 1))] * max(0, spare)
     ways = [way for size in (1, 2, 3) for way in combinations(pieces, size) if sum(p[1] for p in way) == gold]
-    best = min(ways, key=lambda way: (sum(p[0] for p in way) + len(way) - 1, len(way), [p[2] for p in way]), default=())
+    # 一眼里卖了两张很少见：有一张价钱正好的，说不准的也比两张凑起来的可信
+    best = min(ways, key=lambda way: (sum(p[0] for p in way) + 3 * (len(way) - 1), len(way), [p[2] for p in way]), default=())
     return tuple((p[2], p[3]) for p in best)
