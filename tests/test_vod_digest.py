@@ -111,6 +111,18 @@ def test_a_carry_he_never_unlocked_is_not_the_better_route(zh, table, planner):
     assert D.hand_text(two, zh).endswith("｜烬 2")                    # 内瑟斯是二费，两张不写
 
 
+def test_summary_says_what_is_usual(zh, table, planner):
+    """每级哪回合升、定阵点上手里有什么，都取中位数；一局没看到的不算进去。"""
+    rows, end = played(zh, table)
+    d = D.digest(build(rows, zh, table, end)[0], zh, planner, "对局 1")
+    slow = replace(d, settled="5-1", tempo=D.Tempo((("2-5", 5), ("3-2", 6), ("4-1", 8))),
+                   points=tuple(replace(p, level=5, gold=None, health=70) for p in d.points[:1]))
+    said = D.summary([d, d, slow], zh, planner)
+    assert "升级（中位数）：2-5 升 5（1 局）、3-2 升 6（1 局）、4-1 升 7（1 局）、4-2 升 8" in said     # 一上来就是 6 级的，不知道哪回合升的
+    assert "  3-2 6 级 34 金 88 血，成装 0 件、散件 2 件，最后的阵容已经在走的 0/3 局" in said
+    assert "  4-2 8 级 50 金 76 血，成装 0 件、散件 2 件，最后的阵容已经在走的 2/2 局" in said
+
+
 def test_what_pointed_at_the_comp_he_ended_up_with(zh, planner):
     """不管阵容强弱，只看手里的装备、只看关键牌，他最后走的排第几：和别的差不多时平分机会，手里什么都没有时说不上来。"""
     def seen(comp, built=(), **copies):

@@ -140,6 +140,16 @@ class Tempo:
         """哪回合升到 level 级以上；没升到、没看到是空。"""
         return next((stage for stage, now in self.levels if now >= level), "")
 
+    @property
+    def rises(self) -> dict[int, str]:
+        """每级是哪回合升到的。第一次看到升级之前是几级不知道，跳过的不算。"""
+        out: dict[int, str] = {}
+        before = None
+        for stage, now in self.levels:
+            out |= dict.fromkeys(range(now if before is None else before + 1, now + 1), stage)
+            before = now
+        return out
+
 
 def tempo(game: Game) -> Tempo:
     levels: list[tuple[str, int]] = []
@@ -534,7 +544,7 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
         if len(other) > most:
             lines.append(f"  还有 {len(other) - most} 局没列")
 
-    lines += _leads(digests)
+    lines += _usual(digests) + _leads(digests)
     groups: dict[str, list[Digest]] = {}
     for d in digests:
         groups.setdefault(d.comp, []).append(d)
@@ -554,6 +564,26 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
         lines.append(f"没看清的地方多、先别拿来下结论的 {len(bad)} 局：" + "、".join(
             f"{d.label}（疑点 {len(d.doubts)} 处，{d.rounds} 回合里 {len(d.unsure)} 回合棋盘没把握）" for d in bad))
     return "\n".join(lines + cut)
+
+
+def _usual(digests: Sequence[Digest]) -> list[str]:
+    """平时的样子：每级中位哪回合升，到每个定阵点手里有什么、最后的阵容走起来了没有。"""
+    middle = lambda values: f"{median(got):g}" if (got := [v for v in values if v is not None]) else "?"  # noqa: E731
+    rises: dict[int, list[int]] = {}
+    for d in digests:
+        for level, stage in d.tempo.rises.items():
+            rises.setdefault(level, []).append(position(stage))
+    out = ["升级（中位数）：" + "、".join(
+        f"{stage_at(median_low(when))} 升 {level}" + (f"（{len(when)} 局）" if len(when) < len(digests) else "")
+        for level, when in sorted(rises.items()))] if rises else []
+    for stage in POINTS:
+        got = [(d, p) for d in digests for p in d.points if p.stage == stage]
+        if got:
+            on = sum(bool(d.settled) and position(d.settled) <= position(stage) for d, _ in got)
+            out.append(f"  {stage} {middle(p.level for _, p in got)} 级 {middle(p.gold for _, p in got)} 金 {middle(p.health for _, p in got)} 血，"
+                       f"成装 {middle(len(p.stock.built) for _, p in got)} 件、散件 {middle(len(p.stock.parts) for _, p in got)} 件，"
+                       f"最后的阵容已经在走的 {on}/{len(got)} 局")
+    return out
 
 
 def _leads(digests: Sequence[Digest]) -> list[str]:
