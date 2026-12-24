@@ -9,6 +9,8 @@ MetaTFT 改版时可能变。字段说明见 docs/METATFT-DATA.md。
 - api-hc.metatft.com/tft-comps-api/comp_details    单个阵容的详情（升级时间、前期过渡、各人口阵容……，约 300 KB）
 - api-hc.metatft.com/tft-stat-api/augments_tiers   海克斯强度榜（S/A/B/C）
 - api-hc.metatft.com/tft-comps-api/unit_items_processed  每个英雄常出的装备、每件装备谁用
+- api-hc.metatft.com/tft-stat-api/items_matches    每件装备的名次分布（算装备评级，约 14 KB）
+- api-hc.metatft.com/tft-stat-api/item_detail      一件装备在每个英雄身上的名次分布（算适配英雄，约 15 KB）
 - api-hc.metatft.com/tft-stat-api/patch            当前版本号
 - data.metatft.com/lookups/<赛季>_latest_<语言>.json  英雄、羁绊、装备、海克斯的名字和说明（约 1.3 MB）
 """
@@ -97,16 +99,17 @@ class MetaTftClient:
         return self.get(f"{API}/tft-comps-api/comps_data", {"queue": self.queue})
 
     def comps_stats(self, patch: str = "current") -> dict[str, Any]:
-        return self.get(
-            f"{API}/tft-comps-api/comps_stats",
-            {
-                "queue": self.queue,
-                "patch": patch,
-                "days": self.days,
-                "rank": self.ranks,
-                "permit_filter_adjustment": "true",
-            },
-        )
+        return self.get(f"{API}/tft-comps-api/comps_stats", self._stat_params(patch))
+
+    def _stat_params(self, patch: str) -> dict[str, Any]:
+        """名次统计的几个接口共用的筛选：排位、版本、最近几天、段位（样本太少时允许 MetaTFT 自己放宽）。"""
+        return {
+            "queue": self.queue,
+            "patch": patch,
+            "days": self.days,
+            "rank": self.ranks,
+            "permit_filter_adjustment": "true",
+        }
 
     def comp_augment_tiers(self, cluster_id: int) -> dict[str, Any]:
         return self.get(f"{API}/tft-comps-api/comp_augment_tiers", {"cluster_id": cluster_id})
@@ -119,6 +122,12 @@ class MetaTftClient:
 
     def unit_items(self) -> dict[str, Any]:
         return self.get(f"{API}/tft-comps-api/unit_items_processed")
+
+    def items_matches(self, patch: str = "current") -> dict[str, Any]:
+        return self.get(f"{API}/tft-stat-api/items_matches", self._stat_params(patch))
+
+    def item_detail(self, item_id: str, patch: str = "current") -> dict[str, Any]:
+        return self.get(f"{API}/tft-stat-api/item_detail", {**self._stat_params(patch), "itemName": item_id})
 
     def lookup(self, tft_set: str, lang: str = "zh_cn") -> dict[str, Any]:
         if lang not in LANGS:

@@ -93,6 +93,29 @@ def test_unit_item_aug(run):
     assert "强度榜 S" in out and "花式射手 德莱文(S)" in out
 
 
+def test_items_table(run, fake):
+    _, out, _ = run("items", "--kind", "神器")
+    lines = out.splitlines()
+    first = next(line for line in lines if line.startswith("S "))
+    assert "神器 巨型九头蛇" in first and "3.84" in first
+    assert lines[-1].startswith("D ") and "卢登的激荡" in lines[-1] and "成装" not in lines[-1]
+    _, out, _ = run("items", "--tier", "S", "-q", "正义", "--json")
+    rows = json.loads(out)
+    assert [(r["name"], r["kind"], r["tier"]) for r in rows] == [("光明版正义之手", "radiant", "S")]
+    run("items", "--rank", "王者")
+    asked = [r for r in fake.requests if r.url.path.endswith("items_matches")]
+    assert asked[-1].url.params["rank"] == "CHALLENGER"
+
+
+def test_item_shows_rating_and_fitting_champions(run, fake):
+    _, out, _ = run("item", "巨型九头蛇")
+    assert "【巨型九头蛇】神器 · 评级 S" in out
+    assert "卡莎 S（-1.50，33%）、艾希 S（" in out
+    # 没下载到适配英雄时，别的照样显示
+    code, out, err = run("item", "无尽之刃")
+    assert code == 0 and "评级 A" in out and "适配英雄（" not in out and "没下载到" in err
+
+
 def test_craft(run):
     _, out, _ = run("craft", "暴风大剑", "拳套", "拳套")
     assert "无尽之刃（暴风大剑+拳套）" in out and "窃贼手套" in out

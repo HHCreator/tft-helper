@@ -42,6 +42,7 @@ from tft_helper.settings import Settings
 from tft_helper.ui import render
 from tft_helper.ui.compview import CompView
 from tft_helper.ui.icons import IconCache
+from tft_helper.ui.itemtiers import ItemsTab, ItemTiersPage
 from tft_helper.ui.store import DataStore
 from tft_helper.ui.theme import DIM, STAR, STYLE, WARN, dim, span
 from tft_helper.ui.widgets import CopyCodeButton, ItemStrip, ItemTile, RankButton, UnitStrip, item_tooltip
@@ -940,9 +941,11 @@ class Overlay(QWidget):
         self.pages = QStackedWidget()
         self.comps_page = CompsPage(store, self.icons)
         self.items_page = ItemsPage(self.icons)
+        self.item_tiers = ItemTiersPage(store, self.icons)
+        self.items_tab = ItemsTab(self.items_page, self.item_tiers)
         self.augments_page = AugmentsPage()
         self.target_page = TargetPage(store, self.icons)
-        for page in (self.comps_page, self.items_page, self.augments_page, self.target_page):
+        for page in (self.comps_page, self.items_tab, self.augments_page, self.target_page):
             self.pages.addWidget(page)
         v.addWidget(self.pages, 1)
 
@@ -1068,7 +1071,7 @@ class Overlay(QWidget):
         self.store.accept(snap)
         self.refresh_button.setEnabled(True)
         self.subtitle.setText(f"{snap.set_name or snap.tft_set} · {snap.patch}")
-        for page in (self.comps_page, self.items_page, self.augments_page, self.target_page):
+        for page in (self.comps_page, self.items_page, self.item_tiers, self.augments_page, self.target_page):
             page.set_snapshot(snap)
         self.icons.retry_failed()
         self.icons.prefetch(sorted({u for c in snap.visible_comps() for u in c.units}))

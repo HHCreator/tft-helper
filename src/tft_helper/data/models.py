@@ -66,6 +66,7 @@ class Trait:
 
 
 ITEM_KINDS = ("component", "craftable", "emblem", "radiant", "artifact", "other")
+ITEM_KIND_LABELS = {"component": "散件", "craftable": "成装", "emblem": "纹章", "radiant": "光明装备", "artifact": "神器"}
 
 
 @dataclass(frozen=True)
@@ -221,6 +222,30 @@ class ItemStat:
     avg: float
     pick: float
     units: tuple[str, ...] = ()     # 最常带它的英雄
+
+
+@dataclass(frozen=True)
+class ItemRating:
+    """一件装备的评级（MetaTFT 网页“装备”榜的档位，算法见 ratings.py）。"""
+
+    item: str
+    tier: str
+    avg: float      # 带着它的平均名次
+    rate: float     # 出场率：多少比例的玩家最后带着它
+    count: int
+    score: float    # 越大越好，档位就是按它分的
+
+
+@dataclass(frozen=True)
+class ItemFit:
+    """一个英雄适不适合带某件装备（MetaTFT 网页装备页的“最佳携带者”）。"""
+
+    unit: str
+    tier: str
+    change: float   # 带上它以后平均名次变化多少，负数是变好
+    share: float    # 这件装备有多少比例在这个英雄身上
+    count: int
+    score: float
 
 
 @dataclass(frozen=True)

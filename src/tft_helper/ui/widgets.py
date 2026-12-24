@@ -25,7 +25,7 @@ from tft_helper import advisor
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.ui.icons import IconCache
-from tft_helper.ui.theme import DIM, FONT_FAMILIES, STAR, TEXT, cost_color, e
+from tft_helper.ui.theme import DIM, FONT_FAMILIES, STAR, TEXT, TIER_COLORS, cost_color, e
 
 LOCK_FILL = QColor("#2c3170")
 LOCK_RING = QColor("#9aa6ff")
@@ -104,6 +104,35 @@ def draw_portrait(p: QPainter, path: QPainterPath, rect: QRectF, icons: IconCach
     p.restore()
 
 
+def draw_tier(p: QPainter, rect: QRectF, tier: str) -> None:
+    """档位小方块：和海克斯、阵容榜的档位同一套颜色，深色的字。"""
+    path = QPainterPath()
+    path.addRoundedRect(rect, rect.height() * 0.2, rect.height() * 0.2)
+    p.save()
+    p.fillPath(path, QColor(TIER_COLORS.get(tier, DIM)))
+    p.setPen(QColor("#11151f"))
+    p.setFont(_font(rect.height() * 0.78, bold=True))
+    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, tier or "?")
+    p.restore()
+
+
+def draw_framed_portrait(p: QPainter, rect: QRectF, icons: IconCache, snap: Snapshot, unit_id: str, *,
+                         tier: str = "", radius: float = 4, border: float = 2) -> None:
+    """方头像，费用颜色的边框；tier 是右下角的档位小方块（适不适合带某件装备）。"""
+    path = QPainterPath()
+    path.addRoundedRect(rect, radius, radius)
+    draw_portrait(p, path, rect, icons, snap, unit_id)
+    p.save()
+    p.setPen(QPen(QColor(cost_color(snap.unit_cost(unit_id))), border))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    half = border / 2
+    p.drawRoundedRect(rect.adjusted(half, half, -half, -half), radius, radius)
+    p.restore()
+    if tier:
+        side = max(10.0, rect.height() * 0.42)
+        draw_tier(p, QRectF(rect.right() - side + 1, rect.bottom() - side + 1, side, side), tier)
+
+
 # ---------------------------------------------------------------------------
 # 一个英雄：头像（费用颜色的边框）+ 名字，★★★ 和解锁标记画在头像上
 # ---------------------------------------------------------------------------
@@ -113,15 +142,19 @@ class UnitTile(QWidget):
     WIDTH = 40
     STAR_PAD = 4     # 头像上方留给 ★ 的空间（★ 会压住头像上沿一点）
     NAME_PX = 10
+    HEIGHT = STAR_PAD + ICON + 3 + NAME_PX + 4
 
-    def __init__(self, icons: IconCache, snap: Snapshot, unit_id: str, *, star: int = 0, carry: bool = False) -> None:
+    def __init__(self, icons: IconCache, snap: Snapshot, unit_id: str, *, star: int = 0, carry: bool = False,
+                 tier: str = "") -> None:
+        """tier：头像右下角的档位（适不适合带某件装备）。"""
         super().__init__()
         self.icons = icons
         self.snap = snap
         self.unit_id = unit_id
         self.star = star
         self.carry = carry
-        self.setFixedSize(self.WIDTH, self.STAR_PAD + self.ICON + 3 + self.NAME_PX + 4)
+        self.tier = tier
+        self.setFixedSize(self.WIDTH, self.HEIGHT)
         self.setToolTip(unit_tooltip(snap, unit_id, star=star))
         icons.changed.connect(self._icons_changed)
 
@@ -139,12 +172,7 @@ class UnitTile(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         x = (self.width() - self.ICON) / 2
         rect = QRectF(x, self.STAR_PAD, self.ICON, self.ICON)
-        path = QPainterPath()
-        path.addRoundedRect(rect, 4, 4)
-        draw_portrait(p, path, rect, self.icons, self.snap, self.unit_id)
-        p.setPen(QPen(QColor(cost_color(self.snap.unit_cost(self.unit_id))), 2))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
+        draw_framed_portrait(p, rect, self.icons, self.snap, self.unit_id, tier=self.tier)
         if self.star >= 3:
             draw_stars(p, self.width() / 2, 0, 3, 8)
         if self.unlockable:
@@ -370,6 +398,32 @@ class UnitStrip(QWidget):
         return [t.unit_id for t in self.tiles]
 
 
+class PortraitRow(QWidget):
+    """一行小头像，没有名字（鼠标停上去看），比 UnitStrip 省地方。"""
+
+    def __init__(self, icons: IconCache, snap: Snapshot, units: Sequence[str], *, size: int = 20) -> None:
+        super().__init__()
+        self.icons = icons
+        self.snap = snap
+        self.units = tuple(units)
+        self.size = size
+        self.setFixedSize(max(1, len(self.units) * (size + 2) - 2), size)
+        self.setToolTip("、".join(snap.name(u) for u in self.units))
+        icons.changed.connect(self._icons_changed)
+
+    def _icons_changed(self) -> None:
+        self.update()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        for i, unit in enumerate(self.units):
+            rect = QRectF(i * (self.size + 2), 0, self.size, self.size)
+            draw_framed_portrait(p, rect, self.icons, self.snap, unit, radius=3, border=1.5)
+        p.end()
+
+
 # ---------------------------------------------------------------------------
 # 站位棋盘：4 排 × 7 格六边形，上面是第一排（靠近对手），和 MetaTFT 网页的站位图一样
 # ---------------------------------------------------------------------------
@@ -586,7 +640,7 @@ class RankButton(QPushButton):
     def __init__(self, ranks: str = rank_filter.DEFAULT_RANKS) -> None:
         super().__init__()
         self.setToolTip("名次统计用哪些段位的对局（和 MetaTFT 网页一样多选，默认铂金及以上）。\n"
-                        "只影响阵容榜的档位和平均名次；阵容详情、出装、站位 MetaTFT 不分段位。")
+                        "影响阵容榜的档位和平均名次、装备评级和适配英雄；阵容详情、出装、站位 MetaTFT 不分段位。")
         menu = StickyMenu(self)
         for label, lowest in self.PRESETS:
             action = menu.addAction(label)

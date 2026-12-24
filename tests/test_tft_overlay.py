@@ -22,7 +22,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, Qt  # noqa: E
 from PySide6.QtGui import QColor, QGuiApplication, QImage  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
-from tft_fake import fake, load, raw_data, snap  # noqa: E402,F401  （fake、snap 是 fixture）
+from tft_fake import HYDRA, fake, load, raw_data, snap  # noqa: E402,F401  （fake、snap 是 fixture）
 from tft_helper import advisor  # noqa: E402
 from tft_helper.data.snapshot import parse_comp_detail  # noqa: E402
 from tft_helper.settings import Settings  # noqa: E402
@@ -441,7 +441,12 @@ def test_store_loads_in_background_thread(qapp, fake):
     w.close()
 
 
-def test_changing_rank_downloads_only_comp_stats(qapp, fake):
+def test_changing_rank_downloads_only_the_place_stats(qapp, fake):
+    items = raw_data()["items_matches"]
+    for row in items["results"]:
+        if row["itemName"] == HYDRA:            # 在大师以上里巨型九头蛇变成最差
+            row["places"] = [0] * 7 + [sum(row["places"])]
+    fake.items_by_rank[MASTER_UP] = items
     stats = raw_data()["comps_stats"]
     for row in stats["results"]:
         if row["cluster"] == "431004":          # 在大师以上里锤石变成最差
@@ -453,13 +458,15 @@ def test_changing_rank_downloads_only_comp_stats(qapp, fake):
     w = Overlay(store, on_quit=lambda: None, settings=settings)
     store.refresh()
     assert wait_until(qapp, lambda: store.snapshot is not None)
+    assert store.snapshot.item_ratings[HYDRA].tier == "S"
     before = len(fake.requests)
     w.comps_page.rank_button._preset("MASTER")
     assert wait_until(qapp, lambda: store.snapshot.ranks == MASTER_UP)
-    paths = [r.url.path for r in fake.requests[before:]]
-    assert paths == ["/tft-comps-api/comps_stats"]
-    assert fake.requests[-1].url.params["rank"] == MASTER_UP
+    new = fake.requests[before:]
+    assert {r.url.path for r in new} == {"/tft-comps-api/comps_stats", "/tft-stat-api/items_matches"} and len(new) == 2
+    assert all(r.url.params["rank"] == MASTER_UP for r in new)
     assert [r.key for r in rows(w)][-1] == "431004"
+    assert store.snapshot.item_ratings[HYDRA].tier == "D"
     assert "大师以上" in w.status.text()
     assert settings.get("ranks") == MASTER_UP
     w.close()
