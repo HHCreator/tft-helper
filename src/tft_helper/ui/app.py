@@ -34,12 +34,13 @@ def app_icon() -> QIcon:
     return QIcon(pixmap)
 
 
-def instance_name() -> str:
+def instance_name(dev: bool = False) -> str:
+    """同一个名字只开一个小窗。开发者模式另用一个名字：公开版开着时也能打开它，不会只把公开版叫出来。"""
     try:
         user = getpass.getuser()
     except Exception:  # noqa: BLE001 — 取不到用户名时大家共用一个名字，只是多个用户同时开时互相叫出来
         user = "user"
-    return "tft-helper-" + hashlib.sha1(user.encode("utf-8")).hexdigest()[:10]
+    return ("tft-helper-dev-" if dev else "tft-helper-") + hashlib.sha1(user.encode("utf-8")).hexdigest()[:10]
 
 
 def notify_running_instance(name: str) -> bool:
@@ -80,7 +81,8 @@ def run(argv: list[str] | None = None) -> int:
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(True)
 
-    name = instance_name()
+    dev_class = load_dev(argv[1:])
+    name = instance_name(dev=dev_class is not None)
     if notify_running_instance(name):
         return 0
     server = QLocalServer()
@@ -93,7 +95,6 @@ def run(argv: list[str] | None = None) -> int:
     app.aboutToQuit.connect(icons.shutdown)
     window = Overlay(store, icons=icons, settings=settings)
     window.setWindowIcon(app_icon())
-    dev_class = load_dev(argv[1:])
     controller = Controller(window, dev=dev_class(window) if dev_class else None)
     app.aboutToQuit.connect(controller.shutdown)
     yield_to_game()   # 低优先级 + 效率模式：游戏要用 CPU 时先让游戏跑
