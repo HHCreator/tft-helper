@@ -428,13 +428,13 @@ class Planner:
         return Route(comp, level, comp.avg + cards + crowd, cards, crowd, items, states, ready)
 
     def fallbacks(self, advice: Advice, count: int = 2) -> list[Comp]:
-        """首选走不成时换谁：先从接得上手里装备的路里挑关键牌不重、定阵不更早的，没有再看 switch_to。"""
+        """首选走不成时换谁：先从接得上手里装备的路里挑关键牌不重、定阵不更早的，没有再看 switch_to（还没解锁、来不及的不算）。"""
         if advice.pick is None:
             return []
         comp, level = advice.pick.comp, advice.pick.level
         found = [r.comp for r in advice.routes
                  if r.comp is not comp and r.level >= level and self.overlap(comp, r.comp) < MAX_OVERLAP]
-        return (found or [c for _, c in self.switch_to(comp)])[:count]
+        return (found or [c for _, c in self.switch_to(comp) if c not in advice.sealed])[:count]
 
     def headline(self, advice: Advice, hand: Hand) -> str:
         """一两句话的结论。"""

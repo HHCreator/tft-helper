@@ -168,6 +168,7 @@ def test_a_carry_still_locked_when_its_round_comes_is_not_a_route(planner, name)
     now = hand(name, "无尽之刃", now=(4, 2))
     advice = planner.advise(replace(now, sealed=frozenset({name["锤石"]})))
     assert planner.advise(now).pick.comp.id == THRESH and THRESH not in names(advice) and [c.id for c in advice.sealed] == [THRESH]
+    assert THRESH not in [c.id for c in planner.fallbacks(replace(advice, pick=planner.advise(hand(name, "无尽之刃", now=(3, 5))).routes[-1]), 9)]
     early = planner.advise(replace(now, now=(3, 5), sealed=frozenset({name["锤石"]})))
     assert THRESH in names(early) and early.sealed == ()
     assert planner.slow(name["锤石"]) and not planner.slow("DA_Ashe19")
