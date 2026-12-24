@@ -378,6 +378,21 @@ def test_craft_link_opens_comp(window):
     assert "主宰 艾希" in window.comps_page.summary.text()
 
 
+def test_items_tab_switches_between_crafting_and_the_item_ratings(window, qapp, snap):
+    window.tab_buttons[1].click()
+    tab = window.items_tab
+    assert [b.text() for b in tab.buttons] == ["合装备", "装备榜"] and window.items_page.isVisible()
+    tab.buttons[1].click()
+    qapp.processEvents()
+    assert window.item_tiers.isVisible() and not window.items_page.isVisible()
+    assert len(window.item_tiers.shown_rows()) == len(snap.item_ratings)
+    window.tab_buttons[0].click()
+    window.tab_buttons[1].click()                 # 切走再切回来：还停在装备榜
+    assert window.item_tiers.isVisible()
+    tab.buttons[0].click()
+    assert window.items_page.isVisible()
+
+
 def test_augment_search(window, qapp):
     page = window.augments_page
     page.search.setText("金鳞")

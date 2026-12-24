@@ -110,7 +110,8 @@ class FoundItems:
 
 
 def detect_items(lines: Iterable[OcrLine], index: ItemIndex, band: Band, game_height: float) -> FoundItems | None:
-    """认出的一排装备。同一排认不出两件时返回 None。"""
+    """认出的一排装备。同一排认不出两件，或者这一排的字大多不在卡片该在的地方时返回 None。"""
+    lines = list(lines)
     # 每行字在哪张卡上：先按奇数张、偶数张分开，哪种对上的多就是哪种
     named: tuple[dict[float, tuple[ItemMatch, OcrLine]], ...] = ({}, {})
     others: tuple[dict[float, OcrLine], ...] = ({}, {})
@@ -135,7 +136,10 @@ def detect_items(lines: Iterable[OcrLine], index: ItemIndex, band: Band, game_he
     if len(cards) < MIN_ITEMS:
         return None
     # 整排居中：最左边有第几张，右边就也有。读到了字、对不上名字的也是一张卡
-    seen = [*cards, *(slot for slot, line in others[odd].items() if abs(line.cy - row) <= tolerance)]
+    seen = {*cards, *(slot for slot, line in others[odd].items() if abs(line.cy - row) <= tolerance)}
+    # 面板上这一排只有名字，都在卡片正中；商店五张卡的间距不一样，碰巧有两张对上时别的就对不上
+    if sum(abs(line.cy - row) <= tolerance for line in lines) - len(seen) > len(cards):
+        return None
     last = max(abs(slot) for slot in seen)
     slots = [-last + i for i in range(round(2 * last) + 1)]
     return FoundItems(same_kind(cards, index), tuple(s for s in slots if s not in cards), row)

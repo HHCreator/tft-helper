@@ -389,7 +389,7 @@ LIVE_HINT = "局内自动认出，只显示 MetaTFT 强度档"
 
 def live_augments_html(view: AugmentView) -> str:
     if not view.visible:
-        return p(dim("局内海克斯强度档：" + (view.note or "等游戏开始"), 10))
+        return p(dim("局内评级：" + (view.note or "等游戏开始"), 10))
     rows = [p(f"<b>{e(LIVE_TITLE)}</b>&nbsp; {dim(LIVE_HINT, 10)}")]
     for card in view.cards:
         aug = card.augment
