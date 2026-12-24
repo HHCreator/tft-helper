@@ -88,6 +88,14 @@ def test_only_the_same_game_is_joined(whole, change, same):
     assert T.join(a, b) == same and (same or (len(b.readings), a.more) == (before, []))
 
 
+def test_an_augment_seen_in_the_grass_does_not_keep_them_apart(whole):
+    """还没选海克斯时草地上认错的那个，不拿来和后一个文件里的比。"""
+    (first, at), rest = cut(*whole, 325.0)
+    first = sorted([*(r for r in first if r.kind != "augments"), Reading(0.0, "augments", [[], ["DA_X"]]),
+                    Reading(20.0, "augments", [["DA_ClearMind"]])], key=lambda r: r.t)
+    assert T.join(tape((first, at)), tape(rest, "P2.mp4"))
+
+
 def test_a_finished_game_is_not_continued(whole):
     rows, end = whole
     (first, at), rest = cut(rows, end, 325.0)

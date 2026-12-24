@@ -323,6 +323,35 @@ def test_augment_choice_remembers_rerolls_and_the_pick(game):
     assert round(pick.t1 - pick.t0) == 14
 
 
+def test_a_choice_closed_to_look_at_the_board_is_still_the_same_one():
+    """三选一可以收起来看棋盘，再打开还是同一次，换牌加在一起；锻造器一个接一个开的，是好几次。"""
+    show = lambda t, *cards, kind="augment": log(t, choice={"kind": kind, "cards": list(cards)})  # noqa: E731
+    log = Log()
+    show(10, "A", "B", "C"), show(12, "A", "D", "C")
+    log(20, choice=None)
+    show(24, "E", "D", "C"), show(30, "E", "D")(33, choice=None)          # 一打开就又换了一张；后来有一张没认出来
+    show(36, "E", "D", "C")(50, choice=None)
+    show(300, "C", "F", "G")(320, choice=None)                            # 下一次里碰巧有一张见过的
+    picks = choices(log.rows, 900)
+    assert [(p.t0, p.t1, p.last, p.rerolls) for p in picks] == [(10, 50, ("E", "D", "C"), 2), (300, 320, ("C", "F", "G"), 0)]
+
+    log = Log()
+    show(10, "Bow", "Rod", "Belt", kind="item")(14, choice=None)
+    show(15, "Bow", "Rod", "Belt", kind="item")(18, choice=None)
+    show(19, "Bow", "Rod", "Cloak", kind="item")(22, choice=None)
+    assert [(p.t0, p.t1) for p in choices(log.rows, 900)] == [(10, 18), (19, 22)]
+
+
+def test_an_augment_seen_in_the_grass_is_not_owned():
+    """还没选海克斯时草地上认出来一个，后来又有一次多认出一个：海克斯只会越来越多，和后面对不上的不算。"""
+    cards = {"kind": "augment", "cards": ["DA_BeltSmith1", "DA_ClearMind", "DA_TheTraitTree"]}
+    log = Log()(9, augments=[[], [], [], ["DA_AllThatShimmers"]])(60, choice=cards)(70, choice=None)(72, augments=[["DA_ClearMind"]])
+    log(200, augments=[[], ["DA_ClearMind"], ["DA_AllThatShimmers"]])(203, augments=[["DA_ClearMind"]])
+    log(300, augments=[["DA_ClearMind"], ["DA_BeltSmith1"]])
+    picks = choices(log.rows, 500)
+    assert match_picks(picks, log.rows, 500) == ("DA_ClearMind", "DA_BeltSmith1") and picks[0].picked == "DA_ClearMind"
+
+
 def test_it_says_so_when_the_board_has_more_units_than_it_found(zh, table):
     """羁绊栏说不出同一个英雄上了两个：人数对不上时写出来，不装作全认出来了。"""
     log = Log(zh, table)(0, stage="2-1", bar=True).shop(1, "Olaf Taric Vi - -").board(5, "Olaf Taric")

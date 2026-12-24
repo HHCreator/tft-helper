@@ -32,6 +32,7 @@ SETTLE = 0.5                  # 秒：从选海克斯、选秀回来，界面出
 TOO_SOON = 1.0                # 秒：刚发完钱就又多了一两块，人来不及卖牌，多半是捡到的（真实录像里捡钱隔 0.7 秒，卖牌隔 1 秒以上）
 COINS = 2                     # 捡钱是一枚一枚捡的：一眼里多的比这还多，不是捡到的
 SAME_MOMENT = 0.3             # 秒：商店变和金币变隔这么短，就是同一次买牌、搜牌
+PEEK = 60.0                   # 秒：三选一收起来看棋盘，看不了这么久；隔得更久又打开的是另一次
 PLANNING = 30.0               # 备战时间大约这么长
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
 SURE_AFTER = 2.0              # 秒：装备栏里没把握的图标，连着看到这么久才算
@@ -226,11 +227,20 @@ def steady(found: list[Span], real: Callable[[Any, Span], bool] | None = None) -
 
 
 def levels(readings: Iterable[Reading], end: float) -> list[Span]:
-    """等级的时间线。等级只升不降：留下前后说得通、加起来时间最长的那几段，夹在中间的是认错了。"""
-    found = spans(readings, "level", end)
+    """等级的时间线。"""
+    return _climbing(spans(readings, "level", end), end, lambda level: level)
+
+
+def owned_augments(readings: Iterable[Reading], end: float) -> list[Span]:
+    """自己已选的海克斯的时间线。还没选海克斯时，那个位置的草地偶尔也会认成一个。"""
+    return _climbing(spans(readings, "augments", end), end, len)
+
+
+def _climbing(found: Sequence[Span], end: float, size: Callable[[Any], int]) -> list[Span]:
+    """等级、海克斯的个数只增不减：留下前后说得通、加起来时间最长的那几段，夹在中间的是认错了。"""
     best: list[tuple[float, int]] = []          # 到这一段为止加起来多久，前面接的是哪一段（没有是 -1）
     for span in found:
-        k = max((k for k, s in enumerate(found[:len(best)]) if s.value <= span.value), key=lambda k: best[k][0], default=-1)
+        k = max((k for k, s in enumerate(found[:len(best)]) if size(s.value) <= size(span.value)), key=lambda k: best[k][0], default=-1)
         best.append((span.seconds + (best[k][0] if k >= 0 else 0.0), k))
     out: list[Span] = []
     k = max(range(len(found)), key=lambda k: best[k][0], default=-1)
@@ -597,22 +607,32 @@ def emblem_traits(snap: Snapshot) -> dict[str, str]:
 # ---- 三选一 ------------------------------------------------------------------
 
 
+def _goes_on(pick: AugmentPick, kind: str, cards: Sequence[str], t: float) -> bool:
+    """三选一收起来看了眼棋盘，又打开的，还是刚才那一次。
+
+    海克斯可能一打开就换掉一两张，有一张一样就算；锻造器会一个接一个地开，要件件都一样（没认出来的不管）。"""
+    if pick.kind != kind or t - pick.t1 > PEEK:
+        return False
+    same = len({*pick.last} & {*cards})
+    return same >= (1 if kind == "augment" else min(len(pick.last), len(cards)))
+
+
 def choices(readings: Sequence[Reading], end: float) -> list[AugmentPick]:
     out: list[AugmentPick] = []
-    current: AugmentPick | None = None
+    shut = True
     slots: list[list[str]] = []
     found = [Span(r.t, 0, r.value) for r in readings if r.kind == "choice"]
     for i, span in enumerate(found):
         t1 = found[i + 1].t0 if i + 1 < len(found) else end
         value = span.value
         if not value:
-            current = None
+            shut = True
             continue
         cards = value["cards"]
-        if current is None or current.kind != value["kind"]:
+        if not out or out[-1].kind != value["kind"] or shut and not _goes_on(out[-1], value["kind"], cards, span.t0):
             slots = [[] for _ in range(max(3, len(cards)))]
-            current = AugmentPick(value["kind"], span.t0, t1, ())
-            out.append(current)
+            out.append(AugmentPick(value["kind"], span.t0, t1, ()))
+        current, shut = out[-1], False
         if len(cards) == len(slots):
             for slot, card in zip(slots, cards):
                 if not slot or slot[-1] != card:
@@ -630,7 +650,7 @@ def choices(readings: Sequence[Reading], end: float) -> list[AugmentPick]:
 
 def match_picks(picks: list[AugmentPick], readings: Sequence[Reading], end: float) -> tuple[str, ...]:
     """每次选了哪张：之后棋盘边上多出来的那个图标，和最后三张里对得上的那张。返回最后拥有的海克斯。"""
-    owned = spans(readings, "augments", end)
+    owned = owned_augments(readings, end)
     rounds = [p for p in picks if p.kind == "augment"]
     for i, pick in enumerate(rounds):
         until = rounds[i + 1].t0 if i + 1 < len(rounds) else end + 1
