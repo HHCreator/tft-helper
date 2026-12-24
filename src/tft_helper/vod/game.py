@@ -30,6 +30,7 @@ SAME_MOMENT = 0.3             # 秒：商店变和金币变隔这么短，就是
 PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
 PUT_BACK = 8.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过（实测拖着看最长 7 秒）
+WON = 2.5                     # 秒：伤害统计弹出来的前后这么久里多了 1 块，是打赢给的
 TEAM_LAG = 5.0                # 伤害统计在打完时弹出、最多 5 秒，偶尔拖到下一回合开头：这么多秒里看到的还是上一回合的
 MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就不拿来推棋盘
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
@@ -429,12 +430,15 @@ def income(found: Sequence[Gain], stage: str, t0: float, seen: float | None) -> 
     return best if best and (best.gold >= LEAST_PAY or position(stage) < position("2-2")) else None
 
 
-def sales(found: Sequence[Gain], paid: Sequence[tuple[float, float | None, Gain | None]], bar: Sequence[Span]) -> list[Sale]:
-    """金币自己多了几次：卖了牌，也可能是捡到了钱。发的钱、刚从三选一回来时的变化不算。
+def sales(found: Sequence[Gain], paid: Sequence[tuple[float, float | None, Gain | None]], bar: Sequence[Span],
+          fights: Sequence[float]) -> list[Sale]:
+    """金币自己多了几次：卖了牌，也可能是捡到了钱。发的钱、打赢给的 1 块、刚从三选一回来时的变化不算。
 
-    paid：每回合 (开始, 看得到界面的时候, 发的钱)。"""
+    paid：每回合 (开始, 看得到界面的时候, 发的钱)；fights：每回合什么时候打完。"""
     out = []
     for g in found:
+        if g.gold == 1 and any(abs(g.t - t) <= WON for t in fights):
+            continue
         if any(g is pay for _, _, pay in paid) or any(abs(g.t - b.t0) <= SETTLE for b in bar if b.value):
             continue
         start, seen, pay = next((x for x in paid if x[0] - REFRESH_BEFORE <= g.t <= (x[1] or x[0]) + PAID_AFTER), (math.inf, None, None))
@@ -709,7 +713,8 @@ def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]
 
 def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float) -> Game:
     level, health, traits, bar = (spans(readings, k, end) for k in ("level", "health", "traits", "bar"))
-    fought = [fighters(found, table.units) for found in teams(readings, timeline)]
+    after_fight = teams(readings, timeline)
+    fought = [fighters(found, table.units) for found in after_fight]
     items = benches(readings, end)
     results = [r.value for r in readings if r.kind == "result"]
     last = results[-1] if results else {}
@@ -719,7 +724,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     gold = purse(readings, events, cost, end)
     more = gains(gold, events, cost)
     paid = [(s.t0, seen := seen_from(s.t0, t1, bar), income(more, s.value, s.t0, seen)) for s, t1 in zip(timeline, [*starts[1:], end])]
-    sold = sales(more, paid, bar)
+    sold = sales(more, paid, bar, [found[0].t for found in after_fight if found])
     used = item_events(readings, snap, end)
     emblems = emblem_traits(snap)
     rounds: list[Round] = []
