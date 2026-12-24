@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -151,3 +152,4 @@ def test_half_games_are_listed_but_not_counted(folder, capsys):
     assert cli.main([str(folder), "--summary"]) == 0
     said = capsys.readouterr().out
     assert "1 局，平均第 2.00" in said and "只录到半局、没算进去的 1 局：P10（" in said
+    assert [g["half"] for g in json.loads((folder / "汇总.json").read_text(encoding="utf-8"))] == [True, False]

@@ -22,7 +22,7 @@ def story(game: Game, stage: str, readings: Sequence[Reading], snap: Snapshot) -
     if r is None:
         return f"{stage}：没有这一回合"
     mine = [x for x in readings if game.t0 - 1 <= x.t < game.t1]
-    events = [*_levels(r, mine, game.t1), *_picks(game, r, snap), *_items(r, snap), *_shops(game, r, mine, snap), *_sales(game, r, snap)]
+    events = [*_levels(r, mine, game.t1), *_picks(game, r, snap), *_items(r, snap), *_shops(game, r, snap), *_sales(game, r, snap)]
     money = "" if r.gold_start is None else f"{r.gold_start} 金"
     head = f"{stage}（{clock(r.t0)} 起 {round(r.t1 - r.t0)} 秒）" + " ".join(
         x for x in (f"{r.level_start} 级" if r.level_start else "", money, f"{r.health} 血" if r.health is not None else "") if x)
@@ -54,9 +54,8 @@ def _items(r: Round, snap: Snapshot) -> list[tuple[float, str]]:
     return [(t, f"{words[kind]} {'、'.join(names)}") for (t, kind), names in grouped.items()]
 
 
-def _shops(game: Game, r: Round, readings: Sequence[Reading], snap: Snapshot) -> list[tuple[float, str]]:
+def _shops(game: Game, r: Round, snap: Snapshot) -> list[tuple[float, str]]:
     """每批商店一行：里面有谁、买了谁、买完剩多少钱。"""
-    gold = spans(readings, "gold", game.t1)
     out = []
     for k, offer in enumerate(r.offers):
         t, until = offer.t, r.offers[k + 1].t if k + 1 < len(r.offers) else r.t1
@@ -65,7 +64,7 @@ def _shops(game: Game, r: Round, readings: Sequence[Reading], snap: Snapshot) ->
         mine = [e for e in r.bought if (t < e.t <= until if e.guessed else t <= e.t < until) or (k == 0 and e.t <= t)]
         bought = [snap.short_name(e.unit) + ("（按金币推的）" if e.guessed else "") for e in mine]
         rolled = k + 1 < len(r.offers) and r.offers[k + 1].kind == "roll"
-        left = _before_roll(gold, until) if rolled else at(gold, until - SOON)
+        left = _before_roll(game.gold, until) if rolled else at(game.gold, until - SOON)
         if offer.kind == "still" and not bought:
             continue
         word = {"roll": "搜牌", "refresh": "自动刷新", "still": "商店"}[offer.kind]

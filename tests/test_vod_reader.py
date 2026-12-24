@@ -195,6 +195,16 @@ def test_dimmed_screen_is_not_read(en, reader, screen):
     assert reader.hud.bar_visible(lit) and reader.hud.shop_costs(lit) == (3, 3, 4, 1, 0)      # 带高亮的卡照样认得出几费
 
 
+def test_a_card_being_dragged_is_known_by_its_name(en, reader, screen):
+    """按住一张带高亮的三费牌往外拖，整张暗一半，名字条像一费的颜色：名字一字不差，就信名字。"""
+    image = Painter(en)(replace(screen, shop=(*units("KSante Draven Yone Taric"), ""), lit=(0,))).copy()
+    x = round(H.SHOP_X0)
+    image[860:, x:x + round(H.CARD_W)] = image[860:, x:x + round(H.CARD_W)] // 2
+    frame = Frame(image)
+    costs = reader.hud.shop_costs(frame)
+    assert costs == (1, 3, 4, 1, 0) and reader.shop_names(frame, costs) == [*units("KSante Draven Yone Taric"), ""]
+
+
 @pytest.mark.parametrize("place", [1, 2, 3, 6, 8])
 def test_final_place_and_final_board(en, reader, screen, place):
     paint = Painter(en)

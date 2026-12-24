@@ -541,7 +541,7 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
     comp = lambda i: {"id": i, "name": snap.comp(i).name} if i and snap.comp(i) else None  # noqa: E731
     return {
         "label": d.label, "place": d.place, "comp": comp(d.comp), "hits": d.hits, "size": d.size, "settled": d.settled,
-        "last": d.last, "augments": [{"id": a, "name": snap.name(a)} for a in d.augments],
+        "first": d.first, "last": d.last, "half": d.half, "augments": [{"id": a, "name": snap.name(a)} for a in d.augments],
         "turns": [{
             "stage": t.stage, "level": t.level, "gold": t.gold, "health": t.health, "before": comp(t.before), "after": comp(t.after),
             "entered": [snap.name(u) for u in t.entered], "left": [snap.name(u) for u in t.left], "why": why_text(t, snap),

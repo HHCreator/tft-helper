@@ -7,6 +7,7 @@ import json
 import pytest
 
 from vod_fake import en, item, table, trait_panel, unit, units, zh  # noqa: F401 — zh / en / table 是 fixture
+from tft_helper.vod.detail import story
 from tft_helper.vod.game import (
     AugmentPick,
     ShopEvent,
@@ -222,7 +223,7 @@ def test_gold_is_read_when_the_choice_is_over(zh, table):
     log = Log(zh, table)(0, stage="3-1", bar=True, gold=50, level=6)(40, stage="3-2", bar=False)(50, bar=True)(50.5, gold=48)(53, gold=55)
     log(80, stage="3-3", gold=60)(83, gold=61)(90, gold=20)
     rounds = build(log.rows, zh, table, 120)[0].rounds
-    assert [r.gold_start for r in rounds] == [50, 48, 61]
+    assert [r.gold_start for r in rounds] == [50, 48, 60]
 
 
 def test_shop_batches_and_cards_sold(zh, table):
@@ -266,16 +267,24 @@ def test_a_roll_already_paid_is_not_added_to_the_next_sale(zh, table):
 
 
 def test_a_card_sold_just_after_the_income(zh, table):
-    """回合开头几秒里最多的那一笔是发的钱，在它前面的是上一回合赢的，在它后面又多的可能是手快卖了牌。"""
+    """回合开头几秒里最多的那一笔是发的钱，在它前面的是上一回合赢的。刚发完一秒以内又多的是捡到的，再往后是手快卖了牌。"""
     log = Log(zh, table)(0, stage="4-2", bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 10)
-    log(38, gold=11)(40, stage="4-3", gold=17)(42, gold=18)(50, gold=22)
-    assert _sold(log, zh, table, 80) == [(42, 1, True), (50, 4, False)]
-    assert [r.gold_start for r in build(log.rows, zh, table, 80)[0].rounds] == [10, 17]      # 卖牌多出来的不算
-    # 选秀时发的钱看不到：回来以后只多了 3 块，不够一回合发的，是卖牌
-    log = Log(zh, table)(0, stage="4-4", bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 2)(10, bar=False)(37, bar=True, gold=14)
-    log(40, stage="4-5")(41, gold=17)
-    assert _sold(log, zh, table, 80) == [(41, 3, True)]
-    assert build(log.rows, zh, table, 80)[0].rounds[1].gold_start == 14
+    log(38, gold=11)(40, stage="4-3", gold=17)(40.7, gold=19)(41.7, gold=20)(50, gold=24)
+    assert _sold(log, zh, table, 80) == [(40.7, 2, True), (41.7, 1, False), (50, 4, False)]
+    assert [r.gold_start for r in build(log.rows, zh, table, 80)[0].rounds] == [10, 17]      # 捡到的、卖牌的不算
+
+
+def test_gold_right_after_the_carousel(zh, table):
+    """选秀时发的钱，回来的那一刻才看到。搜牌的同时捡到钱，一笔都不多加。选秀那回合没看到过金币，就是不知道。"""
+    log = Log(zh, table)(0, stage="4-3", bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 8)(38, bar=False)(40, stage="4-4")
+    log(79.9, bar=True, gold=13)(80, stage="4-5").shop(80, "Galio Kayn KSante Taric Ziggs")(80.7, gold=14)(81.1, gold=17)(82.3, gold=18)
+    log.shop(82.4, "Lux Sett Annie Olaf Kayn", 17)(82.5, gold=18)(90, gold=21)
+    assert _sold(log, zh, table, 120) == [
+        (80.7, 1, True), (81.1, 3, False), (82.3, 1, False), (82.4, 1, False), (82.5, 1, False), (90, 3, False)]
+    (game,) = build(log.rows, zh, table, 120)
+    assert [r.gold_start for r in game.rounds] == [8, None, 13]
+    first = next(line for line in story(game, "4-5", log.rows, zh).splitlines() if "刷新" in line)
+    assert first.endswith("｜剩 18 金")
 
 
 def test_a_board_without_traits_is_taken_from_the_faces(zh, table):

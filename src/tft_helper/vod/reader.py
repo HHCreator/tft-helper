@@ -81,7 +81,7 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 3                   # 认法变了就加一：以前认过的录像可以用 --again 重认
+VERSION = 4                   # 认法变了就加一：以前认过的录像可以用 --again 重认
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 MAX_EXTRA_UNITS = 4           # 人口最多比等级多几个（海克斯、金铲铲冠冕给的）
 OWN_HEALTH_HEIGHT = 14        # 自己的血量字比别人的大：1080p 上 16~17 像素，别人的最多 11
@@ -247,6 +247,9 @@ class HudReader:
         for k, (text, _) in zip(ask, texts):
             cost = costs[k]
             match = self.names.units.match(text, self.names.by_cost.get(cost) if cost else None)
+            exact = self.names.units.match(text)
+            if exact and exact.score == 1.0 and (match is None or match.score < 1.0):
+                match = exact           # 按住牌往外拖时整张变暗，颜色会看成别的费用：名字一字不差，信名字
             out[k] = match.id if match and (cost or match.score >= 0.85) else None
         return out
 

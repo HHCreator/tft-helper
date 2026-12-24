@@ -156,12 +156,23 @@ def test_gold_right_after_the_income_is_a_sale_only_when_someone_left(zh):
     assert left("Olaf Nasus") == ("Nasus Olaf", 0)
 
 
-def test_early_rounds_do_not_guess_cards_used_later(zh):
-    """1-3 卖的多半是打野怪白拿的（看不到得到它），别猜成买来以后一直在用的齐格斯。"""
-    bought, fought = {"2-5": "Ziggs Taric"}, {"2-6": "Ziggs", "2-7": "Ziggs"}
-    assert played(zh, bought, fought, {"2-5": "1"})["2-6"] == "Ziggs 1"            # 后来没用过的塔里克
-    rounds = [Round("1-3", 0, 40), Round("1-4", 40, 80)]
-    rounds[0].bought, rounds[0].sales = [ShopEvent(5, "buy", units("Ziggs")[0])], [Sale(29, 1)]
-    rounds[1].fought = {units("Ziggs")[0]: 1}
+def test_cards_still_needed_are_not_the_ones_sold(zh):
+    """后面没再买过就又上了场的，手里一定还留着一张：3-1 多的 1 块不是卖了奥拉夫。有两张的可以卖一张。"""
+    bought, fought = {"2-5": "Olaf Nasus Nasus"}, {"2-5": "Olaf Nasus", "2-6": "Sett", "3-1": "Nasus Olaf"}
+    assert played(zh, bought, fought, {"2-6": "1"})["2-7"] == "Nasus 2 Olaf 1 Sett 1"
+    assert played(zh, bought, fought, {"2-6": "2"})["2-7"] == "Nasus 1 Olaf 1 Sett 1"
+    assert played(zh, {**bought, "2-7": "Olaf"}, fought, {"2-6": "1"})["2-7"] == "Nasus 2 Sett 1"        # 又买过，说不准：当他卖了
+
+
+def test_the_first_stage_only_guesses_who_left_the_board(zh):
+    """1-3 卖的多半是打野怪白拿的（看不到得到它）：从场上下来的才猜，备战席上后面还要用的不猜。"""
+    varus, ziggs = units("Varus Ziggs")
+    rounds = [Round("1-2", 0, 30), Round("1-3", 30, 60), Round("1-4", 60, 90), Round("2-1", 90, 150), Round("2-2", 150, 200)]
+    rounds[0].board = BoardGuess((varus,), {varus: 1.0})
+    rounds[1].bought, rounds[1].board = [ShopEvent(43, "buy", ziggs)], BoardGuess(units("Lux"), {})
+    rounds[1].sales = [Sale(35, 1), Sale(58, 1)]
+    rounds[3].bought = [ShopEvent(140, "buy", ziggs), ShopEvent(145, "buy", varus)]
+    rounds[4].fought = {ziggs: 1, varus: 1}
     copies, sold = hands(Game(rounds), zh)
-    assert list(copies[1].values()) == [1] and sold[0][1] == ()
+    assert [gone for _, gone in sold] == [((varus, 1),), ()]
+    assert copies[2].get(ziggs) == 1 and varus not in copies[2]

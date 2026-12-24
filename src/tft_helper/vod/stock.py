@@ -264,17 +264,17 @@ def hands(game: Game, snap: Snapshot) -> tuple[list[dict[str, int]], list[tuple[
             if not isinstance(event, Sale):
                 copies[event.unit] += 1
                 continue
-            if event.early:                 # 可能是发的钱分几次到：别的卖牌都对完了，还有下场的对得上才算
+            if event.early:                 # 多半是捡到的：别的卖牌都对完了，还有下场的对得上才算
                 early.append(event)
                 continue
-            gone = _sold(event.gold, copies, snap, down, set(now), later)
-            if r.key[0] == 1 and any(u in later for u, _ in gone):
-                gone = ()                   # 打野怪白拿的英雄看不到，前几回合卖的多半是它们，别猜后面还在用的
+            gone = _sold(event.gold, copies, snap, down, {*now, *_kept(rounds, k, event.t)}, later)
+            if r.key[0] == 1 and any(u in later and u not in down for u, _ in gone):
+                gone = ()                   # 打野怪白拿的英雄看不到，第一阶段卖的多半是它们，别猜备战席上后面还要用的
             sold.append((event, gone))
             for u, n in gone:
                 copies[u] -= n
         for event in early:
-            gone = _sold(event.gold, copies, snap, down, set(now), later)
+            gone = _sold(event.gold, copies, snap, down, {*now, *_kept(rounds, k, event.t)}, later)
             if len(gone) == 1 and gone[0][0] in down:
                 sold.append((event, gone))
                 copies[gone[0][0]] -= gone[0][1]
@@ -282,6 +282,18 @@ def hands(game: Game, snap: Snapshot) -> tuple[list[dict[str, int]], list[tuple[
             copies[u] = max(copies[u], 3 ** (r.fought.get(u, 1) - 1))
         board = now
     return out, sold
+
+
+def _kept(rounds: Sequence[Round], k: int, t: float) -> set[str]:
+    """第 k 回合 t 那一刻以后，没再买过就又上了场的：手里一定还留着。"""
+    out: set[str] = set()
+    known = {e.unit for e in rounds[k].bought if e.t > t}          # 又买过的说不准
+    for r in rounds[k + 1:]:
+        known |= {e.unit for e in r.bought}
+        played = {*(r.board.units if r.board else ()), *r.fought}
+        out |= played - known
+        known |= played
+    return out
 
 
 def _stars(rounds: Sequence[Round], unit: str, k: int) -> int:
@@ -296,13 +308,14 @@ def _stars(rounds: Sequence[Round], unit: str, k: int) -> int:
 
 
 def _sold(gold: int, copies: Mapping[str, int], snap: Snapshot, left: set[str], on: set[str], later: set[str]) -> tuple[tuple[str, int], ...]:
-    """卖的是哪几张：[(英雄, 几张)]。left：这回合从场上下来的；on：打的时候在场上的；later：以后还上场或者还买的。对不上价钱是空。"""
+    """卖的是哪几张：[(英雄, 几张)]。left：这回合从场上下来的；on：打的时候在场上、或者后面还要上场的，得留一张；
+    later：以后还上场或者还买的。对不上价钱是空。"""
     pieces = []
     for unit, n in copies.items():
         cost = snap.unit_cost(unit)
         for stars, count in ((2, n // 3), (1, n % 3)):
-            spare = count - (unit in on and (stars == 2 or n < 3))          # 场上那张没卖
-            doubt = 0 if unit in left else 2 if unit in on else 1 if unit not in later else 3
+            spare = count - (unit in on and (stars == 2 or n < 3))          # 留下的那张没卖
+            doubt = 2 if unit in on else 0 if unit in left else 1 if unit not in later else 3
             pieces += [(doubt, sale_value(cost, stars), unit, 3 ** (stars - 1))] * max(0, spare)
     ways = [way for size in (1, 2, 3) for way in combinations(pieces, size) if sum(p[1] for p in way) == gold]
     best = min(ways, key=lambda way: (sum(p[0] for p in way) + len(way) - 1, len(way), [p[2] for p in way]), default=())
