@@ -22,7 +22,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, Qt  # noqa: E
 from PySide6.QtGui import QColor, QGuiApplication, QImage  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
-from tft_fake import fake, load, raw_data, snap  # noqa: E402,F401  （fake、snap 是 fixture）
+from tft_fake import HYDRA, fake, load, raw_data, snap  # noqa: E402,F401  （fake、snap 是 fixture）
 from tft_helper import advisor  # noqa: E402
 from tft_helper.data.snapshot import parse_comp_detail  # noqa: E402
 from tft_helper.settings import Settings  # noqa: E402
@@ -378,6 +378,21 @@ def test_craft_link_opens_comp(window):
     assert "主宰 艾希" in window.comps_page.summary.text()
 
 
+def test_items_tab_switches_between_crafting_and_the_item_ratings(window, qapp, snap):
+    window.tab_buttons[1].click()
+    tab = window.items_tab
+    assert [b.text() for b in tab.buttons] == ["合装备", "装备榜"] and window.items_page.isVisible()
+    tab.buttons[1].click()
+    qapp.processEvents()
+    assert window.item_tiers.isVisible() and not window.items_page.isVisible()
+    assert len(window.item_tiers.shown_rows()) == len(snap.item_ratings)
+    window.tab_buttons[0].click()
+    window.tab_buttons[1].click()                 # 切走再切回来：还停在装备榜
+    assert window.item_tiers.isVisible()
+    tab.buttons[0].click()
+    assert window.items_page.isVisible()
+
+
 def test_augment_search(window, qapp):
     page = window.augments_page
     page.search.setText("金鳞")
@@ -441,7 +456,12 @@ def test_store_loads_in_background_thread(qapp, fake):
     w.close()
 
 
-def test_changing_rank_downloads_only_comp_stats(qapp, fake):
+def test_changing_rank_downloads_only_the_place_stats(qapp, fake):
+    items = raw_data()["items_matches"]
+    for row in items["results"]:
+        if row["itemName"] == HYDRA:            # 在大师以上里巨型九头蛇变成最差
+            row["places"] = [0] * 7 + [sum(row["places"])]
+    fake.items_by_rank[MASTER_UP] = items
     stats = raw_data()["comps_stats"]
     for row in stats["results"]:
         if row["cluster"] == "431004":          # 在大师以上里锤石变成最差
@@ -453,13 +473,15 @@ def test_changing_rank_downloads_only_comp_stats(qapp, fake):
     w = Overlay(store, on_quit=lambda: None, settings=settings)
     store.refresh()
     assert wait_until(qapp, lambda: store.snapshot is not None)
+    assert store.snapshot.item_ratings[HYDRA].tier == "S"
     before = len(fake.requests)
     w.comps_page.rank_button._preset("MASTER")
     assert wait_until(qapp, lambda: store.snapshot.ranks == MASTER_UP)
-    paths = [r.url.path for r in fake.requests[before:]]
-    assert paths == ["/tft-comps-api/comps_stats"]
-    assert fake.requests[-1].url.params["rank"] == MASTER_UP
+    new = fake.requests[before:]
+    assert {r.url.path for r in new} == {"/tft-comps-api/comps_stats", "/tft-stat-api/items_matches"} and len(new) == 2
+    assert all(r.url.params["rank"] == MASTER_UP for r in new)
     assert [r.key for r in rows(w)][-1] == "431004"
+    assert store.snapshot.item_ratings[HYDRA].tier == "D"
     assert "大师以上" in w.status.text()
     assert settings.get("ranks") == MASTER_UP
     w.close()

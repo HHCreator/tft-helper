@@ -22,8 +22,8 @@ import time
 from dataclasses import dataclass
 from typing import Iterable, Protocol
 
+import numpy as np
 from PIL import Image
-
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +140,15 @@ def is_blank(image: Image.Image) -> bool:
     if image.width == 0 or image.height == 0:
         return True
     return image.convert("L").getextrema()[1] <= BLANK_MAX
+
+
+def thumbnail(image: Image.Image, box: tuple[int, int, int, int], size: tuple[int, int]) -> np.ndarray:
+    """图里的一块缩成很小的黑白图：两次截图里的同一块变没变，比这个很便宜。"""
+    x0, y0, x1, y1 = box
+    if x1 <= x0 or y1 <= y0:
+        return np.zeros((size[1], size[0]), dtype=np.float32)
+    small = image.crop(box).convert("L").resize(size, Image.BILINEAR)
+    return np.asarray(small, dtype=np.float32)
 
 
 # ---------------------------------------------------------------------------

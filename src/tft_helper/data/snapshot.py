@@ -26,6 +26,7 @@ from tft_helper.data.models import (
     Item,
     ItemCarrier,
     ItemHolder,
+    ItemRating,
     ItemStat,
     Trait,
     Unit,
@@ -35,6 +36,7 @@ from tft_helper.data.models import (
     pretty_id,
 )
 from tft_helper.data.ranks import DEFAULT_RANKS
+from tft_helper.data.ratings import rate_items
 from tft_helper.data.text import plain_text, strip_markup
 
 # 选取率低于这个的阵容默认不列（MetaTFT 网页默认也藏起冷门阵容；0.2% 时数量和网页差不多）
@@ -70,6 +72,8 @@ class Snapshot:
     augment_tiers: dict[str, list[str]] = field(default_factory=dict)   # "S" → [海克斯 id]
     unit_stats: dict[str, UnitStat] = field(default_factory=dict)
     item_stats: dict[str, ItemStat] = field(default_factory=dict)
+    item_ratings: dict[str, ItemRating] = field(default_factory=dict)   # 装备评级，好的在前（算法见 ratings.py）
+    en_names: dict[str, str] = field(default_factory=dict)          # 装备、海克斯的英文名（英文客户端的局内识别用）
     warnings: list[str] = field(default_factory=list)               # 可选数据没下载到时的说明
     fetched_at: float = 0.0
     ranks: str = DEFAULT_RANKS       # 名次统计用的段位（请求的）
@@ -390,9 +394,20 @@ def ranks_used(comps_stats: dict[str, Any], requested: str) -> str:
     return ""
 
 
+def parse_en_names(lookup: dict[str, Any] | None) -> dict[str, str]:
+    """英文的名字说明 → 装备、海克斯的英文名。"""
+    out: dict[str, str] = {}
+    for key in ("items", "armory_items", "augments"):
+        for raw in (lookup or {}).get(key) or []:
+            api, name = raw.get("apiName"), strip_markup(raw.get("name"))
+            if api and name:
+                out.setdefault(api, name)
+    return out
+
+
 def build_snapshot(raw: dict[str, Any], lang: str = "zh_cn") -> Snapshot:
-    """raw 的键：lookup、comps_data、comps_stats（必需）；comp_augment_tiers、augment_tiers、unit_items、patch、
-    ranks（可选，名次统计用的段位，默认铂金及以上）。"""
+    """raw 的键：lookup、comps_data、comps_stats（必需）；comp_augment_tiers、augment_tiers、unit_items、items_matches、
+    patch、lookup_en（英文名字）、ranks（可选，名次统计用的段位，默认铂金及以上）。"""
     lookup = raw["lookup"]
     units, traits, items, augments = parse_lookup(lookup)
     names = _names(augments, items, units, traits)
@@ -422,6 +437,8 @@ def build_snapshot(raw: dict[str, Any], lang: str = "zh_cn") -> Snapshot:
         augment_tiers=tiers,
         unit_stats=unit_stats,
         item_stats=item_stats,
+        item_ratings=rate_items(raw.get("items_matches"), items),
+        en_names=parse_en_names(raw.get("lookup_en")),
         warnings=list(raw.get("warnings") or []),
         fetched_at=time.time(),
         ranks=ranks,
@@ -430,13 +447,15 @@ def build_snapshot(raw: dict[str, Any], lang: str = "zh_cn") -> Snapshot:
 
 
 def restat(snap: Snapshot, comps_data: dict[str, Any], comps_stats: dict[str, Any],
-           comp_augments: dict[str, Any] | None, ranks: str) -> Snapshot:
-    """换了段位：只用新的名次统计重算阵容（档位、平均名次、选取率），其余数据照旧。"""
+           comp_augments: dict[str, Any] | None, ranks: str, items_matches: dict[str, Any] | None = None) -> Snapshot:
+    """换了段位：只用新的名次统计重算阵容（档位、平均名次、选取率）和装备评级，其余数据照旧。
+    items_matches 是 None（没下载到）时，装备评级还是原来段位的。"""
     names = _names(snap.augments, snap.items, snap.units, snap.traits)
     comps, total = parse_comps(comps_data, comps_stats, comp_augments, snap.units, snap.traits, names)
+    ratings = rate_items(items_matches, snap.items) if items_matches is not None else snap.item_ratings
     return dataclasses.replace(
         snap, comps=comps, total_boards=total, ranks=ranks, ranks_used=ranks_used(comps_stats, ranks),
-        fetched_at=time.time(),
+        item_ratings=ratings, fetched_at=time.time(),
     )
 
 
@@ -445,8 +464,9 @@ def load_snapshot(client: MetaTftClient, lang: str = "zh_cn") -> Snapshot:
     return build_snapshot(load_raw(client, lang), lang)
 
 
-def load_raw(client: MetaTftClient, lang: str = "zh_cn") -> dict[str, Any]:
-    """并行下载 build_snapshot() 要的原始数据。名次统计按 client.ranks 的段位。"""
+def load_raw(client: MetaTftClient, lang: str = "zh_cn", *, en_names: bool = False) -> dict[str, Any]:
+    """并行下载 build_snapshot() 要的原始数据。名次统计按 client.ranks 的段位。
+    en_names=True 时多下载一份英文的名字说明（压缩后约 150 KB）：玩英文客户端时局内识别要用。"""
     warnings: list[str] = []
     with ThreadPoolExecutor(max_workers=5) as pool:
         f_data = pool.submit(client.comps_data)
@@ -454,6 +474,7 @@ def load_raw(client: MetaTftClient, lang: str = "zh_cn") -> dict[str, Any]:
         optional = {
             "augment_tiers": pool.submit(client.augment_tiers),
             "unit_items": pool.submit(client.unit_items),
+            "items_matches": pool.submit(client.items_matches),
             "patch": pool.submit(client.patch),
         }
         comps_data = f_data.result()
@@ -465,6 +486,8 @@ def load_raw(client: MetaTftClient, lang: str = "zh_cn") -> dict[str, Any]:
         f_lookup = pool.submit(client.lookup, tft_set, lang)
         if cluster_id:
             optional["comp_augment_tiers"] = pool.submit(client.comp_augment_tiers, int(cluster_id))
+        if en_names and lang != "en_us":
+            optional["lookup_en"] = pool.submit(client.lookup, tft_set, "en_us")
         raw: dict[str, Any] = {"comps_data": comps_data, "comps_stats": f_stats.result(), "lookup": f_lookup.result()}
         for key, future in optional.items():
             try:

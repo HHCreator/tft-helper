@@ -6,8 +6,8 @@ import httpx
 import pytest
 
 from tft_helper.data.metatft import MetaTftClient, MetaTftError
-from tft_helper.data.snapshot import load_snapshot
-from tft_fake import fake  # noqa: F401  （fixture）
+from tft_helper.data.snapshot import build_snapshot, load_raw, load_snapshot
+from tft_fake import HYDRA, fake  # noqa: F401  （fake 是 fixture）
 
 
 def test_requests_carry_metatft_origin_and_filters(fake):
@@ -42,6 +42,28 @@ def test_load_snapshot_downloads_everything(fake):
     assert "/tft-comps-api/comp_augment_tiers" in paths
     cluster = next(r for r in fake.requests if r.url.path == "/tft-comps-api/comp_augment_tiers")
     assert cluster.url.params["cluster_id"] == "431"
+
+
+def test_english_names_are_downloaded_only_when_asked(fake):
+    path = "/lookups/TFTSet19_latest_en_us.json"
+    with fake.client() as client:
+        assert load_snapshot(client).en_names == {}
+        assert path not in {r.url.path for r in fake.requests}
+        raw = load_raw(client, en_names=True)
+    snap = build_snapshot(raw)
+    assert snap.en_names[HYDRA] == "Titanic Hydra" and snap.name(HYDRA) == "巨型九头蛇"
+    assert snap.en_names["DA_Expedition"] and raw["warnings"] == []
+
+
+def test_item_stats_use_the_same_filters_as_comps(fake):
+    with fake.client(ranks="CHALLENGER") as client:
+        client.items_matches()
+        client.item_detail(HYDRA)
+    ratings, detail = (r.url for r in fake.requests)
+    assert ratings.path == "/tft-stat-api/items_matches" and detail.path == "/tft-stat-api/item_detail"
+    assert detail.params["itemName"] == HYDRA
+    for params in (ratings.params, detail.params):
+        assert (params["rank"], params["queue"], params["days"], params["patch"]) == ("CHALLENGER", "1100", "3", "current")
 
 
 def test_optional_failures_become_warnings(fake):

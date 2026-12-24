@@ -2,7 +2,7 @@
 
 在没有界面的环境里（GitHub Actions）检查 exe 里该带的东西都带上了：图标、界面能建出来、
 英雄头像用的 PNG 能读、联网用的 httpx 在、卸载脚本在、开发者功能和录像识别没打包进来、
-找游戏窗口用的系统函数能用、文字识别模型能加载并认出一行中文海克斯名称。
+找游戏窗口用的系统函数能用、文字识别模型能加载并认出中文的海克斯名称和装备名称。
 不联网，不写任何文件（除非设置了 TFT_HELPER_SELFTEST_REPORT，把结果写到那个文件里方便 CI 查看）。
 返回 0 表示通过。
 """
@@ -108,13 +108,14 @@ def _check_windows(report: list[str]) -> None:
 
 
 def _check_ocr(report: list[str]) -> None:
-    """局内认海克斯用的截图和文字识别：模型要能加载，并认出一张画着中文海克斯名称的图。"""
+    """局内认海克斯、装备用的截图和文字识别：模型要能加载，并认出画着中文海克斯名称、装备名称的图。"""
     import time
 
     from PIL import Image, ImageDraw, ImageFont
 
-    from tft_helper.data.models import Augment
+    from tft_helper.data.models import Augment, Item
     from tft_helper.vision.augments import AugmentIndex, detect_cards
+    from tft_helper.vision.items import SPACING, ItemIndex, detect_items, item_band
     from tft_helper.vision.ocr import create_engine, release_engine
     from tft_helper.vision.screen import Rect, make_grabber
 
@@ -132,8 +133,8 @@ def _check_ocr(report: list[str]) -> None:
     started = time.monotonic()
     engine = create_engine()
     report.append(f"文字识别：加载 {time.monotonic() - started:.1f} 秒")
-    font = _cjk_font(ImageFont)
-    if font is None:
+    font, small = _cjk_font(ImageFont, 40), _cjk_font(ImageFont, 18)
+    if font is None or small is None:
         report.append("文字识别：这台机器没有中文字体，跳过识别测试图")
         release_engine(engine)
         return
@@ -142,19 +143,31 @@ def _check_ocr(report: list[str]) -> None:
     draw = ImageDraw.Draw(image)
     for i, name in enumerate(names):
         draw.text((120 + 400 * i, 40), name, font=font, fill=(240, 230, 210))
+    # 选装备时面板上写名字的那一条，大小和 1920×1080 的游戏里一样
+    items = ("无尽之刃", "饮血剑", "光明版蓝霸符")
+    band = item_band(1920, 1080)
+    strip = Image.new("RGB", (band.width, band.height), (31, 45, 60))
+    draw = ImageDraw.Draw(strip)
+    for i, name in enumerate(items):
+        draw.text((band.width / 2 + (i - 1) * SPACING * 1080, band.height / 2), name, font=small, fill=(238, 232, 216), anchor="mm")
     started = time.monotonic()
-    lines = engine.recognize(image)
+    lines, item_lines = engine.recognize(image), engine.recognize(strip)
     release_engine(engine)
-    text = " ".join(line.text for line in lines)
+    text = " ".join(line.text for line in [*lines, *item_lines])
     report.append(f"识别测试图：{text!r}，{time.monotonic() - started:.2f} 秒")
     index = AugmentIndex([Augment(f"a{i}", name, tier="A") for i, name in enumerate(names)])
     cards = detect_cards(lines, index, 1080)
     if [c.match.augment.name for c in cards] != list(names):
         raise RuntimeError("文字识别没认出测试图里的海克斯名称")
     report.append("认海克斯：测试图里的两张都认出来了")
+    item_index = ItemIndex([Item(f"i{i}", name, "craftable") for i, name in enumerate(items)])
+    found = detect_items(item_lines, item_index, band, 1080)
+    if found is None or [m.item.name for m in found.cards.values()] != list(items):
+        raise RuntimeError("文字识别没认出测试图里的装备名称")
+    report.append("认装备：测试图里的三件都认出来了")
 
 
-def _cjk_font(image_font):
+def _cjk_font(image_font, size: int):
     """Windows 自带的中文字体（微软雅黑、黑体），别的系统试几个常见的。"""
     windir = os.environ.get("WINDIR") or r"C:\Windows"
     candidates = [os.path.join(windir, "Fonts", name) for name in ("msyh.ttc", "msyh.ttf", "simhei.ttf", "simsun.ttc")]
@@ -163,7 +176,7 @@ def _cjk_font(image_font):
     for path in candidates:
         if os.path.exists(path):
             try:
-                return image_font.truetype(path, 40)
+                return image_font.truetype(path, size)
             except OSError:
                 continue
     return None

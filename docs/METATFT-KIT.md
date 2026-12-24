@@ -44,7 +44,8 @@ Windows `%LOCALAPPDATA%\tft-helper\kit-cache`）。加 `--fresh` 重新下载。
 | `comp 锤石` / `comp 431004` / `comp #2` | 一个阵容：数据、升级节奏说明、阵容、羁绊（数字=这一档要几个人）、**阵容代码**、要解锁的英雄和条件、主 C 出装、常出装备、推荐海克斯 |
 | `comp 锤石 --detail` | 再下载详情：每级在哪个阶段升、**每级平均搜牌次数**、最后停在几级、前期过渡（带回合胜率）、各等级成型阵容（每级前三套，带阵容代码）、**站位**（每排谁站第几格）、**装备优先级**（出场率 = 平均每局几件、谁在带）、**优先给谁带装备**（带满 3 件的比例、常带的装备、整套出装的出场率和平均名次）、三星率 |
 | `unit 烬` | 英雄：费用、羁绊、定位、要不要解锁（条件）、上场平均名次、常出装备、出现在哪些阵容 |
-| `item 无尽之刃` / `item 暴风大剑` | 装备：合成、说明、平均名次、谁带、哪些阵容要；散件列出能合成什么 |
+| `item 无尽之刃` / `item 暴风大剑` | 装备：**评级**、**适配英雄**（档位、带上它平均名次变多少、这件装备有多少在他身上）、合成、说明、谁带、哪些阵容要；散件列出能合成什么 |
+| `items [--kind 神器] [--tier S] [-q 光明]` | 装备榜：成装、神器、光明装备、纹章的评级、平均名次、出场率、谁常带。档位和网页一样（算法见 `tft_helper/data/ratings.py`） |
 | `craft 暴风大剑 拳套 拳套 [--built 莫雷洛秘典 狂徒铠甲] [--comp 锤石]` | 这些散件（和已经合好的装备）能合成什么、推荐哪些阵容，每个阵容现在合什么、哪些散件留着、剩下的合什么过渡装；`--comp` 再看指定阵容（小窗“装备”页同样的算法，见 [TFT-HELPER.md](TFT-HELPER.md#装备页怎么推荐阵容)） |
 | `augs [--tier S] [--rarity 金] [-q 金币]` | 海克斯强度榜（MetaTFT 人工整理） |
 | `aug 闪若金鳞` | 海克斯：品质、档位、说明、推荐它的阵容 |
@@ -55,7 +56,7 @@ Windows `%LOCALAPPDATA%\tft-helper\kit-cache`）。加 `--fresh` 重新下载。
 
 通用参数：`--json` 输出 JSON，`--top N`，`--lang en_us` 英文名字，`--fresh`，
 `--rank` 段位（默认 `铂金+`，和网页默认一样；也可以写 `钻石+`、`大师以上`、`全部`、`王者,宗师`、`MASTER,GRANDMASTER`）。
-段位只影响阵容统计（平均名次、前四、选取率、档位），见下面“段位”。
+段位只影响阵容统计（平均名次、前四、选取率、档位）和装备评级、适配英雄，见下面“段位”。
 
 ## 和别的网站核对
 
@@ -130,6 +131,8 @@ $ python tools/mtft.py check
 | `.../comp_details?comp=431004&cluster_id=431`（`comp_details`） | 单个阵容约 300 KB：`levels` 每级在哪个阶段升、`final_levels`、`early_options`（4~7 级过渡阵容，`win` 回合胜率）、`options`（各等级成型阵容，网页每级显示 `score` 前三套）、`builds`（整套出装）、`unit_stats`（上场率、星级分布、带几件装备）、`itemNames`（装备出场率和谁在带）、`rerolls`、`positioning`（这几个见下）、`counters` 等 |
 | `.../unit_items_processed`（`unit_items`） | `units`：每个英雄的平均名次、选取率、常出装备；`itemNames`：每件装备的平均名次和最常带它的英雄 |
 | `api-hc.metatft.com/tft-stat-api/augments_tiers`（`augment_tiers`） | 海克斯强度榜 `content.content.tierList`（label + id 列表）。原始数据里还有整理者的账号信息，程序不保留 |
+| `.../tft-stat-api/items_matches?queue=1100&patch=current&days=3&rank=…`（`items_matches`） | 每件装备的名次分布 `results[].places`（第 1~8 名各几盘）和总盘数 `games[0].count`，约 14 KB。网页装备榜的档位不在里面，是网页自己算的（`tft_helper/data/ratings.py` 用同样的算法） |
+| `.../tft-stat-api/item_detail?itemName=DA_InfinityEdge&…`（`item_detail`，加 `--item 无尽之刃`） | 一件装备在每个英雄身上的名次分布 `units`，和这些英雄不管带什么的名次分布 `units_overall`：适配英雄（网页的“最佳携带者”）从这里算，约 16 KB |
 | `.../tft-stat-api/patch`（`patch`） | 当前版本 `19.2` + `b` |
 | `data.metatft.com/lookups/TFTSet19_latest_zh_cn.json`（`lookup`） | 英雄（费用、羁绊、定位、`stats.range` 射程、`code` 阵容代码里的编号、`unlock` 解锁条件）、羁绊（各档人数 `effects[].minUnits`）、装备（`composition` 合成用的散件）、海克斯（品质 `rarity`、说明）的中文名字。说明里的数值是 `<TFTCurveTable row="…"/>`，按同一条目的 `curveValues` 换成数字（`tft_helper/data/text.py`）。也有 `en_us` |
 | `cdn.metatft.com/cdn-cgi/image/width=64,height=64,format=png/https://cdn.metatft.com/file/metatft/champions/da_thresh19.png` | 英雄头像（apiName 小写；64×64 约 4 KB，去掉前面的 `cdn-cgi/image/...` 是 128×128 原图约 23 KB）。网页用的是 `width=48` |
@@ -144,9 +147,10 @@ id 都是 MetaTFT 的 apiName：英雄 `DA_Thresh19`，羁绊 `DA_Virtuosos19`�
 ### 段位
 
 网页的段位筛选是一排勾选框（Unknown、Iron … Challenger），默认勾铂金以上，请求里是按字母排的
-`rank=CHALLENGER,DIAMOND,EMERALD,GRANDMASTER,MASTER,PLATINUM`。2026-12-20 试过：**只有 `comps_stats` 认 `rank`**，
+`rank=CHALLENGER,DIAMOND,EMERALD,GRANDMASTER,MASTER,PLATINUM`。2026-12-20 试过：阵容的接口里 **只有 `comps_stats` 认 `rank`**，
 `comps_data`、`comp_details`、`comp_augment_tiers`、`unit_items_processed`、`augments_tiers` 带不带 `rank` 返回的都一样，
-网页展开阵容时也只请求 `comp_details?comp=…&cluster_id=…`。所以换段位只用重新下载 `comps_stats`（几 KB）。
+网页展开阵容时也只请求 `comp_details?comp=…&cluster_id=…`。装备的 `items_matches`、`item_detail` 也认 `rank`（2026-12-24 试过）。
+所以换段位只用重新下载 `comps_stats` 和 `items_matches`（几 KB）。
 选的段位样本太少时服务器会自动放宽（`permit_filter_adjustment=true`），返回里的 `filter_adjustment.override_applied`、`new_rank_filter` 说明实际用了哪些段位。
 
 ### 每级搜牌、站位

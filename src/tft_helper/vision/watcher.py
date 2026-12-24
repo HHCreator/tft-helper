@@ -1,8 +1,8 @@
-"""对局中：截屏认出海克斯三选一界面上的卡，配上 MetaTFT 的强度档。不依赖 Qt，方便测试。
+"""对局中：截屏认出海克斯三选一界面上的卡、选装备面板上的几件装备，配上 MetaTFT 的档位。不依赖 Qt，方便测试。
 
-只显示强度档（S / A / B …），不显示胜率、平均名次：Riot 对第三方软件的规定
+只显示档位（S / A / B …），不显示胜率、平均名次：Riot 对第三方软件的规定
 （https://support-developer.riotgames.com/hc/en-us/articles/22698732381587-Teamfight-Tactics）
-不允许在局内给海克斯显示胜率、平均名次。
+不允许在局内给海克斯显示胜率、平均名次。装备也一样只给档位，加上哪些英雄适合带它（对谁都一样，不看玩家自己的局面）。
 
 文字识别一次要零点一到零点几秒，比较耗 CPU，所以控制节奏：
 - 没找到游戏窗口、游戏不在前台（切出去了）时不截图；
@@ -11,6 +11,7 @@
   才重新识别，没变就沿用上次的结果，最多 REFRESH_S 秒强制重新识别一次；
 - 一张卡都认不出时，上一次的结果再显示 HOLD_S 秒（偶尔一帧没认出来时强度档不闪）。
 - 截到的画面全黑（游戏用全屏时常见）时不识别，提示改成窗口化；游戏窗口太小（低于 MIN_GAME_HEIGHT）时也不识别，提示放大。
+选装备的面板在屏幕底部，另外盯着（items.py 的 ItemPanel），那一条画面变了才识别。
 云顶之弈 2026 年 11 月起有自己的客户端（见 screen.py），找到的就是云顶之弈。以前在英雄联盟的游戏窗口里玩时，
 大乱斗、匹配也是同一个窗口，所以那种窗口每隔 MODE_CHECK_S 秒问一下游戏自己的只读接口（Live Client Data API）
 现在是什么模式，不是云顶之弈不识别；问不到时照常识别。
@@ -22,7 +23,7 @@ from __future__ import annotations
 import logging
 import platform
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
@@ -41,6 +42,7 @@ from tft_helper.vision.augments import (
     title_band,
     unscale_lines,
 )
+from tft_helper.vision.items import NOTHING, ItemIndex, ItemPanel, ItemPick, item_band
 from tft_helper.vision.ocr import OcrEngine, OcrLine, OcrUnavailable, create_engine, release_engine
 from tft_helper.vision.screen import (
     CLIENT_TFT,
@@ -52,11 +54,15 @@ from tft_helper.vision.screen import (
     is_blank,
     is_related,
     make_grabber,
+    thumbnail,
 )
 from tft_helper.vision.screen import diagnose as diagnose_windows
 
 logger = logging.getLogger(__name__)
 
+# 两次看画面之间隔多久：有卡片在屏幕上时快一点（刷新了一张、选完了能马上跟上）。真正的文字识别没这么频繁，见下面几个
+POLL_S = 0.5
+POLL_SHOWING_S = 0.35
 IDLE_OCR_S = 2.0
 REFRESH_S = 3.0
 HOLD_S = 0.6
@@ -76,10 +82,10 @@ TFT_MODE = "TFT"
 NOTE_NO_WINDOW = "没找到云顶之弈的游戏窗口（开着游戏才会识别）"
 NOTE_BACKGROUND = "游戏不在前台，暂停识别"
 NOTE_BLANK = "截到的游戏画面是全黑的（游戏用“全屏”时常见）：请在游戏设置里改成“窗口化”"
-NOTE_TOO_SMALL = "游戏窗口太小（{height} 像素高），认不出海克斯：把游戏窗口放大一些"
+NOTE_TOO_SMALL = "游戏窗口太小（{height} 像素高），认不出海克斯和装备：把游戏窗口放大一些"
 NOTE_NOT_TFT = "现在不是云顶之弈的对局，不识别"
 NOTE_NO_DATA = "还没下载到海克斯数据"
-NOTE_LOOKING = "对局中：海克斯三选一出现时会自动认出来"
+NOTE_LOOKING = "对局中：海克斯三选一、选装备出现时会自动认出来"
 
 
 def live_game_mode() -> str | None:
@@ -115,18 +121,16 @@ class AugmentView:
     cards: tuple[SeenCard, ...] = ()
     missing: tuple[Rect, ...] = ()   # 推算出有卡、但没认出来的标题位置（屏幕物理像素）
     note: str = ""
+    pick: ItemPick = NOTHING         # 正在选的几件装备
 
     @property
     def visible(self) -> bool:
         return bool(self.cards) and self.game is not None
 
-
-def thumbnail(image: Image.Image, box: tuple[int, int, int, int]) -> np.ndarray:
-    x0, y0, x1, y1 = box
-    if x1 <= x0 or y1 <= y0:
-        return np.zeros((THUMB[1], THUMB[0]), dtype=np.float32)
-    small = image.crop(box).convert("L").resize(THUMB, Image.BILINEAR)
-    return np.asarray(small, dtype=np.float32)
+    @property
+    def next_poll(self) -> float:
+        """隔几秒再看下一眼。"""
+        return POLL_SHOWING_S if self.cards or self.pick else POLL_S
 
 
 def title_box(cx: float, line_y: float, line_h: float, half_width: float, size: tuple[int, int]) -> tuple[int, int, int, int]:
@@ -142,6 +146,7 @@ class AugmentWatcher:
         self,
         index: Callable[[], AugmentIndex | None],
         *,
+        items: Callable[[], ItemIndex | None] = lambda: None,
         find_window: Callable[[], GameWindow | None] = find_game_window,
         make_grabber: Callable[[], ScreenGrabber] = make_grabber,
         make_engine: Callable[[], OcrEngine] = create_engine,
@@ -149,6 +154,7 @@ class AugmentWatcher:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._index = index
+        self._item_index = items
         self._find_window = find_window
         self._make_grabber = make_grabber
         self._make_engine = make_engine
@@ -168,6 +174,7 @@ class AugmentWatcher:
         self.ocr_count = 0                        # 一共识别了几次（测试和诊断用）
         self.last_lines: tuple[OcrLine, ...] = ()  # 最近一次识别读到的文字（坐标相对横带），诊断用
         self.last_band: Rect | None = None         # 最近一次识别的横带在屏幕上的位置
+        self.items = ItemPanel()                  # 选装备的面板
 
     # ---- 准备 -----------------------------------------------------------
 
@@ -210,19 +217,19 @@ class AugmentWatcher:
                 self._gone_at = now
             elif now - self._gone_at >= RELEASE_S:
                 self._release()
-            self._forget()
+            self._forget_all()
             self._mode_at = float("-inf")   # 下一局重新问模式
             return AugmentView(note=NOTE_NO_WINDOW)
         self._gone_at = None
         game = window.rect
         if not window.foreground:
-            self._forget()
+            self._forget_all()
             return AugmentView(game=game, note=NOTE_BACKGROUND)
         if not self._is_tft(window, now):
-            self._forget()
+            self._forget_all()
             return AugmentView(game=game, note=NOTE_NOT_TFT)
         if game.height < MIN_GAME_HEIGHT:
-            self._forget()
+            self._forget_all()
             return AugmentView(game=game, note=NOTE_TOO_SMALL.format(height=game.height))
         index = self._index()
         if index is None or not len(index):
@@ -231,6 +238,26 @@ class AugmentWatcher:
         if engine is None:
             return AugmentView(game=game, note=f"文字识别不可用：{self._engine_error}")
 
+        before = self.items.pick
+        pick = self._poll_items(game, now, engine)
+        if pick and pick is not before:   # 刚认出来的马上显示，海克斯那条下次再看
+            return AugmentView(game=game, note=NOTE_LOOKING, pick=pick) if self._last is None else replace(self._last, pick=pick)
+        view = self._poll_augments(game, now, index, engine)
+        return replace(view, pick=pick) if pick else view
+
+    def _poll_items(self, game: Rect, now: float, engine: OcrEngine) -> ItemPick:
+        index = self._item_index()
+        if index is None or not len(index):
+            return NOTHING
+        try:
+            return self.items.poll(game, now, index, lambda rect: self._ensure_grabber().grab(rect),
+                                   lambda image: self._read(engine, image, game.height))
+        except Exception:  # noqa: BLE001 — 截图失败（比如锁屏）：看海克斯那条时会再试、写出原因
+            self._close_grabber()
+            self.items.forget()
+            return NOTHING
+
+    def _poll_augments(self, game: Rect, now: float, index: AugmentIndex, engine: OcrEngine) -> AugmentView:
         showing = self._last is not None and self._last.game == game
         if not showing and now - self._last_ocr_at < IDLE_OCR_S:
             return self._idle if (self._idle and self._idle.game == game) else AugmentView(game=game, note=NOTE_LOOKING)
@@ -255,14 +282,7 @@ class AugmentWatcher:
             if now - self._last_ocr_at < MIN_OCR_GAP_S:
                 return self._last
 
-        scale = ocr_scale(game.height)
-        big = image if scale == 1.0 else image.resize((round(image.width * scale), round(image.height * scale)),
-                                                      Image.BICUBIC)
-        try:
-            lines = unscale_lines(engine.recognize(big), scale)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("文字识别出错：%s", exc)
-            lines = []
+        lines = self._read(engine, image, game.height)
         self._last_ocr_at = now
         self.ocr_count += 1
         self.last_lines = tuple(lines)
@@ -278,6 +298,17 @@ class AugmentWatcher:
         self._forget()
         self._idle = AugmentView(game=game, note=NOTE_LOOKING)
         return self._idle
+
+    def _read(self, engine: OcrEngine, image: Image.Image, game_height: int) -> list[OcrLine]:
+        """认字，坐标是 image 里的像素。画面小时先放大；出错时当作什么都没读到。"""
+        scale = ocr_scale(game_height)
+        big = image if scale == 1.0 else image.resize((round(image.width * scale), round(image.height * scale)),
+                                                      Image.BICUBIC)
+        try:
+            return unscale_lines(engine.recognize(big), scale)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("文字识别出错：%s", exc)
+            return []
 
     def _view(self, game: Rect, band: Rect, cards: list[DetectedCard], slots: list[Slot]) -> AugmentView:
         seen = tuple(
@@ -299,12 +330,12 @@ class AugmentWatcher:
         prints = []
         for c in cards:
             box = title_box(c.line.cx, c.line.y, c.line.h, max(c.line.w * 0.6, size[1] * 0.2), size)
-            prints.append((box, thumbnail(image, box)))
+            prints.append((box, thumbnail(image, box, THUMB)))
         y = min(c.line.y for c in cards)
         h = max(c.line.h for c in cards)
         for s in slots:
             box = title_box(s.cx, y, h, s.spacing * 0.35, size)
-            prints.append((box, thumbnail(image, box)))
+            prints.append((box, thumbnail(image, box, THUMB)))
         self._prints = prints
         self._last = view
         self._last_at = now
@@ -312,13 +343,17 @@ class AugmentWatcher:
 
     def _titles_changed(self, image: Image.Image) -> bool:
         for box, before in self._prints:
-            if float(np.abs(thumbnail(image, box) - before).mean()) > TITLE_CHANGE:
+            if float(np.abs(thumbnail(image, box, THUMB) - before).mean()) > TITLE_CHANGE:
                 return True
         return False
 
     def _forget(self) -> None:
         self._last = None
         self._prints = []
+
+    def _forget_all(self) -> None:
+        self._forget()
+        self.items.forget()
 
     # ---- 收尾 -----------------------------------------------------------
 
@@ -339,7 +374,7 @@ class AugmentWatcher:
         self._close_grabber()
 
     def close(self) -> None:
-        self._forget()
+        self._forget_all()
         self._release()
 
 
@@ -395,11 +430,13 @@ def save_capture(folder: Path, watcher: AugmentWatcher | None, *,
     if window is not None:
         g = window.rect
         band = title_band(g.width, g.height)
+        strip = item_band(g.width, g.height)
         lines += [
             f"游戏窗口（{_client_name(window.client)}）：进程 {window.exe or '（不知道）'}，窗口类 {window.class_name!r}，"
             f"标题 {window.title!r}",
             f"游戏画面：{g.width}×{g.height}，左上角 ({g.left}, {g.top})，前台：{window.foreground}",
             f"识别的横带（相对游戏画面）：左 {band.left} 上 {band.top} 宽 {band.width} 高 {band.height}",
+            f"选装备的横带（相对游戏画面）：左 {strip.left} 上 {strip.top} 宽 {strip.width} 高 {strip.height}",
         ]
     else:
         lines.append(f"游戏窗口：没找到。截的是整个屏幕：{rect.width}×{rect.height}，左上角 ({rect.left}, {rect.top})")
@@ -407,12 +444,15 @@ def save_capture(folder: Path, watcher: AugmentWatcher | None, *,
     if view is not None:
         lines.append("这时认出的卡：" + ("、".join(f"{c.augment.name}（{c.augment.tier or '无'}档，相似度 {c.score}）"
                                             for c in view.cards) or "没有") + (f"；{view.note}" if view.note else ""))
+        lines.append("这时认出的装备：" + ("、".join(f"{s.item.name}（相似度 {s.score}）" for s in view.pick.items) or "没有"))
     if watcher is not None:
         if watcher.engine_error:
             lines.append("文字识别不可用：" + watcher.engine_error)
-        lines.append(f"一共识别了 {watcher.ocr_count} 次；最近一次读到的文字（坐标相对横带）：")
-        for line in watcher.last_lines:
-            lines.append(f"  {line.text!r} x={line.x:.0f} y={line.y:.0f} w={line.w:.0f} h={line.h:.0f} 分数={line.score:.2f}")
+        for what, count, read in (("海克斯", watcher.ocr_count, watcher.last_lines),
+                                  ("选装备", watcher.items.ocr_count, watcher.items.lines)):
+            lines.append(f"{what}一共识别了 {count} 次；最近一次读到的文字（坐标相对横带）：")
+            lines += [f"  {line.text!r} x={line.x:.0f} y={line.y:.0f} w={line.w:.0f} h={line.h:.0f} 分数={line.score:.2f}"
+                      for line in read]
     lines.append(f"和游戏有关的窗口（{len(diag.related)} 个）：")
     lines += [f"  {info.describe()}" for info in diag.related]
     if diag.foreground is not None:

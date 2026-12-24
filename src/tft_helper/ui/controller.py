@@ -1,7 +1,7 @@
 """小窗 ⋯ 菜单里的事和局内认海克斯：Overlay 只发信号，这里接着做。
 
-- 局内显示海克斯强度档：后台线程认海克斯（ui/live.py），认出来就在游戏上画强度档（ui/badges.py），
-  “海克斯”页最上面也列出来；菜单里可以关掉（记在设置里），关掉时线程停下、放掉文字识别引擎；
+- 局内显示海克斯、装备评级：后台线程认海克斯三选一、选装备的面板（ui/live.py），认出来就在游戏上画档位（ui/badges.py），
+  “海克斯”页、“装备”页的装备榜最上面也列出来；菜单里可以关掉（记在设置里），关掉时线程停下、放掉文字识别引擎；
 - 保存识别截图：等 CAPTURE_DELAY_S 秒（先切回游戏）再截，存到 %LOCALAPPDATA%\\tft-helper\\captures，排查认不出来时用；
 - 检查更新：后台线程问 GitHub，结果用对话框告诉用户，有新版本时可以打开下载页；
 - 卸载（只有打包后的程序才有）：问一下，确定就交给 uninstall.ps1，程序马上退出。
@@ -23,7 +23,7 @@ from tft_helper import __version__, update
 from tft_helper import uninstall as uninstaller
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.settings import data_dir
-from tft_helper.ui.badges import AugmentBadges
+from tft_helper.ui.badges import AugmentBadges, ItemBadges
 from tft_helper.ui.live import AugmentWorker
 from tft_helper.ui.overlay import Overlay
 from tft_helper.vision.watcher import AugmentView, save_capture
@@ -66,6 +66,7 @@ class Controller(QObject):
         *,
         worker: AugmentWorker | None = None,
         badges: AugmentBadges | None = None,
+        item_badges: ItemBadges | None = None,
         dialogs: Dialogs | None = None,
         check_update: Callable[[], update.Release | None] = update.check,
         app_folder: Callable[[], Path | None] = uninstaller.app_folder,
@@ -80,6 +81,7 @@ class Controller(QObject):
         self.window = window
         self.worker = worker or AugmentWorker()
         self.badges = badges or AugmentBadges()
+        self.item_badges = item_badges or ItemBadges(window.store, window.icons)
         self.dialogs = dialogs or Dialogs(window)
         self._check_update = check_update
         self._app_folder = app_folder
@@ -108,27 +110,32 @@ class Controller(QObject):
             window.dev_action.setVisible(True)
             window.dev_items_toggled.connect(dev.set_enabled)
 
-    # ---- 局内海克斯强度档 ----
+    # ---- 局内海克斯、装备评级 ----
     def start(self) -> None:
-        """程序启动时：开着强度档就开始看游戏画面（找不到游戏窗口时只是每半秒问一下窗口在不在）。"""
+        """程序启动时：开着就开始看游戏画面（找不到游戏窗口时只是每半秒问一下窗口在不在）。"""
         if self.window.badges_enabled:
             self.worker.start()
-        self.window.set_live_augments(self.worker.view)
+        self.window.set_live(self.worker.view)
 
     def set_badges(self, on: bool) -> None:
         if on:
             self.worker.start()
         else:
             self.worker.stop()
-            self.badges.show_view(None)
+            self._hide_badges()
+
+    def _hide_badges(self) -> None:
+        self.badges.show_view(None)
+        self.item_badges.show_view(None)
 
     def _on_loaded(self, snap: Snapshot) -> None:
-        self.worker.set_augments(snap.augments.values())
+        self.worker.set_snapshot(snap)
 
     def _on_view(self, view: AugmentView) -> None:
-        enabled = self.window.badges_action.isChecked()
-        self.badges.show_view(view if enabled else None)
-        self.window.set_live_augments(view)
+        shown = view if self.window.badges_action.isChecked() else None
+        self.badges.show_view(shown)
+        self.item_badges.show_view(shown)
+        self.window.set_live(view)
 
     def save_capture(self) -> None:
         """⋯ → 保存识别截图：倒数 capture_delay 秒（显示在小窗底部）再截，留时间切回游戏。"""
@@ -228,9 +235,9 @@ class Controller(QObject):
         self._quit()
 
     def shutdown(self) -> None:
-        """退出前：停下认海克斯的线程（放掉文字识别引擎）、收起强度档。"""
+        """退出前：停下局内识别的线程（放掉文字识别引擎）、收起游戏上的标签。"""
         if self.worker.running:
             self.worker.stop(timeout=2.0)
-        self.badges.show_view(None)
+        self._hide_badges()
         if self.dev is not None:
             self.dev.set_enabled(False)

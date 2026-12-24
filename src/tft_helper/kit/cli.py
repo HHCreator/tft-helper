@@ -5,6 +5,7 @@
     python tools/mtft.py comp 锤石 --detail     # 一个阵容的全部信息（升级节奏、每级搜牌、各等级阵容、站位、阵容代码）
     python tools/mtft.py comps --rank 大师+      # 换段位（默认和网页一样：铂金+）
     python tools/mtft.py unit 烬 / item 无尽之刃 / aug 远征 / augs --tier S
+    python tools/mtft.py items --kind 神器       # 装备榜：评级、出场率、谁常带（item 里还有适配英雄）
     python tools/mtft.py craft 暴风大剑 拳套 拳套 --built 莫雷洛秘典  # 推荐阵容、哪些散件留着、合什么过渡装
     python tools/mtft.py check / check 锤石     # 和 tactics.tools、TFT Academy 互相核对
     python tools/mtft.py route 羊刀 无尽 --have 德莱文=3   # 选路（开发者功能）：按装备、手里几张、几家在抢排出几条路
@@ -24,7 +25,8 @@ from typing import Any, Sequence
 from tft_helper import advisor, itemplan
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.metatft import LANGS, MetaTftError
-from tft_helper.data.models import Comp, CompDetail
+from tft_helper.data.models import ITEM_KIND_LABELS, Comp, CompDetail
+from tft_helper.data.ratings import RATED_KINDS, best_fits, item_fits
 from tft_helper.data.snapshot import Snapshot, build_snapshot, parse_comp_detail
 from tft_helper.kit.cache import CachingClient
 
@@ -59,6 +61,7 @@ class Kit:
             for key, fn in (
                 ("comp_augment_tiers", lambda: c.comp_augment_tiers(cluster)),
                 ("augment_tiers", c.augment_tiers),
+                ("items_matches", c.items_matches),
                 ("unit_items", c.unit_items),
                 ("patch", c.patch),
             ):
@@ -301,15 +304,29 @@ def cmd_item(kit: Kit, a: argparse.Namespace) -> int:
         return 1
     item = s.items[hit[1]]
     stat = s.item_stats.get(item.id)
+    rating = s.item_ratings.get(item.id)
+    fits = ()
+    if rating:
+        try:
+            fits = item_fits(kit.client.item_detail(item.id))
+        except MetaTftError as exc:
+            print(f"适配英雄没下载到：{exc}", file=sys.stderr)
     if a.json:
-        emit_json({"item": asdict(item), "stat": asdict(stat) if stat else None})
+        emit_json({"item": asdict(item), "stat": asdict(stat) if stat else None,
+                   "rating": asdict(rating) if rating else None, "fits": [asdict(f) for f in fits]})
         return 0
     print(kit.header())
-    print(f"【{item.name}】{item.kind}  ({item.id})")
+    print(f"【{item.name}】{ITEM_KIND_LABELS.get(item.kind, item.kind)}" + (f" · 评级 {rating.tier}" if rating else "") + f"  ({item.id})")
     if item.composition:
         print("合成：" + " + ".join(s.name(c) for c in item.composition))
     if item.desc:
         print("说明：" + item.desc.replace("\n", " "))
+    if rating:
+        print(f"评级 {rating.tier}：avg {rating.avg:.2f} · 出场率 {pct(rating.rate)}% · n={rating.count:,}（和网页的装备榜一样，算法见 data/ratings.py）")
+        good = best_fits(fits, a.top or 8)
+        if good:
+            print("适配英雄（档位，带上它平均名次变多少，这件装备有多少在他身上）：" + "、".join(
+                f"{s.name(f.unit)} {f.tier}（{f.change:+.2f}，{pct(f.share, 0 if f.share >= 0.01 else 1)}%）" for f in good))
     if stat:
         print(f"avg {stat.avg:.2f} · pick {pct(stat.pick)}% · 最常带的英雄：" + "、".join(s.name(u) for u in stat.units))
     if item.kind == "component":
@@ -318,6 +335,30 @@ def cmd_item(kit: Kit, a: argparse.Namespace) -> int:
         matches = advisor.comps_for_items(s, [item.id], top=6)
         if matches:
             print("想要它的阵容：" + "；".join(f"{m.comp.tier} {m.comp.name}" for m in matches))
+    return 0
+
+
+KIND_WORDS = {label: kind for kind, label in ITEM_KIND_LABELS.items() if kind in RATED_KINDS} | {"光明": "radiant"}
+
+
+def cmd_items(kit: Kit, a: argparse.Namespace) -> int:
+    s = kit.snap
+    tiers = set(a.tier.upper().replace(",", "")) if a.tier else None
+    kind = KIND_WORDS.get(a.kind, a.kind)
+    q = advisor._norm(" ".join(a.q or []))
+    rows = [r for r in s.item_ratings.values()
+            if (not tiers or r.tier in tiers) and (not kind or s.items[r.item].kind == kind)
+            and (not q or q in advisor._norm(s.name(r.item)))]
+    total, rows = len(rows), rows[: a.top] if a.top else rows
+    if a.json:
+        emit_json([dict(asdict(r), name=s.name(r.item), kind=s.items[r.item].kind) for r in rows])
+        return 0
+    print(kit.header())
+    print(f"【装备榜】{len(rows)}/{total} 件。档位和网页一样；成装、纹章按出场率打过折，所以不是按 avg 排。适配英雄看 item 名字")
+    print("T  avg 出场率% 种类 名字 | 最常带它的英雄")
+    for r in rows:
+        holders = "、".join(s.name(u) for u, _ in advisor.item_holders(s, r.item, None, 5))
+        print(f"{r.tier} {r.avg:.2f} {pct(r.rate):>5} {ITEM_KIND_LABELS[s.items[r.item].kind]} {s.name(r.item)} | {holders}")
     return 0
 
 
@@ -470,7 +511,8 @@ def cmd_find(kit: Kit, a: argparse.Namespace) -> int:
     return 0 if hits else 1
 
 
-ENDPOINTS = ("patch", "comps_data", "comps_stats", "comp_augment_tiers", "comp_details", "augment_tiers", "unit_items", "lookup")
+ENDPOINTS = ("patch", "comps_data", "comps_stats", "comp_augment_tiers", "comp_details", "augment_tiers", "unit_items",
+             "items_matches", "item_detail", "lookup")
 
 
 def _summarize(value: Any, depth: int = 0) -> str:
@@ -499,6 +541,11 @@ def cmd_raw(kit: Kit, a: argparse.Namespace) -> int:
         if not comp:
             return 1
         data = c.comp_details(comp.id, kit.snap.cluster_id)
+    elif a.endpoint == "item_detail":
+        hit = pick_one(kit, a.item or "", ("item",))
+        if not hit:
+            return 1
+        data = c.item_detail(hit[1])
     elif a.endpoint == "comp_augment_tiers":
         data = c.comp_augment_tiers(kit.snap.cluster_id)
     else:
@@ -552,12 +599,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     for name, fn, help_text in (
         ("unit", cmd_unit, "英雄：费用、羁绊、常出装备、出现在哪些阵容"),
-        ("item", cmd_item, "装备：合成、说明、谁带、哪些阵容要"),
+        ("item", cmd_item, "装备：评级、适配英雄、合成、说明、谁带、哪些阵容要"),
         ("aug", cmd_aug, "海克斯：说明、强度档、推荐它的阵容"),
     ):
         sp = sub.add_parser(name, parents=[common], help=help_text)
         sp.add_argument("name", nargs="+")
         sp.set_defaults(fn=fn)
+
+    sp = sub.add_parser("items", parents=[common], help="装备榜：成装、神器、光明装备、纹章的评级")
+    sp.add_argument("--tier", help="只看这些档，如 S 或 SA")
+    sp.add_argument("--kind", choices=list(KIND_WORDS) + list(RATED_KINDS), help="只看一种")
+    sp.add_argument("-q", nargs="*", help="名字里含这些字")
+    sp.set_defaults(fn=cmd_items)
 
     sp = sub.add_parser("augs", parents=[common], help="海克斯强度榜")
     sp.add_argument("--tier", help="只看这些档，如 S 或 SA")
@@ -597,6 +650,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("endpoint", choices=ENDPOINTS)
     sp.add_argument("--pick", help="用点分隔的路径，如 results.data.cluster_details.431004.builds.0")
     sp.add_argument("--comp", help="comp_details 用：阵容名字或 id（默认第 1 个）")
+    sp.add_argument("--item", help="item_detail 用：装备名字")
     sp.add_argument("--full", action="store_true", help="输出全部 JSON")
     sp.set_defaults(fn=cmd_raw)
     return p
