@@ -261,7 +261,8 @@ def test_a_roll_already_paid_is_not_added_to_the_next_sale(zh, table):
     log.shop(10, "Galio Kayn KSante Taric Ziggs", 18)(10.1, gold=19)                         # 搜牌扣过了，再多 1 块
     log.shop(20, "Braum Sett Annie Olaf Kayn", 20)                                           # 卖 3 块马上搜牌：只看到多了 1 块
     log(30, gold=23).shop(30.1, "- Sett Annie Olaf Kayn")(30.2, gold=20)                     # 卖了再买，商店先变、金币晚一帧才少
-    assert _sold(log, zh, table, 40) == [(10.1, 1, False), (20, 3, False), (30, 3, False)]
+    log.shop(35, "Galio Nasus KSante Taric Ziggs", 19)(35.1, gold=20)                        # 搜牌时正好捡到 1 块，马上又捡到 1 块
+    assert _sold(log, zh, table, 40) == [(10.1, 1, False), (20, 3, False), (30, 3, False), (35, 1, False), (35.1, 1, False)]
 
 
 def test_a_card_sold_just_after_the_income(zh, table):
@@ -269,6 +270,12 @@ def test_a_card_sold_just_after_the_income(zh, table):
     log = Log(zh, table)(0, stage="4-2", bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 10)
     log(38, gold=11)(40, stage="4-3", gold=17)(42, gold=18)(50, gold=22)
     assert _sold(log, zh, table, 80) == [(42, 1, True), (50, 4, False)]
+    assert [r.gold_start for r in build(log.rows, zh, table, 80)[0].rounds] == [10, 17]      # 卖牌多出来的不算
+    # 选秀时发的钱看不到：回来以后只多了 3 块，不够一回合发的，是卖牌
+    log = Log(zh, table)(0, stage="4-4", bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 2)(10, bar=False)(37, bar=True, gold=14)
+    log(40, stage="4-5")(41, gold=17)
+    assert _sold(log, zh, table, 80) == [(41, 3, True)]
+    assert build(log.rows, zh, table, 80)[0].rounds[1].gold_start == 14
 
 
 def test_a_board_without_traits_is_taken_from_the_faces(zh, table):

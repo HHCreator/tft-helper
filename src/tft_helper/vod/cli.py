@@ -5,7 +5,7 @@
     python tools/vod.py 录像.mp4 --sheet             # 再出核对拼图：抽 30 个回合，画面和读数放一起
     python tools/vod.py 录像.mp4 --start 5:00 --end 12:00
     python tools/vod.py 录像.readings.jsonl          # 认过一遍的录像：只重新拼回合、出网页，几秒就好
-    python tools/vod.py 放录像的文件夹                 # 一个个认完（认过的不再认），最后出一张汇总
+    python tools/vod.py 放录像的文件夹                 # 一个个认完（认过的不再认），最后出一张汇总；一局切在两个文件里的会接起来
     python tools/vod.py 放录像的文件夹 --summary        # 只汇总认过的
 
 说明见 docs/VOD-KIT.md。
@@ -16,11 +16,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from itertools import islice
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterator, Sequence
 
 from tft_helper.data.metatft import MetaTftError
 from tft_helper.data.snapshot import Snapshot, load_snapshot
@@ -39,6 +40,7 @@ from tft_helper.vod.icons import (
     item_order,
 )
 from tft_helper.vod.reader import VERSION, HudReader, Names, Reading, calibrate, scan
+from tft_helper.vod.tape import Tape, join
 from tft_helper.vod.text import TextReader
 from tft_helper.vod.video import Video, VideoError
 
@@ -240,17 +242,57 @@ def readings_of(session: Session, path: Path, args: argparse.Namespace) -> tuple
     return readings, meta
 
 
-def games_of(session: Session, readings: Sequence[Reading], meta: dict[str, Any], stem: str) -> tuple[list[Any], list[Any]]:
+def tape_of(session: Session, path: Path, args: argparse.Namespace, mark: str = "") -> Tape:
+    return Tape(path, *readings_of(session, path, args), mark)
+
+
+def tapes(session: Session, paths: Sequence[Path], args: argparse.Namespace, failed: list[str] | None = None) -> Iterator[Tape]:
+    """按顺序一个个认，一局切在两个文件里的接起来：半局挪到前一个后面，后一个里就没有它了。
+
+    给了 failed 的话，出错的记下来接着认下一个；按 Ctrl+C 也只是不再往下认，认完的照样给出来。"""
+    held: Tape | None = None
+    whole = not args.start and args.end is None          # 只看其中一段的，结尾不是文件的结尾
+    for i, path in enumerate(paths, 1):
+        mark = f"[{i}/{len(paths)}]"
+        try:
+            tape = tape_of(session, path, args, mark)
+        except KeyboardInterrupt:
+            if failed is None:
+                raise
+            print("停下了，先汇总已经认完的。再运行一次会接着认剩下的", file=sys.stderr)
+            break
+        except ocr.OcrUnavailable:
+            raise
+        except Exception as exc:  # noqa: BLE001 — 一个录像坏了不耽误别的
+            if failed is None:
+                raise
+            failed.append(f"{path.name}：{exc}")
+            print(f"{mark} {path.name}：没认成，{exc}", flush=True)
+            continue
+        if held and whole and join(held, tape):
+            print(f"{path.name}：开头是 {held.path.name} 没打完的那一局，接上了", file=sys.stderr)
+            if not tape.readings:          # 整个文件都是那一局，后面可能还有
+                continue
+        if held:
+            yield held
+        held = tape
+    if held:
+        yield held
+
+
+def games_of(session: Session, tape: Tape) -> tuple[list[Any], list[Any]]:
     """读数拼成一局一局，再各压成几行。返回 (每局, 每局的摘要)。"""
     from tft_helper.vod.board import TraitTable
     from tft_helper.vod.digest import digest
     from tft_helper.vod.game import build
 
-    snap = session.snap("zh")
-    if meta.get("set") and meta["set"] != snap.tft_set:
-        print(f"提示：录像是 {meta['set']} 的，MetaTFT 现在是 {snap.tft_set}，名字和阵容可能对不上", file=sys.stderr)
-    games = build(readings, snap, TraitTable.from_snapshot(snap), float(meta["end"]))
+    snap, stem = session.snap("zh"), stem_of(tape.path)
+    if tape.meta.get("set") and tape.meta["set"] != snap.tft_set:
+        print(f"提示：录像是 {tape.meta['set']} 的，MetaTFT 现在是 {snap.tft_set}，名字和阵容可能对不上", file=sys.stderr)
+    games = build(tape.readings, snap, TraitTable.from_snapshot(snap), tape.end)
     names = [stem if len(games) == 1 else f"{stem} 第 {i} 局" for i in range(1, len(games) + 1)]
+    if names and tape.more:
+        names[-1] += f"（后面在 {'、'.join(stem_of(p) for p in tape.paths[1:])}）"
     return games, [digest(game, snap, session.planner(), name) for game, name in zip(games, names)]
 
 
@@ -277,17 +319,17 @@ def write_games(session: Session, games: Sequence[Any], digests: Sequence[Any], 
     return [*out, path]
 
 
-def write_sheets(session: Session, path: Path, args: argparse.Namespace, games: Sequence[Any], digests: Sequence[Any],
-                 readings: Sequence[Reading], meta: dict[str, Any], folder: Path) -> list[Path]:
+def write_sheets(session: Session, tape: Tape, args: argparse.Namespace, games: Sequence[Any], digests: Sequence[Any],
+                 folder: Path) -> list[Path]:
     from tft_helper.vod.sheet import sheets
 
-    if path.name.endswith(READINGS):
+    if any(path.name.endswith(READINGS) for path in tape.paths):
         raise VideoError("核对拼图要从录像里取画面：给录像文件，不是 .readings.jsonl")
-    video, snap, out = Video(path), session.snap(meta.get("lang", "zh")), []
+    snap, stem, out = session.snap(tape.meta.get("lang", "zh")), tape.path.stem, []
     each = max(1, -(-args.sheet // max(1, len(games))))
     for i, (game, d) in enumerate(zip(games, digests), 1):
-        name = path.stem if len(games) == 1 else f"{path.stem}_第{i}局"
-        out += sheets(video, Hud(float(meta["bar"])), game, readings, float(meta["end"]), snap, folder, name,
+        out += sheets(tape, Hud(float(tape.meta["bar"])), game, tape.readings, tape.end, snap, folder,
+                      stem if len(games) == 1 else f"{stem}_第{i}局",
                       doubtful=[*(x.split(" ")[0] for x in d.doubts), *d.unsure], count=each)
     return out
 
@@ -332,8 +374,13 @@ def expand(paths: Sequence[Path]) -> list[Path]:
         files = list(path.iterdir())
         videos = [f for f in files if f.suffix.lower() in VIDEOS]
         known = {f.stem for f in videos}
-        out += sorted([*videos, *(f for f in files if f.name.endswith(READINGS) and stem_of(f) not in known)])
+        out += sorted([*videos, *(f for f in files if f.name.endswith(READINGS) and stem_of(f) not in known)], key=_in_order)
     return out
+
+
+def _in_order(path: Path) -> list[Any]:
+    """文件名里的数字按大小排：P2 在 P10 前面。"""
+    return [int(x) if k % 2 else x.lower() for k, x in enumerate(re.split(r"([0-9]+)", path.name))]
 
 
 def single(session: Session, path: Path, args: argparse.Namespace) -> list[Path]:
@@ -341,15 +388,15 @@ def single(session: Session, path: Path, args: argparse.Namespace) -> list[Path]
     from tft_helper.vod.report import text
 
     folder, stem, snap = args.out or path.parent, stem_of(path), session.snap("zh")
-    readings, meta = readings_of(session, path, args)
-    games, digests = games_of(session, readings, meta, stem)
+    tape = tape_of(session, path, args)
+    games, digests = games_of(session, tape)
     for game, d in zip(games, digests):
         print(f"\n{d.label}\n{text(game, snap)}\n\n{D.text(d, snap)}")
     if not games:
         print("没有认出完整的回合：看不到顶部的回合数字（比如 3-2）时没法分回合", file=sys.stderr)
-    out = write_games(session, games, digests, meta, folder, stem)
+    out = write_games(session, games, digests, tape.meta, folder, stem)
     if args.sheet:
-        out += write_sheets(session, path, args, games, digests, readings, meta, folder)
+        out += write_sheets(session, tape, args, games, digests, folder)
     return [*out, saved_of(path, args)]
 
 
@@ -358,45 +405,38 @@ def stories(session: Session, paths: Sequence[Path], args: argparse.Namespace) -
     from tft_helper.vod.detail import story
 
     snap = session.snap("zh")
-    for path in paths:
-        readings, meta = readings_of(session, path, args)
-        games, digests = games_of(session, readings, meta, stem_of(path))
-        for game, d in zip(games, digests):
-            print("\n" + "\n".join([d.label, *(story(game, stage, readings, snap) for stage in args.round)]))
+    for tape in tapes(session, paths, args):
+        for game, d in zip(*games_of(session, tape)):
+            print("\n" + "\n".join([d.label, *(story(game, stage, tape.readings, snap) for stage in args.round)]))
 
 
 def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> list[Path]:
     """一个个认，出错的跳过，每局只打一行；最后出一张汇总。随时可以按 Ctrl+C 停下，下次接着认。"""
     from tft_helper.vod import digest as D
 
-    snap, found, failed, waiting = session.snap("zh"), [], [], 0
+    snap, found = session.snap("zh"), []
+    failed: list[str] = []
     out: list[Path] = []
-    for i, path in enumerate(paths, 1):
-        if args.summary and not saved_of(path, args).is_file():
-            waiting += 1
-            continue
-        folder, stem, mark = args.out or path.parent, stem_of(path), f"[{i}/{len(paths)}]"
+    ready = [p for p in paths if saved_of(p, args).is_file()] if args.summary else paths
+    waiting = len(paths) - len(ready)
+    for tape in tapes(session, ready, args, failed):
+        path = tape.path
+        folder, stem = args.out or path.parent, stem_of(path)
         try:
-            readings, meta = readings_of(session, path, args)
-            games, digests = games_of(session, readings, meta, stem)
+            games, digests = games_of(session, tape)
             if not args.summary:
-                write_games(session, games, digests, meta, folder, stem)
-                if args.sheet and path != saved_of(path, args):
-                    out += write_sheets(session, path, args, games, digests, readings, meta, folder)
-        except KeyboardInterrupt:
-            print("停下了，先汇总已经认完的。再运行一次会接着认剩下的", file=sys.stderr)
-            break
-        except ocr.OcrUnavailable:
-            raise
+                write_games(session, games, digests, tape.meta, folder, stem)
+                if args.sheet and not any(p.name.endswith(READINGS) for p in tape.paths):
+                    out += write_sheets(session, tape, args, games, digests, folder)
         except Exception as exc:  # noqa: BLE001 — 一个录像坏了不耽误别的
             failed.append(f"{path.name}：{exc}")
-            print(f"{mark} {path.name}：没认成，{exc}", flush=True)
+            print(f"{tape.mark} {path.name}：没认成，{exc}", flush=True)
             continue
         found += digests
         for d in digests:
-            print(f"{mark} {D.line(d, snap)}", flush=True)
+            print(f"{tape.mark} {D.line(d, snap)}", flush=True)
         if not games:
-            print(f"{mark} {path.name}：没有认出完整的回合", flush=True)
+            print(f"{tape.mark} {path.name}：没有认出完整的回合", flush=True)
 
     report = D.summary(found, snap, session.planner() if found else None)
     if failed:

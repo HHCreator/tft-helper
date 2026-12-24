@@ -154,3 +154,14 @@ def test_gold_right_after_the_income_is_a_sale_only_when_someone_left(zh):
 
     assert left("Nasus") == ("Nasus", 1)                       # 奥拉夫（一费）下场了
     assert left("Olaf Nasus") == ("Nasus Olaf", 0)
+
+
+def test_early_rounds_do_not_guess_cards_used_later(zh):
+    """1-3 卖的多半是打野怪白拿的（看不到得到它），别猜成买来以后一直在用的齐格斯。"""
+    bought, fought = {"2-5": "Ziggs Taric"}, {"2-6": "Ziggs", "2-7": "Ziggs"}
+    assert played(zh, bought, fought, {"2-5": "1"})["2-6"] == "Ziggs 1"            # 后来没用过的塔里克
+    rounds = [Round("1-3", 0, 40), Round("1-4", 40, 80)]
+    rounds[0].bought, rounds[0].sales = [ShopEvent(5, "buy", units("Ziggs")[0])], [Sale(29, 1)]
+    rounds[1].fought = {units("Ziggs")[0]: 1}
+    copies, sold = hands(Game(rounds), zh)
+    assert list(copies[1].values()) == [1] and sold[0][1] == ()

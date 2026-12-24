@@ -25,6 +25,7 @@ SHOWN_ROUTES = 3
 SETTLED = 0.5                 # 场上一半以上是最后那个阵容的英雄，就算已经在走它
 MANY_DOUBTS, MANY_UNSURE = 4, 0.3     # 疑点到这么多处、或者棋盘没把握的回合到这么大比例的局，汇总时单独列出来
 FIRST_LEVEL = 5               # 从升 5 开始写：前面的都是自动升的
+LATEST_FIRST = "3-1"          # 从这回合以后才看到的，算只录到半局：定阵点看不全
 BIG_ROLL = 3                  # 一回合搜这么多次以上才单独写出来
 UNLOCK_SOON = 2               # 换上来以后这么多回合里解锁了谁，就算这次变阵凑了它的条件
 
@@ -222,6 +223,14 @@ class Digest:
     final: tuple[tuple[str, int, tuple[str, ...]], ...] = ()     # 结算页上：(英雄, 几星, 带着什么)
     ladder: bool = False                # 他最后走的在不在榜单前几名里
     cards: tuple[Card, ...] = ()        # 他走的、选路推荐的那几条路的关键牌
+    first: str = ""                     # 从哪一回合开始看到的
+    over: bool = True                   # 看到打完了
+
+    @property
+    def half(self) -> bool:
+        """只录到半局：前面没看到，或者没打完就断了。直播回放的头尾常有，不拿来算平均、比较思路。"""
+        late = bool(self.first) and position(self.first) > position(LATEST_FIRST)
+        return late or (not self.over and position(self.last) < position(POINTS[-1]))
 
     @property
     def shaky(self) -> bool:
@@ -280,6 +289,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         tuple((u, game.final_stars.get(u, 1), game.final_worn.get(u, ())) for u in game.final),
         planner is not None and comp is not None and any(same_line(c, comp) for c in ladder(planner)),
         key_cards(game, [c for c in (comp, *(snap.comp(p.pick) for p in points if p.pick)) if c], planner) if planner else (),
+        game.rounds[0].stage, game.over,
     )
 
 
@@ -350,6 +360,8 @@ def line(d: Digest, snap: Snapshot) -> str:
     head = f"{d.label}：{f'第 {d.place}' if d.place else '没看到名次'}，到 {d.last}"
     if comp:
         head += f"，最后是 {comp.name}（{d.size} 个里对上 {d.hits} 个）" + (f"，{d.settled} 起就在走" if d.settled else "")
+    if d.half:
+        head += f"，只录到半局（{d.first} 起）"
     if d.doubts:
         head += f"，疑点 {len(d.doubts)} 处"
     return head + (f"，{len(d.unsure)} 回合棋盘没把握" if d.unsure else "")
@@ -428,8 +440,11 @@ def text(d: Digest, snap: Snapshot) -> str:
 
 def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None = None, *, most: int = 30) -> str:
     """很多局压成一张小表：名次、选得一样不一样、不一样的逐条列出、最后都是什么阵容、几张起步。"""
+    half = [d for d in digests if d.half]
+    digests = [d for d in digests if not d.half]
+    cut = [f"只录到半局、没算进去的 {len(half)} 局：" + "、".join(f"{d.label}（{d.first} 到 {d.last}）" for d in half)] if half else []
     if not digests:
-        return "还没有认过的局。"
+        return "\n".join(["还没有认过完整的局。", *cut]) if cut else "还没有认过的局。"
     comp = lambda i: snap.comp(i).name if i and snap.comp(i) else "没对上阵容"  # noqa: E731
     places = [d.place for d in digests if d.place]
     lines = [f"{len(digests)} 局" + (f"，平均第 {mean(places):.2f}" if places else "")]
@@ -476,7 +491,7 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
     if bad:
         lines.append(f"没看清的地方多、先别拿来下结论的 {len(bad)} 局：" + "、".join(
             f"{d.label}（疑点 {len(d.doubts)} 处，{d.rounds} 回合里 {len(d.unsure)} 回合棋盘没把握）" for d in bad))
-    return "\n".join(lines)
+    return "\n".join(lines + cut)
 
 
 def _reasons(digests: Sequence[Digest]) -> list[str]:

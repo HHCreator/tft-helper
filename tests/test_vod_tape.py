@@ -1,0 +1,153 @@
+"""一局切在两个录像里：把后半局接到前一个后面。读数是编的，画面是画的，不联网。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from test_vod_digest import played
+from test_vod_game import Log
+from vod_fake import table, zh  # noqa: F401 — fixture
+from tft_fake import details, planner, snap  # noqa: F401 — fixture
+from tft_helper.vod import cli
+from tft_helper.vod import digest as D
+from tft_helper.vod import tape as T
+from tft_helper.vod.game import build
+from tft_helper.vod.hud import Frame
+from tft_helper.vod.reader import VERSION, Reading
+
+SHOWN = ("bar", "stage", "level", "health", "gold", "shop", "items", "augments", "traits", "units")     # 一打开录像就看得到的
+
+
+def cut(rows, end, at, lost=30.0):
+    """在 at 秒换了一个文件，中间少录 lost 秒。返回前后两个文件的 (读数, 多长)。"""
+    first = [r for r in rows if r.t < at]
+    now = {r.kind: r.value for r in rows if r.kind in SHOWN and r.t <= at + lost}
+    rest = [Reading(round(r.t - at - lost, 2), r.kind, r.value) for r in rows if r.t > at + lost]
+    return (first, at), ([*(Reading(0.0, k, now[k]) for k in SHOWN if k in now), *rest], end - at - lost)
+
+
+def tape(part, name="P1.mp4", **meta):
+    rows, end = part
+    return T.Tape(Path(name), list(rows), {"end": end, "bar": 0.7, **meta})
+
+
+@pytest.fixture()
+def whole(zh, table):
+    """一整局：3-2 选了海克斯，4-2 搜了两次、卖了一张。"""
+    rows, end = played(zh, table)
+    log = Log(zh, table)(0, augments=[["DA_ClearMind"]])
+    log.shop(290, "Sett Kennen Taric Annie Olaf", 48).shop(294, "Ashe Lulu Lux Vi Zac", 46)(300, gold=49)
+    return sorted([*rows, *log.rows], key=lambda r: r.t), end
+
+
+def test_a_game_cut_in_two_is_put_back_together(whole, zh, table):
+    """在 4-3 换的文件：接起来以后，名次、回合、搜牌、卖牌都和没切过一样，后一个文件里什么也不剩。"""
+    rows, end = whole
+    a, b = (tape(p, n) for p, n in zip(cut(rows, end, 325.0), ("P1.mp4", "P2.mp4")))
+    assert T.join(a, b) and b.readings == [] and a.paths == [Path("P1.mp4"), Path("P2.mp4")]
+    assert a.more == [(326.0, Path("P2.mp4"))] and a.end == round(326 + end - 355, 2)
+    (one,), (two,) = build(rows, zh, table, end), build(a.readings, zh, table, a.end)
+    assert [r.stage for r in two.rounds] == [r.stage for r in one.rounds] and two.over and two.place == one.place == 2
+    assert [(r.stage, r.rolls, [x.gold for x in r.sales], [e.unit for e in r.bought]) for r in two.rounds] == [
+        (r.stage, r.rolls, [x.gold for x in r.sales], [e.unit for e in r.bought]) for r in one.rounds]
+    assert sum(r.rolls for r in two.rounds) == 2 and sum(len(r.sales) for r in two.rounds) == 1 and two.augments == one.augments
+    assert not D.digest(two, zh).half
+
+
+def test_the_next_game_stays_in_its_own_file(whole, zh, table):
+    """后一个文件里还有下一局：只挪走那半局。"""
+    rows, end = whole
+    first, (rest, left) = cut(rows, end, 325.0)
+    nxt = [Reading(r.t + left + 60, r.kind, r.value) for r in Log(zh, table)(0, stage="1-1", bar=True, level=1, health=[100, 1])(40, stage="1-2").rows]
+    a, b = tape(first), tape(([*rest, *nxt], left + 160), "P2.mp4")
+    assert T.join(a, b)
+    assert [g.rounds[-1].stage for g in build(a.readings, zh, table, a.end)] == ["5-1"]
+    (game,) = build(b.readings, zh, table, b.end)
+    assert [r.stage for r in game.rounds] == ["1-1", "1-2"] and not game.over and D.digest(game, zh).half
+
+
+@pytest.mark.parametrize(("change", "same"), [
+    ({}, True),
+    ({"augments": [["DA_BeltSmith1"], ["DA_TheTraitTree"]]}, False),          # 海克斯一个都对不上
+    ({"augments": [["DA_ClearMind", "DA_X"], ["DA_TheTraitTree"]]}, True),    # 后来又选了一个
+    ({"augments": None}, True),                                               # 没看清海克斯：等级、血量接得上
+    ({"augments": None, "health": [99, 1]}, False),                           # 血量不会变多
+    ({"augments": None, "level": 5}, False),
+    ({"stage": "2-1"}, False), ({"stage": "6-1"}, False),                     # 倒退了、差得太多
+])
+def test_only_the_same_game_is_joined(whole, change, same):
+    rows, end = whole
+    (first, at), (rest, left) = cut(rows, end, 325.0)
+    kept = [r for r in rest if r.kind not in change or r.t > 0 and r.kind == "stage" and change["stage"] < r.value]
+    a, b = tape((first, at)), tape(([*(Reading(0.0, k, v) for k, v in change.items() if v is not None), *kept], left), "P2.mp4")
+    before = len(b.readings)
+    assert T.join(a, b) == same and (same or (len(b.readings), a.more) == (before, []))
+
+
+def test_a_finished_game_is_not_continued(whole):
+    rows, end = whole
+    (first, at), rest = cut(rows, end, 325.0)
+    assert not T.join(tape((rows, end)), tape(rest)) and not T.join(tape(([], 100.0)), tape(rest)) and not T.join(tape((first, at)), tape(([], 9.0)))
+
+
+def test_a_choice_left_open_ends_with_the_file(whole, zh, table):
+    """选海克斯选到一半换的文件：那次选择到文件结尾为止，不会一直算到下一次。"""
+    (first, at), rest = cut(*whole, 325.0)
+    a = tape(([*first, Reading(320.0, "choice", {"kind": "augment", "cards": ["DA_BeltSmith1", "DA_ClearMind", "DA_TheTraitTree"]})], at))
+    assert T.join(a, tape(rest))
+    (pick,) = build(a.readings, zh, table, a.end)[0].picks
+    assert (pick.t0, pick.t1) == (320.0, 325.0)
+
+
+def test_pictures_come_from_the_file_they_are_in(monkeypatch):
+    class Fake:
+        def __init__(self, path):
+            self.image = np.full((4, 4, 3), int(path.name[1:]), np.uint8)
+
+        def at(self, times):
+            return (Frame(self.image, t) for t in times)
+
+    monkeypatch.setattr(T, "Video", Fake)
+    a = T.Tape(Path("P1"), [], {"end": 100.0}, more=[(101.0, Path("P2")), (202.0, Path("P3"))])
+    assert [(f.image[0, 0, 0], f.t) for f in a.at([-1, 50, 100, 101, 150, 203])] == [
+        (1, -1), (1, 50), (1, 100), (2, 101), (2, 150), (3, 203)]
+
+
+# ---- 命令行 ----------------------------------------------------------------------
+
+
+@pytest.fixture()
+def folder(whole, zh, planner, tmp_path, monkeypatch):
+    """一个文件夹：P1 结尾是半局，P2 整个都是那一局，P10 是那一局的结尾；P11 是单独的一局。"""
+    rows, end = whole
+    first, (rest, left) = cut(rows, end, 200.0)
+    second, third = cut(rest, left, 95.0)
+    for name, part in zip(("P1.mp4", "P2.mp4", "P10.mp4", "P11.mp4"), (first, second, third, (rows, end))):
+        (tmp_path / name).write_bytes(b"")
+        cli.save_readings((tmp_path / name).with_suffix(cli.READINGS), part[0], {"version": VERSION, "end": part[1], "bar": 0.7, "lang": "zh"})
+    monkeypatch.setattr(cli.Session, "snap", lambda self, lang: zh)
+    monkeypatch.setattr(cli.Session, "planner", lambda self: planner)
+    return tmp_path
+
+
+def test_a_folder_joins_the_files_of_one_game(folder, capsys):
+    assert [p.name for p in cli.expand([folder])] == ["P1.mp4", "P2.mp4", "P10.mp4", "P11.mp4"]
+    assert cli.main([str(folder)]) == 0
+    said = capsys.readouterr()
+    assert "[1/4] P1（后面在 P2、P10）：第 2" in said.out and "[4/4] P11：第 2" in said.out and "[2/4]" not in said.out
+    assert "2 局，平均第 2.00" in said.out and said.err.count("接上了") == 2 and "只录到半局" not in said.out
+    assert cli.main([str(folder), "--round", "4-2"]) == 0
+    assert capsys.readouterr().out.count("\n4-2（") == 2
+
+
+def test_half_games_are_listed_but_not_counted(folder, capsys):
+    """只有后半局的录像：写出来，不算进平均名次。"""
+    for name in ("P1", "P2"):
+        (folder / f"{name}.mp4").unlink()
+        (folder / f"{name}.readings.jsonl").unlink()
+    assert cli.main([str(folder), "--summary"]) == 0
+    said = capsys.readouterr().out
+    assert "1 局，平均第 2.00" in said and "只录到半局、没算进去的 1 局：P10（" in said

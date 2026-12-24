@@ -76,8 +76,8 @@ def _shops(game: Game, r: Round, readings: Sequence[Reading], snap: Snapshot) ->
 def _before_roll(gold: Sequence[Span], t: float) -> int | None:
     """t 那一刻搜了牌，搜之前剩多少钱：看搜的时候少到几块，加回 2 块。刚买完就搜的，不这么算会漏掉买牌的钱。"""
     for before, now in zip(reversed(gold[:-1]), reversed(gold[1:])):
-        if abs(now.t0 - t) <= SAME_MOMENT / 2 and now.value <= before.value - ROLL_COST:
-            return now.value + ROLL_COST
+        if abs(now.t0 - t) <= SAME_MOMENT and now.value < before.value:
+            return before.value if before.value - now.value < ROLL_COST else now.value + ROLL_COST      # 少得不够 2 块：同时捡到了钱
     return at(gold, t)          # 免费的搜牌
 
 

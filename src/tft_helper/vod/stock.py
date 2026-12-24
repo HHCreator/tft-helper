@@ -259,17 +259,25 @@ def hands(game: Game, snap: Snapshot) -> tuple[list[dict[str, int]], list[tuple[
         for u, stars in r.fought.items():
             copies[u] = min(copies[u], 3 ** stars - 1)
         now = r.board.units if r.board else board
+        down, later, early = set(board) - set(now), {u for u, j in last.items() if j > k}, []
         for event in sorted((*r.bought, *r.sales), key=lambda e: e.t):
-            if isinstance(event, Sale):
-                down = set(board) - set(now)
-                gone = _sold(event.gold, copies, snap, down, set(now), {u for u, j in last.items() if j > k})
-                if event.early and not (len(gone) == 1 and gone[0][0] in down):
-                    continue
-                sold.append((event, gone))
-                for u, n in gone:
-                    copies[u] -= n
-            else:
+            if not isinstance(event, Sale):
                 copies[event.unit] += 1
+                continue
+            if event.early:                 # 可能是发的钱分几次到：别的卖牌都对完了，还有下场的对得上才算
+                early.append(event)
+                continue
+            gone = _sold(event.gold, copies, snap, down, set(now), later)
+            if r.key[0] == 1 and any(u in later for u, _ in gone):
+                gone = ()                   # 打野怪白拿的英雄看不到，前几回合卖的多半是它们，别猜后面还在用的
+            sold.append((event, gone))
+            for u, n in gone:
+                copies[u] -= n
+        for event in early:
+            gone = _sold(event.gold, copies, snap, down, set(now), later)
+            if len(gone) == 1 and gone[0][0] in down:
+                sold.append((event, gone))
+                copies[gone[0][0]] -= gone[0][1]
         for u in now:
             copies[u] = max(copies[u], 3 ** (r.fought.get(u, 1) - 1))
         board = now

@@ -17,8 +17,8 @@ from vod_fake import FakeVideo, Painter, Script, en, item, pattern, table, units
 from tft_helper.vod import cli
 from tft_helper.vod import digest as D
 from tft_helper.vod import hud as H
-from tft_helper.vod.detail import story
-from tft_helper.vod.game import build, likely_comp, position, same_line, stage_at
+from tft_helper.vod.detail import _before_roll, story
+from tft_helper.vod.game import Span, build, likely_comp, position, same_line, stage_at
 from tft_helper.vod.hud import Hud
 from tft_helper.vod.icons import IconFiles
 from tft_helper.vod.reader import VERSION, Reading
@@ -257,6 +257,12 @@ def test_equally_priced_sales_name_everyone_they_could_be(zh, table):
     said = [line for line in story(game, "2-6", log.rows, zh).splitlines() if "卖牌" in line]
     assert said == [f"  +{t} 秒 卖牌 +2 金，多半是 艾希 或 内瑟斯" for t in (10, 20)] or said == [
         f"  +{t} 秒 卖牌 +2 金，多半是 内瑟斯 或 艾希" for t in (10, 20)]
+
+
+def test_gold_left_before_a_roll():
+    """搜牌之前剩多少：金币和商店变的先后差一点也行；搜的同时捡到 1 块、免费搜牌都不加错。"""
+    gold = [Span(0, 9.8, 24), Span(9.8, 20, 22), Span(20, 29.9, 18), Span(29.9, 40, 17), Span(40, 60, 12), Span(60, 60.2, 8), Span(60.2, 90, 6)]
+    assert [_before_roll(gold, t) for t in (10, 30, 50, 60.3)] == [24, 18, 12, 8]
 
 
 # ---- 很多局 --------------------------------------------------------------------
