@@ -31,6 +31,7 @@ MAX_SOLUTIONS = 600
 MAX_STEPS = 60_000
 STARS = 3
 MAX_ON_BOARD = 12          # 最高一档比这还多的羁绊，数的肯定不是人（K/DA 最高 21）
+OLD_FIRST = 3              # 名字说明写一个人就激活、画面上却没激活的羁绊，是旧版本的录像：海之歌现在 1 个，19.1 的录像里要 3 个
 
 # 下面这些分数都是“对数几率”（几率取自然对数，0 = 一半一半），按 2026-12-21 的 8 局真实对局、约 3300 次
 # “这个英雄这回合在不在场”统计出来的：上回合在场的这回合 92% 还在，这回合刚买的 32% 直接上场，
@@ -191,7 +192,7 @@ def _needs(panel: TraitPanel, table: TraitTable, emblems: Counter[str], misread:
         elif row.count is not None:
             a = b = row.count
         else:
-            a, b = (first, 99) if row.active else (1, max(1, first - 1))
+            a, b = (first, 99) if row.active else (1, first - 1 if first > 1 else OLD_FIRST - 1)
         extra = emblems.get(trait, 0)
         a, b = max(0, a - extra), b - extra
         if b < 0:
@@ -229,7 +230,7 @@ def _search(need: _Need, table: TraitTable, size: int, owned: Collection[str], s
                     return False
             else:
                 # 激活的排在前面，所以没显示的一般都没激活：人数不能到第一档。
-                # 看到了一定在场的不管这条：有的羁绊（海之歌）写着一个人就激活，录像里却排在没激活的后面，没显示出来
+                # 看到了一定在场的不管这条：旧版本的录像里，激活要的人可能更多（见 OLD_FIRST）
                 if not need.hidden_active and unit not in sure and extra[t] + 1 >= table.first.get(t, 1):
                     return False
                 new += extra[t] == 0

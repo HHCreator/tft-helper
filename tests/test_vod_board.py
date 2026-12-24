@@ -166,8 +166,18 @@ def test_the_rest_of_the_board_is_still_worked_out(zh, table):
         assert set(out.units) == set(board) and out.agrees and set(out.seen) == set(board[::2]), comp.name
 
 
+def test_old_recordings_need_more_for_the_same_trait(zh, table):
+    """海之歌现在 1 个人就激活，19.1 的录像里要 3 个：两个人时写着没激活，没激活的人数又看不清。"""
+    board = units("Nasus Mel Thresh Jhin Galio Ashe Renekton")
+    whole = trait_panel(board, zh, table)
+    rows = sorted((TraitCount(r.trait, None, False) if r.trait == "DA_OceanSong19" else r for r in whole.rows), key=lambda r: not r.active)
+    assert TraitCount("DA_OceanSong19", 2, True) in whole.rows and whole.hidden == 0
+    out = solve_game([Clue(((TraitPanel(tuple(rows), whole.hidden), 1.0),), 7, Counter(board))], table)[0]
+    assert set(out.units) == set(board) and out.agrees
+
+
 def test_a_seen_face_may_bring_a_trait_that_is_not_shown(zh, table):
-    """名字说明里写着一个人就激活的羁绊，录像里排在没激活的后面、没显示出来：看到的英雄照样算，没看到的那个也推得出来。"""
+    """旧版本的录像里，这个羁绊一个人还没激活，排在后面没显示出来：看到的英雄照样算，没看到的那个也推得出来。"""
     board = units("Nasus Mel Thresh Jhin Galio KSante Taric")
     whole = trait_panel(board, zh, table)
     rows = tuple(r for r in whole.rows if r.trait != "DA_OceanSong19")

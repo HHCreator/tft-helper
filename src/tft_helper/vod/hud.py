@@ -71,6 +71,7 @@ TEAM_SIDE, TEAM_EDGE = Box(1690, 350, 1790, 740, "right"), 1742.0  # 在哪一�
 TEAM_COLOR, TEAM_STRIPE = (21, 32, 33), 10       # 底色，和它至少有多宽
 TEAM_FLAT, TEAM_CLOSE = 5.0, 9.0                 # 实测起伏不到 3、颜色差不到 4；录像压得糊时放宽一些
 TEAM_FRAME = Box(1748, 333, 1772, 335, "right")  # 第一个头像边框的上沿，颜色说明几星
+TEAM_STARS = Box(TEAM_X - 19, TEAM_Y0 + 9, TEAM_X + 19, TEAM_Y0 + 21, "right")     # 压在头像下沿的星星
 
 # ---- 打完了 ----
 PLACE = Box(760, 304, 1160, 356)                 # 出局时画面中间的大字“6TH PLACE”

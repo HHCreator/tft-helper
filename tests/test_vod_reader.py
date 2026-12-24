@@ -33,7 +33,7 @@ from tft_helper.vod.debug import GREEN, annotate, describe, values
 from tft_helper.vod.game import build
 from tft_helper.vod.hud import STRAIGHT, Frame, Hud, Place, find_bar, settle_bar
 from tft_helper.vod.icons import RESULT_FACE, TEAM_FACE, WORN_ITEM, AugmentIcons, IconFiles, ItemIcons, UnitIcons, bench_name, item_order
-from tft_helper.vod.reader import Choice, HudReader, Names, Reading, _count, calibrate, level_of, place_of, scan
+from tft_helper.vod.reader import VERSION, Choice, HudReader, Names, Reading, _count, calibrate, level_of, place_of, scan, stale
 from tft_helper.vod.text import NameIndex, TextReader
 from tft_helper.vod.video import Video, VideoError
 
@@ -242,6 +242,7 @@ def test_own_team_is_read_from_the_damage_numbers(en, reader, screen):
     team = units("Thresh Jhin Mel Galio KSante Nasus Lucian Olaf Taric")
     read = lambda **change: reader.team(Frame(Painter(en)(replace(screen, **change))))  # noqa: E731
     assert read(team=team, damage=(900, 675, 429), stars=(1, 2, 3)) == [[u, s] for u, s in zip(team, (1, 2, 3, 1, 1, 1, 1, 1, 1))]
+    assert read(team=team[:4], stars=(3, 3, 1, 2)) == [[u, s] for u, s in zip(team, (3, 3, 1, 2))]      # 金框有深有浅，深的靠星星认
     assert read(team=("召唤物", *team[:4], "召唤物")) == [["", None], *([u, 1] for u in team[:4])]
     assert read(team=team[:1]) == [[team[0], 1]]
     assert read() == [] and read(health=(62, 1)) == [] and read(damage=(675, 429)) == []
@@ -594,6 +595,36 @@ def test_command_line_check_pictures(offline, clip, tmp_path, capsys):
     assert list(tmp_path.glob("对局 1_核对_*.png"))
     said = capsys.readouterr().out
     assert re.search("底部那一条偏移 6[678] 像素", said) and "金币" in said
+
+
+def test_only_the_frames_that_changed_are_read_again(offline, en, screen, tmp_path, capsys):
+    """这一版只改了几星的认法：以前存的读数照时间重看那几帧，别的不动，也不用全部重认。"""
+    team = units("Thresh Jhin Mel Galio KSante")
+    path = film(tmp_path / "旧的.avi", Painter(en, 67),
+                [replace(screen, stage="4-1"), replace(screen, stage="4-1", team=team, stars=(1, 2, 3)), replace(screen, stage="4-2")], 35)
+    assert cli.main([str(path)]) == 0
+    saved = tmp_path / "旧的.readings.jsonl"
+    readings, meta = cli.load_readings(saved)
+    shown = [r.value for r in readings if r.kind == "team"]
+    assert meta["version"] == VERSION and shown == [[[u, s] for u, s in zip(team, (1, 2, 3, 1, 1))]]
+
+    wrong = [replace(r, value=[[u, 1] for u, _ in r.value]) if r.kind == "team" else replace(r, value=99) if r.kind == "gold" else r
+             for r in readings]
+    cli.save_readings(saved, [replace(r, t=r.t - 0.25) if r.kind == "team" else r for r in wrong], {**meta, "version": 6})     # 早了一点，还没弹出来
+    capsys.readouterr()
+    assert cli.main([str(path)]) == 0 and "重看了 1 帧" in capsys.readouterr().err
+    again, meta = cli.load_readings(saved)
+    assert [r.value for r in again if r.kind == "team"] == shown and meta["version"] == VERSION
+    assert {r.value for r in again if r.kind == "gold"} == {99}
+    assert cli.main([str(path)]) == 0 and "用存下来的读数\n" in capsys.readouterr().err       # 已经是新的了
+
+    # 再旧的什么都改了；录像不在了的也没法重看
+    assert stale(VERSION) == () and stale(6) == ("team",) and stale(5) is None
+    cli.save_readings(saved, wrong, {**meta, "version": 5})
+    assert cli.main([str(path)]) == 0 and "要重认加 --again" in capsys.readouterr().err
+    path.unlink()
+    cli.save_readings(saved, wrong, {**meta, "version": 6})
+    assert cli.main([str(saved)]) == 0 and "要重认加 --again" in capsys.readouterr().err
 
 
 def test_command_line_puts_a_moved_picture_right(offline, en, screen, tmp_path, capsys):

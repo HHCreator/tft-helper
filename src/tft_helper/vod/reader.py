@@ -59,6 +59,7 @@ from tft_helper.vod.hud import (
     STAGE_ONE,
     STRAIGHT,
     TEAM_FRAME,
+    TEAM_STARS,
     TEAM_PITCH,
     TEAM_ROWS,
     TEAM_X,
@@ -84,7 +85,8 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 6                   # 认法变了就加一：以前认过的录像可以用 --again 重认
+VERSION = 7                   # 认法变了就加一：以前认过的录像可以用 --again 重认
+ONLY = {7: ("team",)}         # 这一版只改了这几种读数的认法：旧读数照存下来的时间重看那几帧就行，不用全部重认
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 MAX_EXTRA_UNITS = 4           # 人口最多比等级多几个（海克斯、金铲铲冠冕给的）
 OWN_HEALTH_HEIGHT = 14        # 自己的血量字比别人的大：1080p 上 16~17 像素，别人的最多 11
@@ -93,7 +95,8 @@ CHOICE_WORDS = ("选择一个", "chooseone")
 STAGE_ROUNDS = {1: 4}         # 第一阶段 4 回合，后面都是 7 回合
 STAGE_SCORE = 0.3             # 回合数至少要认得这么有把握：框里其实没有字时也会凑出数字来，只有 0.1 左右
 RANKS = "一二三四五六七八"
-GOLD_FRAME = 125              # 边框偏红、又有这么亮的是金色（三星），暗的是棕色（一星）
+GOLD_FRAME = 125              # 边框偏红、又有这么亮的一定是金色（三星）
+GOLD_STARS = 35               # 头像下沿有这么多黄点的是三星。实测 696 个头像：三星都在 50 个以上，别的都不到 20 个
 
 
 @dataclass(frozen=True)
@@ -199,10 +202,18 @@ class HudReader:
         rows: list[list[Any]] = []
         for k in range(TEAM_ROWS):
             unit = self.fighters.match(self.hud, frame, TEAM_X + dx, TEAM_Y0 + k * TEAM_PITCH)
-            rows.append([unit, frame_stars(self.hud.crop(frame, TEAM_FRAME.moved(dx, k * TEAM_PITCH)))] if unit else ["", None])
+            edge, below = (self.hud.crop(frame, box.moved(dx, k * TEAM_PITCH)) for box in (TEAM_FRAME, TEAM_STARS))
+            rows.append([unit, frame_stars(edge, below)] if unit else ["", None])
         while rows and not rows[-1][0]:       # 英雄从第一行往下连着排：后面的是真没有
             rows.pop()
         return rows
+
+    def again(self, kind: str, frame: Frame, before: Any) -> Any:
+        """照着以前的读数重看一帧（见 ONLY）。取到的帧差了一点，看到的不是同一样东西时是 None。"""
+        if kind != "team":
+            raise ValueError(kind)
+        now = self.team(frame)
+        return now if [unit for unit, _ in now] == [unit for unit, _ in before] else None
 
     # ---- 打完了 ----
 
@@ -356,12 +367,22 @@ def level_of(text: str) -> int | None:
     return int(found[-1]) if found and 1 <= int(found[-1]) <= MAX_LEVEL else None
 
 
-def frame_stars(edge: np.ndarray) -> int:
-    """伤害统计里头像边框的颜色 → 几星：棕色一星，银色两星，金色三星。
+def frame_stars(edge: np.ndarray, below: np.ndarray) -> int:
+    """伤害统计里的头像是几星。edge 是边框的上沿：棕色一星，银色两星；below 是下沿，三星压着黄色的星星。
 
-    一星中位 (80, 60, 45)，两星 (108, 127, 136)，是量过的；三星还没在录像里见过，按别处的金色算。"""
+    边框一星中位 (80, 60, 45)，两星 (108, 127, 136)。三星的金框有深有浅，红色从 73 到 171，一半和棕色分不开，所以看星星。"""
+    import cv2
+
     r, _, b = np.median(edge.reshape(-1, 3), axis=0)
-    return 2 if b >= r else 3 if r >= GOLD_FRAME else 1
+    hue, full, light = cv2.split(cv2.cvtColor(below, cv2.COLOR_RGB2HSV))
+    yellow = int(((hue >= 19) & (hue <= 33) & (full > 110) & (light > 150)).sum())
+    return 3 if yellow >= GOLD_STARS or (b < r and r >= GOLD_FRAME) else 2 if b >= r else 1
+
+
+def stale(version: int) -> tuple[str, ...] | None:
+    """第 version 版的读数，后来哪几种的认法改过。None 是改得多，要全部重认。"""
+    later = range(version + 1, VERSION + 1)
+    return tuple(dict.fromkeys(kind for v in later for kind in ONLY[v])) if all(v in ONLY for v in later) else None
 
 
 def _silver(color: Sequence[float]) -> bool:

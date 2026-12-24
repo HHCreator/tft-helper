@@ -20,7 +20,7 @@ import os
 import re
 import sys
 import time
-from dataclasses import astuple
+from dataclasses import astuple, replace
 from itertools import islice
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
@@ -42,7 +42,7 @@ from tft_helper.vod.icons import (
     http_fetch,
     item_order,
 )
-from tft_helper.vod.reader import VERSION, HudReader, Names, Reading, calibrate, scan
+from tft_helper.vod.reader import VERSION, HudReader, Names, Reading, calibrate, scan, stale
 from tft_helper.vod.tape import READINGS, Tape, join, recorded, short_names, stem_of
 from tft_helper.vod.text import TextReader
 from tft_helper.vod.video import Video, VideoError
@@ -52,6 +52,7 @@ SUMMARY = "汇总"
 LANGS = {"zh": "zh_cn", "en": "en_us"}
 CALIBRATE_FRAMES = 60
 SHEET_ROUNDS = 30
+NEXT_LOOK = 0.2               # 秒：重看某一帧时没看到，再往后看这么久
 
 
 def parse_time(text: str) -> float:
@@ -251,6 +252,22 @@ def recognize(session: Session, path: Path, args: argparse.Namespace) -> tuple[l
     return readings, meta
 
 
+def relook(session: Session, path: Path, readings: Sequence[Reading], meta: Mapping[str, Any], kinds: Sequence[str]) -> list[Reading]:
+    """后来只改了 kinds 这几种读数的认法：照存下来的时间重看那几帧，别的不动。"""
+    video, out = Video(path), list(readings)
+    reader = session.reader(video, meta["lang"], float(meta["bar"]), Place(*meta.get("place", ())))
+    left = [k for k, r in enumerate(out) if r.kind in kinds]
+    for later in (0.0, NEXT_LOOK):              # 照时间取的帧可能差一点，正好还没弹出来
+        wanted = {out[k].t + later: k for k in left}
+        for frame in video.at(wanted):
+            k = wanted[frame.t]
+            now = reader.again(out[k].kind, frame, out[k].value)
+            if now is not None:
+                out[k] = replace(out[k], value=now)
+                left.remove(k)
+    return out
+
+
 def saved_of(path: Path, args: argparse.Namespace) -> Path:
     """这个录像的读数存在哪。"""
     return path if path.name.endswith(READINGS) else (args.out or path.parent) / f"{path.stem}{READINGS}"
@@ -262,7 +279,14 @@ def readings_of(session: Session, path: Path, args: argparse.Namespace, quiet: b
     if path == saved or (saved.is_file() and not args.again):
         readings, meta = load_readings(saved)
         if path == saved or meta.get("asked", [0.0, None]) == [args.start, args.end]:
-            if not quiet:
+            kinds = stale(meta.get("version", 1))
+            if kinds and path != saved:
+                began = time.monotonic()
+                readings, meta = relook(session, path, readings, meta, kinds), {**meta, "version": VERSION}
+                save_readings(saved, readings, meta)
+                print(f"{path.name}：认法后来改过一点，重看了 {sum(r.kind in kinds for r in readings)} 帧，"
+                      f"用了 {round(time.monotonic() - began)} 秒", file=sys.stderr)
+            elif not quiet:
                 old = meta.get("version", 1) < VERSION
                 print(f"{path.name}：用存下来的读数" + ("；认法后来改过，要重认加 --again" if old else ""), file=sys.stderr)
             return readings, meta

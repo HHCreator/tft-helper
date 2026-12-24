@@ -268,13 +268,14 @@ class Painter:
             x, y = self._x(H.TEAM_X + self.stats_dx, "right"), H.TEAM_Y0 + k * H.TEAM_PITCH
             if k < len(s.team):
                 stars = s.stars[k] if k < len(s.stars) else 1
-                edge = {1: (80, 60, 45), 2: (108, 127, 136), 3: (190, 150, 60)}[stars]
+                edge = {1: (80, 60, 45), 2: (108, 127, 136), 3: (190, 150, 60) if k % 2 else (96, 76, 38)}[stars]    # 金框有深有浅
+                star = (240, 200, 70) if stars == 3 else tuple(min(255, c + 60) for c in edge)
                 d.rectangle([x - 18, y - 18, x + 17, y + 17], fill=edge)
                 icon = Image.fromarray(pattern(s.team[k])[..., :3]).resize((28, 28), Image.LANCZOS)
                 image.paste(icon, (round(x - 14), round(y - 14)))
                 for i in range(stars):
                     sx = x + (i - (stars - 1) / 2) * 10
-                    d.rectangle([sx - 4, y + 11, sx + 3, y + 17], fill=tuple(min(255, c + 60) for c in edge))
+                    d.rectangle([sx - 4, y + 11, sx + 3, y + 17], fill=star)
             if k < len(s.damage):
                 self._digits(d, 1808, y, s.damage[k], 12, "right")
 
