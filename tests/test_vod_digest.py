@@ -111,6 +111,38 @@ def test_a_carry_he_never_unlocked_is_not_the_better_route(zh, table, planner):
     assert D.hand_text(two, zh).endswith("｜烬 2")                    # 内瑟斯是二费，两张不写
 
 
+def test_augment_choices_are_compared_with_the_tier_list(zh, table):
+    """每次三选一写明没选哪几张、各是什么档位；汇总数一数选了最高档的有几次。"""
+    log = Log(zh, table)(0, bar=True, stage="2-1", level=4).board(3, "Olaf Taric Nasus Sett")
+    log(5, choice={"kind": "augment", "cards": ["DA_BeltSmith1", "DA_FourFourTime", "DA_OneTwosThree"]})
+    log(9, choice={"kind": "augment", "cards": ["DA_BeltSmith1", "DA_TheDrop", "DA_OneTwosThree"]})(12, choice=None)
+    log(13, augments=[["DA_TheDrop"]])(40, stage="3-2").board(43, "Olaf Taric Nasus Sett")
+    log(45, choice={"kind": "augment", "cards": ["DA_AllThatShimmers", "DA_ClearMind", "DA_HeartOfSteel"]})(50, choice=None)
+    log(51, augments=[["DA_TheDrop"], ["DA_ClearMind"]])(80, stage="4-2")
+    log(85, choice={"kind": "augment", "cards": ["DA_Cloning", "DA_RadiantRelic", "DA_TheTraitTree"]})(90, choice=None)
+    d = D.digest(build(log.rows, zh, table, 120.0)[0], zh)
+    assert "  三选一 2-1 选 Drop S，没选 带之工匠 A、一二二三 C，换了 1 张；3-2 选 清晰头脑 C，没选 闪若金鳞 S、心之钢 B；" in D.text(d, zh)
+    assert "4-2 没看清选了哪张：克隆 B、光明圣物 B、羁绊树 S" in D.text(d, zh)
+    assert D._picked([d, d], zh) == ["三选一里档位有高有低的 4 次，选了最高档的 2 次（随便选大约 1 次；档位是 MetaTFT 现在的）"]
+    assert D._picked([replace(d, picks=())], zh) == []
+    assert D.to_dict(d, zh)["picks"][0] == {"stage": "2-1", "cards": ["带之工匠", "Drop", "一二二三"], "picked": "Drop", "rerolls": 1}
+
+
+def test_settling_without_a_big_turn_is_written_too(zh, table):
+    """一个一个换上来的，没有大变阵：也写明是哪回合定下来的、那时刚发生了什么。"""
+    boards = "Olaf Kennen Sett Nasus Galio Taric", "Olaf Kennen Jhin Mel Nasus Galio Taric", "Thresh Kennen Jhin Mel Nasus Galio KSante"
+    log = Log(zh, table)(0, bar=True, stage="3-1", level=6, gold=30, health=[80, 3]).board(3, boards[0])
+    log(40, stage="3-2", level=7, gold=12).board(45, boards[1]).team(75, boards[1])
+    log(80, stage="3-3").board(85, boards[2]).team(114, boards[2])(117, bar=False)(119, result={"place": 4})
+    d = D.digest(build(log.rows, zh, table, 120.0)[0], zh)
+    assert (d.settled, d.landed.stage, d.turns) == ("3-2", "3-2", ())
+    assert "  3-2 定下来（7 级 12 金 80 血）上 烬、梅尔，下 瑟提｜升 7" in D.text(d, zh) and D.to_dict(d, zh)["landed"] == "升 7"
+
+    # 一开始录就在走的，不知道是哪回合定下来的
+    d = D.digest(build([r for r in log.rows if r.t >= 40], zh, table, 120.0)[0], zh)
+    assert d.settled == d.first == "3-2" and "定下来" not in D.text(d, zh)
+
+
 def test_summary_says_what_is_usual(zh, table, planner):
     """每级哪回合升、定阵点上手里有什么，都取中位数；一局没看到的不算进去。"""
     rows, end = played(zh, table)
