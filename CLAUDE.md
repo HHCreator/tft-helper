@@ -13,8 +13,8 @@ pip install httpx                                   # 新容器里第一次
 python3 tools/mtft.py comps --top 15                # 阵容榜（档位、平均名次、前四、升级节奏、最终阵容）
 python3 tools/mtft.py comps -q 锤石 烬               # 含这些英雄 / 羁绊的阵容
 python3 tools/mtft.py comp 锤石 --detail             # 一个阵容：出装、海克斯、升级节奏、每级搜牌、前期过渡、各等级阵容、站位、阵容代码、装备优先级、优先给谁带装备
-python3 tools/mtft.py comps --rank 大师以上          # 换段位（默认 铂金+，和网页一样；只影响阵容统计）
-python3 tools/mtft.py unit 烬 / item 无尽之刃 / aug 闪若金鳞 / augs --tier S / craft 暴风大剑 拳套
+python3 tools/mtft.py comps --rank 大师以上          # 换段位（默认 铂金+，和网页一样；只影响阵容统计和装备评级）
+python3 tools/mtft.py unit 烬 / item 无尽之刃 / items --kind 神器 / aug 闪若金鳞 / augs --tier S / craft 暴风大剑 拳套
 python3 tools/mtft.py check / check 锤石             # 和 tactics.tools、TFT Academy 互相核对阵容强弱；看一个阵容差在哪
 python3 tools/mtft.py find 纹章 / raw comps_data --pick results.data.tft_set   # 其他任何数据
 ```
@@ -55,3 +55,9 @@ Riot 的 TFT 政策不允许对局中的应用根据玩家当前的对局状态�
 - 认装备推荐阵容在 `src/tft_helper/dev/`，只有 `--dev` 或 `TFT_HELPER_DEV=1` 时加载，`packaging/TftHelper.spec` 不打包它，
   exe 自检会检查。不要把它挪到别的包里，也不要在公开版里默认打开。
 - 录像识别 `src/tft_helper/vod/` 同样不打包，只处理录好的文件，不要接到小窗或正在进行的对局上。
+- 局内认选装备（`vision/items.py`）只显示装备评级和适配英雄的档位（对谁都一样），不看玩家场上有谁、手里有什么。
+
+## 改了局内识别以后
+
+用录好的对局跑一遍真正的识别流程（只离线用，不打包）：`PYTHONPATH=src python3 -m tft_helper.vod.live 录像.mp4 --summary`，
+去掉 `--summary` 会列出认出的每一次。选装备的假面板用 `tests/pick_fake.py` 画。

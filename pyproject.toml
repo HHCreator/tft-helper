@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tft-helper"
 dynamic = ["version"]
-description = "云顶之弈助手：盖在游戏上的置顶小窗（阵容、出装、装备合成、海克斯强度档），数据来自 MetaTFT"
+description = "云顶之弈助手：盖在游戏上的置顶小窗（阵容、出装、装备合成、装备和海克斯的评级），数据来自 MetaTFT"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

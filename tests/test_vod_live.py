@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Generator, Sequence
 
 import numpy as np
@@ -62,7 +63,13 @@ class Clip:
         return item_lines(items) if image.height < 100 else augment_lines(augments)
 
 
-def test_replay_lists_what_the_overlay_would_have_shown(snap):
+@pytest.fixture
+def instant(monkeypatch):
+    """认字、比画面都当作不花时间：结果不随机器快慢变。"""
+    monkeypatch.setattr(live, "time", SimpleNamespace(perf_counter=lambda: 0.0))
+
+
+def test_replay_lists_what_the_overlay_would_have_shown(snap, instant):
     shop, other = pick_fake.arena(), pick_fake.arena()
     other.paste((200, 40, 40), (400, 940, 900, 1060))        # 刷新了商店
     slide = [with_augments(pick_fake.panel(ARTIFACTS, slide=0.2 - 0.05 * i)) for i in range(4)]
@@ -75,8 +82,8 @@ def test_replay_lists_what_the_overlay_would_have_shown(snap):
     assert shown == out.shown and [s.kind for s in shown] == ["装备", "海克斯"]
     items, augments = shown
     assert items.names == ARTIFACTS and items.missing == 0 and items.scores == (1, 1, 1)
-    assert 4.4 <= items.start < 5.2 and 7.4 <= items.end < 8       # 4.4 秒时滑到位，7.4 秒时收起来
-    assert items.settled is not None and 0 <= items.settled < 0.8
+    assert 4.4 <= items.start < 5 and 7.4 <= items.end < 7.9       # 4.4 秒时滑到位，7.4 秒时收起来
+    assert items.settled is not None and 0 <= items.settled < 0.6
     assert augments.names == AUGMENTS and 2 <= augments.start < 4.5 and 7.4 <= augments.end < 9
     assert out.item_reads <= 8 and len(out.reads) > out.item_reads and out.seconds == pytest.approx(10.3, abs=0.15)
     assert min(out.opened) > 4
@@ -87,7 +94,7 @@ def test_replay_lists_what_the_overlay_would_have_shown(snap):
     assert "装备：显示 1 次，3 张（3 张名字完全一致），0 张没认出" in text and "海克斯：显示 1 次" in text
 
 
-def test_replay_reports_unread_and_misread_cards(snap):
+def test_replay_reports_unread_and_misread_cards(snap, instant):
     clip = Clip((2, pick_fake.panel(ARTIFACTS), ("大亨之铠", "投机者之刀", "看不清"), ()))
     (shown,) = live.replay(clip, snap, engine=lambda: clip)
     assert shown.names == ("大亨之铠", "投机者之刃") and shown.missing == 1
@@ -96,7 +103,7 @@ def test_replay_reports_unread_and_misread_cards(snap):
     assert "没有" in "\n".join(live.summary(live.Result()))    # 什么都没看到时也能汇总
 
 
-def test_replay_can_pretend_the_game_window_is_smaller(snap):
+def test_replay_can_pretend_the_game_window_is_smaller(snap, instant):
     sizes = []
 
     class Small(Clip):

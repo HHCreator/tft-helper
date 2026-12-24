@@ -354,7 +354,8 @@ def test_recognized_items_are_listed_on_top(page, qapp, store, snap):
     page.area.verticalScrollBar().setValue(200)
     page.resize(300, 240)                            # 小窗缩得很矮：跟着列表滚动，不挤成一团
     page.set_live([snap.items[HYDRA], snap.items[MAIL], snap.items[BLADE]])
-    qapp.processEvents()
-    assert page.live.height() >= page.live.sizeHint().height() > 200 and page.area.verticalScrollBar().value() == 0
+    assert wait_until(qapp, lambda: not store.fits_pending(BLADE))
+    assert page.live.height() >= page.live.heightForWidth(page.live.width()) > 200
+    assert page.area.verticalScrollBar().value() == 0
     page.set_live(())
     assert page.live.isHidden() and "刚认出的装备" not in page.text()
