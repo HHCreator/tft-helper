@@ -261,6 +261,22 @@ def test_a_big_change_says_what_just_happened(game, zh, table):
     assert D.turn_text(D.Turn("3-2", None, None, None, "", "", (), (), None, (), (), ()), zh).endswith("没看到升级、海克斯、装备或者两星")
 
 
+def test_big_changes_are_compared_with_ordinary_rounds(game, zh):
+    """几乎每回合都会得到装备：要和没变阵的回合比，才知道是不是它引起的。开头人还没几个的回合不算。"""
+    def move(stage: str, big: bool = False, leveled: int | None = None, items: tuple[str, ...] = (), early: bool = False) -> D.Turn:
+        return D.Turn(stage, 6, 10, 80, "", "", (), (), leveled, (), items, (), big=big, early=early)
+
+    moves = (move("1-3", early=True, leveled=3), move("2-5", leveled=5), move("3-1", items=(SWORD,)), move("3-2", True, 6, (SWORD,)),
+             move("3-3", items=(SWORD,)), move("3-5"), move("4-2", True, 8))
+    d = replace(D.digest(game, zh), moves=moves, settled="4-2", first="1-3")
+    assert [t.stage for t in d.turns] == ["3-2", "4-2"] and d.landed.stage == "4-2"
+    said = D.summary([d], zh).splitlines()
+    assert "大变阵 2 次：升级 2 次，刚得到装备 1 次；回合 3-2 1 次、4-2 1 次" in said
+    assert "  和没有大变阵的 4 回合比：升级 100% 比 25%，刚选完海克斯 0% 比 0%，刚得到装备 50% 比 50%" in said
+    assert "定下来的那回合（1 局）：升级 1 局" in said
+    assert D.to_dict(d, zh)["calm"] == [["升级"], ["刚得到装备"], ["刚得到装备"], []]
+
+
 def test_a_change_made_to_unlock_someone(zh, table, planner):
     """扎克要先上 5 个海之歌或者主宰：3-2 换上的安妮、塔里克凑了条件，3-3 商店里才有扎克。金币多的那次卖了人。"""
     log = Log(zh, table)(0, stage="3-1", bar=True, level=6, gold=30).board(5, "Olaf Nasus Sett Kennen Jhin").team(38, "Jhin Olaf Nasus Sett Kennen")

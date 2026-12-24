@@ -18,7 +18,7 @@ from typing import Any, Iterable, Sequence
 from tft_helper.data.models import Comp, Unit
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import LOCK, START, TIE, Advice, Hand, Planner, round_text, strong_comps
-from tft_helper.vod.game import Game, Round, likely_comp, position, same_line, stage_at, stage_key
+from tft_helper.vod.game import MIN_TURN, Game, Round, likely_comp, position, same_line, stage_at, stage_key
 from tft_helper.vod.stock import Stock, stocks
 
 POINTS = tuple(round_text(start) for start, _ in LOCK.values())    # 3-2、3-5、4-2、5-1
@@ -30,6 +30,7 @@ LATEST_FIRST = "3-1"          # 从这回合以后才看到的，算只录到半
 BIG_ROLL = 3                  # 一回合搜这么多次以上才单独写出来
 UNLOCK_SOON = 2               # 换上来以后这么多回合里解锁了谁，就算这次变阵凑了它的条件
 TIERS = "SABCD"               # 海克斯的档位，从高到低
+ANYTIME = ("升级", "刚选完海克斯", "刚得到装备")     # 没换人的回合也会有的事：变阵的回合比平时多见得多，才像是它引起的
 EVEN = 0.1                    # 装备用得上几件、关键牌凑齐几成，差这么点的算一样
 
 
@@ -166,7 +167,7 @@ def tempo(game: Game) -> Tempo:
 
 @dataclass(frozen=True)
 class Turn:
-    """一次大变阵：从什么换成什么，换之前刚发生了什么（上一个棋盘定下来以后）。"""
+    """一回合的棋盘比上一个推出来的换了谁，换之前刚发生了什么（上一个棋盘定下来以后）。"""
 
     stage: str
     level: int | None                   # 回合开始时的
@@ -182,6 +183,8 @@ class Turn:
     ready: tuple[str, ...]              # 新上场的里面已经够两星的
     unlocked: tuple[str, ...] = ()      # 新上场的里面刚解锁的
     toward: tuple[tuple[str, tuple[str, ...]], ...] = ()     # 随后解锁了谁 → 新上场的里面谁凑了它的条件
+    big: bool = True                    # 是不是大变阵
+    early: bool = False                 # 上一个棋盘人太少，换得再多也不算大变阵
 
     @property
     def reasons(self) -> tuple[str, ...]:
@@ -191,32 +194,31 @@ class Turn:
         return tuple(name for name, yes in found if yes)
 
 
-def big_turns(game: Game, held: Sequence[Stock], snap: Snapshot, settled: str = "") -> tuple[tuple[Turn, ...], Turn | None]:
-    """(每次大变阵, 定下来的那回合换了什么)。settled 是从哪一回合起一直在走最后的阵容。"""
-    out, landed = [], None
-    last, like = 0, ""        # 上一个推出来的棋盘是第几回合的，最像哪个阵容
+def moves(game: Game, held: Sequence[Stock], snap: Snapshot) -> tuple[Turn, ...]:
+    """每个推出来了棋盘的回合换了什么。没有大变阵的也要：看得出升级、选海克斯这些事平时有多常见。"""
+    out: list[Turn] = []
+    last, like, size = 0, "", 0        # 上一个推出来的棋盘：第几回合的，最像哪个阵容，几个人
     used = {u for r in game.rounds for u in (*(e.unit for e in r.bought), *(r.board.units if r.board else ()))}
     # 解锁了但是从来没买的，只是碰巧凑够了条件
     opened = {u: k for u, k in first_seen(game).items() if u in used and u in snap.units and snap.units[u].unlockable}
     for k, r in enumerate(game.rounds):
-        if r.turn or (r.stage == settled and r.board is not None):
-            since = game.rounds[last].set_at
-            before = game.rounds[k - 1].level if k else None
-            helpers = ((u, _helpers(snap.units[u], r.entered, snap)) for u, j in opened.items() if k <= j <= k + UNLOCK_SOON and u not in r.entered)
-            turn = Turn(
-                r.stage, r.level_start, r.gold_start, r.health, like, r.comp, r.entered, r.left,
-                leveled=r.level if None not in (r.level, before) and r.level > before else None,
-                augments=tuple(p.picked for p in game.picks if p.kind == "augment" and p.picked and since < p.t1 <= r.set_at),
-                items=tuple(i for s in held[last + 1:k + 1] for i in s.coming),
-                ready=tuple(u for u in r.entered if r.stars.get(u, 1) >= 2),
-                unlocked=tuple(u for u in r.entered if k - 1 <= opened.get(u, -9) <= k),
-                toward=tuple((u, who) for u, who in helpers if who),
-            )
-            out += [turn] if r.turn else []
-            landed = turn if r.stage == settled else landed
-        if r.board is not None:
-            last, like = k, r.comp
-    return tuple(out), landed
+        if r.board is None:
+            continue
+        since = game.rounds[last].set_at
+        before = game.rounds[k - 1].level if k else None
+        helpers = ((u, _helpers(snap.units[u], r.entered, snap)) for u, j in opened.items() if k <= j <= k + UNLOCK_SOON and u not in r.entered)
+        out.append(Turn(
+            r.stage, r.level_start, r.gold_start, r.health, like, r.comp, r.entered, r.left,
+            leveled=r.level if None not in (r.level, before) and r.level > before else None,
+            augments=tuple(p.picked for p in game.picks if p.kind == "augment" and p.picked and since < p.t1 <= r.set_at),
+            items=tuple(i for s in held[last + 1:k + 1] for i in s.coming),
+            ready=tuple(u for u in r.entered if r.stars.get(u, 1) >= 2),
+            unlocked=tuple(u for u in r.entered if k - 1 <= opened.get(u, -9) <= k),
+            toward=tuple((u, who) for u, who in helpers if who),
+            big=r.turn, early=size < MIN_TURN,
+        ))
+        last, like, size = k, r.comp, len(r.board.units)
+    return tuple(out)
 
 
 def first_seen(game: Game) -> dict[str, int]:
@@ -285,7 +287,7 @@ class Digest:
     last: str                           # 最后一回合
     augments: tuple[str, ...]
     points: tuple[Point, ...]
-    turns: tuple[Turn, ...]             # 每次大变阵
+    moves: tuple[Turn, ...]             # 每个推出来了棋盘的回合换了谁
     doubts: tuple[str, ...]             # 前后对不上的地方：“回合 原因”
     unsure: tuple[str, ...]             # 棋盘没推出来、没推全、或者有两个以上英雄拿不准的回合
     rounds: int                         # 一共几回合
@@ -297,8 +299,17 @@ class Digest:
     first: str = ""                     # 从哪一回合开始看到的
     over: bool = True                   # 看到打完了
     old: str = ""                       # 录像是哪天的，早于现在的版本才写：阵容强弱变了，不和选路比
-    landed: Turn | None = None          # 定下来的那回合：换了谁，换之前刚发生了什么
     picks: tuple[Pick, ...] = ()        # 每次选海克斯
+
+    @property
+    def turns(self) -> tuple[Turn, ...]:
+        """每次大变阵。"""
+        return tuple(t for t in self.moves if t.big)
+
+    @property
+    def landed(self) -> Turn | None:
+        """定下来的那回合。一开始看到就在走最后的阵容的，不知道是哪回合定的。"""
+        return next((t for t in self.moves if t.stage == self.settled != self.first), None)
 
     @property
     def half(self) -> bool:
@@ -358,16 +369,15 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         points.append(point)
     seen = [r.board for r in game.rounds if r.board and r.board.seen]
     settled = settled_at(game.rounds, comp.units) if comp else ""
-    turns, landed = big_turns(game, held, snap, settled)
     return Digest(
         label, game.place or game.last_rank, comp_id, hits, size, settled, game.rounds[-1].stage,
-        game.augments, tuple(points), turns, tuple(doubts(game)),
+        game.augments, tuple(points), moves(game, held, snap), tuple(doubts(game)),
         tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
         (len(seen), sum(b.agrees for b in seen)),
         tuple((u, game.final_stars.get(u, 1), game.final_worn.get(u, ())) for u in game.final),
         planner is not None and not old and comp is not None and any(same_line(c, comp) for c in ladder(planner)),
         key_cards(game, [c for c in (comp, *(snap.comp(p.pick) for p in points if p.pick)) if c], planner) if planner else (),
-        game.rounds[0].stage, game.over, old, landed,
+        game.rounds[0].stage, game.over, old,
         tuple(Pick(p.stage, p.last, p.picked or "", p.rerolls) for p in game.picks if p.kind == "augment"),
     )
 
@@ -520,7 +530,7 @@ def text(d: Digest, snap: Snapshot) -> str:
         lines.append("  节奏 " + tempo_text(d.tempo))
     lines += ["  " + point_text(p, d.comp, snap) for p in d.points]
     lines += ["  " + turn_text(t, snap) for t in d.turns]
-    if d.landed and d.landed not in d.turns and d.landed.stage != d.first:
+    if d.landed and not d.landed.big:
         lines.append("  " + turn_text(d.landed, snap, landed=True))
     if d.cards:
         lines.append("  关键牌 " + "；".join(card_text(c, snap) for c in d.cards))
@@ -649,15 +659,23 @@ def _picked(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
 
 
 def _reasons(digests: Sequence[Digest]) -> list[str]:
-    """大变阵都在什么时候、换之前刚发生了什么。一次可以有好几样。"""
+    """大变阵、定下来都在什么时候，换之前刚发生了什么。一次可以有好几样。"""
+    count = lambda found, word: "，".join(  # noqa: E731
+        [f"{name} {n} {word}" for name, n in Counter(name for t in found for name in t.reasons).most_common()]
+        + ([f"都没看到 {none} {word}"] if (none := sum(not t.reasons for t in found)) else []))
     turns = [t for d in digests for t in d.turns]
-    if not turns:
-        return []
-    why = Counter(name for t in turns for name in t.reasons)
-    none = sum(not t.reasons for t in turns)
-    when = Counter(t.stage for t in turns).most_common(4)
-    return [f"大变阵 {len(turns)} 次：" + "，".join([f"{name} {n} 次" for name, n in why.most_common()] + ([f"都没看到 {none} 次"] if none else []))
-            + "；回合 " + "、".join(f"{stage} {n} 次" for stage, n in when)]
+    calm = [t for d in digests for t in d.moves if not t.big and not t.early]
+    out = []
+    if turns:
+        when = Counter(t.stage for t in turns).most_common(4)
+        out.append(f"大变阵 {len(turns)} 次：{count(turns, '次')}；回合 " + "、".join(f"{stage} {n} 次" for stage, n in when))
+    if turns and calm:
+        share = lambda found, name: f"{mean(name in t.reasons for t in found):.0%}"  # noqa: E731
+        out.append(f"  和没有大变阵的 {len(calm)} 回合比：" + "，".join(f"{name} {share(turns, name)} 比 {share(calm, name)}" for name in ANYTIME))
+    landed = [d.landed for d in digests if d.landed]
+    if landed:
+        out.append(f"定下来的那回合（{len(landed)} 局）：{count(landed, '局')}")
+    return out
 
 
 def _pace(group: Sequence[Digest], snap: Snapshot, planner: Planner | None) -> str:
@@ -705,6 +723,7 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
         "cards": [{"name": snap.name(c.unit), "seen": c.seen, "since": c.since, "bought": c.bought, "first": c.first} for c in d.cards],
         "levels": dict(d.tempo.levels), "rolls": dict(d.tempo.rolls), "richest": list(d.tempo.richest or ()),
         "landed": why_text(d.landed, snap) if d.landed else "",
+        "calm": [list(t.reasons) for t in d.moves if not t.big and not t.early],
         "picks": [{"stage": p.stage, "cards": [snap.name(a) for a in p.cards], "picked": snap.name(p.picked) if p.picked else "",
                    "rerolls": p.rerolls} for p in d.picks],
         "points": [{
