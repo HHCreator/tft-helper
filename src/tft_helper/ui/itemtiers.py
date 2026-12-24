@@ -171,16 +171,6 @@ class ItemTiersPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        # 局内刚认出的几件
-        self.live = QFrame()
-        self.live.setObjectName("live")
-        self.live_layout = QVBoxLayout(self.live)
-        self.live_layout.setContentsMargins(6, 4, 6, 4)
-        self.live_layout.setSpacing(6)
-        self.live_items: tuple[Item, ...] = ()
-        self.live_missing = 0
-        self.live.hide()
-        layout.addWidget(self.live)
         self.search = QLineEdit()
         self.search.setPlaceholderText("输入装备名字（选装备时搜一下这几件）")
         self.search.setClearButtonEnabled(True)
@@ -205,15 +195,28 @@ class ItemTiersPage(QWidget):
         self.hint = _label(render.ITEM_TIERS_HINT)
         layout.addWidget(self.hint)
         body = QWidget()
-        self.rows_layout = QVBoxLayout(body)
-        self.rows_layout.setContentsMargins(0, 0, 4, 0)
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 4, 0)
+        body_layout.setSpacing(6)
+        # 局内刚认出的几件：放在列表最上面一起滚动，小窗缩得很矮时才不会挤成一团
+        self.live = QFrame()
+        self.live.setObjectName("live")
+        self.live_layout = QVBoxLayout(self.live)
+        self.live_layout.setContentsMargins(6, 4, 6, 4)
+        self.live_layout.setSpacing(6)
+        self.live_items: tuple[Item, ...] = ()
+        self.live_missing = 0
+        self.live.hide()
+        body_layout.addWidget(self.live)
+        self.rows_layout = QVBoxLayout()
         self.rows_layout.setSpacing(4)
         self.rows_layout.addStretch(1)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        area.setWidget(body)
-        layout.addWidget(area, 1)
+        body_layout.addLayout(self.rows_layout, 1)
+        self.area = QScrollArea()
+        self.area.setWidgetResizable(True)
+        self.area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.area.setWidget(body)
+        layout.addWidget(self.area, 1)
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(150)
@@ -255,9 +258,9 @@ class ItemTiersPage(QWidget):
 
     def rebuild(self) -> None:
         self._stale = False
-        while self.rows_layout.count() > 1:   # 只拿出来，不删：搜索时重复用
-            self.rows_layout.takeAt(0)
-        for row in self.rows.values():
+        for row in self.shown_rows():
+            # 只拿出来，不删：搜索时重复用。不能用 takeAt：旧的那一格还挂在这一行上，Qt 会一直用它记着的高度，展开后挤成一团
+            self.rows_layout.removeWidget(row)
             row.hide()
         snap = self.snap
         if snap is None:
@@ -322,6 +325,7 @@ class ItemTiersPage(QWidget):
         if self.live_missing:
             self.live_layout.addWidget(_label(render.missing_html(self.live_missing)))
         self.live.show()
+        self.area.verticalScrollBar().setValue(0)
 
     def text(self) -> str:
         """这一页现在显示的文字（测试用）。"""

@@ -291,6 +291,23 @@ def test_a_row_opens_to_show_the_fitting_champions(page, qapp, store, fake, snap
     assert not row.expanded and not row.popular.isHidden() and fit_requests(fake) == [HYDRA]
 
 
+def test_a_row_still_opens_fully_after_the_list_was_filtered(page, qapp):
+    # 换几次种类再点开：以前这一行还是收起来时的高度，字和头像挤成一团
+    for kind in ("artifact", "", "artifact"):
+        page.set_kind(kind)
+        qapp.processEvents()
+    row = page.shown_rows()[4]
+    closed = row.height()
+    row.set_expanded(True)
+    for _ in range(5):
+        qapp.processEvents()
+    assert row.height() == row.heightForWidth(row.width()) > 2 * closed
+    row.set_expanded(False)
+    for _ in range(5):
+        qapp.processEvents()
+    assert row.height() == closed
+
+
 def test_searching_a_few_items_opens_them_all(page, qapp, store, fake, snap):
     search(page, qapp, "九头蛇")
     assert names(page) == ["巨型九头蛇"] and page.shown_rows()[0].expanded
@@ -334,6 +351,10 @@ def test_recognized_items_are_listed_on_top(page, qapp, store, snap):
     assert wait_until(qapp, lambda: store.fits(HYDRA) is not None and not store.fits_pending(MAIL))
     tiles = [t for t in page.live.findChildren(QtWidgets.QWidget) if type(t).__name__ == "UnitTile" and t.isVisibleTo(page)]
     assert {"DA_Kaisa19", "DA_Ashe19"} <= {t.unit_id for t in tiles if t.tier == "S"}
-    assert not page.live.grab().isNull()
+    page.area.verticalScrollBar().setValue(200)
+    page.resize(300, 240)                            # 小窗缩得很矮：跟着列表滚动，不挤成一团
+    page.set_live([snap.items[HYDRA], snap.items[MAIL], snap.items[BLADE]])
+    qapp.processEvents()
+    assert page.live.height() >= page.live.sizeHint().height() > 200 and page.area.verticalScrollBar().value() == 0
     page.set_live(())
     assert page.live.isHidden() and "刚认出的装备" not in page.text()
