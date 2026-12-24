@@ -48,6 +48,8 @@ class Point:
     verdict: str = ""                                # 选路和他：same 一样，near 差不多一样好，other 不一样；没法比是空
     listed: bool = False                             # 他最后走的在不在选路的前几条（SHOWN_ROUTES）里
     top: str = ""                                    # 上一次打完时伤害最高的英雄
+    locked: tuple[str, ...] = ()                     # 选路首选的关键牌里，这时还没解锁的
+    sealed: tuple[str, ...] = ()                     # 到了定阵的回合、主要英雄还没解锁，选路没列的阵容
 
 
 def judge(point: Point, advice: Advice, comp: Comp | None) -> Point:
@@ -105,7 +107,7 @@ def tempo(game: Game) -> Tempo:
 
 @dataclass(frozen=True)
 class Turn:
-    """一次大变阵：从什么换成什么，换之前刚发生了什么（这回合和上一回合里）。"""
+    """一次大变阵：从什么换成什么，换之前刚发生了什么（上一个棋盘定下来以后）。"""
 
     stage: str
     level: int | None                   # 回合开始时的
@@ -132,24 +134,26 @@ class Turn:
 
 def big_turns(game: Game, held: Sequence[Stock], snap: Snapshot) -> tuple[Turn, ...]:
     out = []
-    like = ""                 # 上一个推出来的棋盘最像哪个阵容
-    opened = {u: k for u, k in first_seen(game).items() if u in snap.units and snap.units[u].unlockable}
+    last, like = 0, ""        # 上一个推出来的棋盘是第几回合的，最像哪个阵容
+    used = {u for r in game.rounds for u in (*(e.unit for e in r.bought), *(r.board.units if r.board else ()))}
+    # 解锁了但是从来没买的，只是碰巧凑够了条件
+    opened = {u: k for u, k in first_seen(game).items() if u in used and u in snap.units and snap.units[u].unlockable}
     for k, r in enumerate(game.rounds):
         if r.turn:
-            recent = {x.stage for x in game.rounds[max(0, k - 1):k + 1]}
+            since = game.rounds[last].set_at
             before = game.rounds[k - 1].level if k else None
             helpers = ((u, _helpers(snap.units[u], r.entered, snap)) for u, j in opened.items() if k <= j <= k + UNLOCK_SOON and u not in r.entered)
             out.append(Turn(
                 r.stage, r.level_start, r.gold_start, r.health, like, r.comp, r.entered, r.left,
                 leveled=r.level if None not in (r.level, before) and r.level > before else None,
-                augments=tuple(p.picked for p in game.picks if p.kind == "augment" and p.picked and p.stage in recent),
-                items=tuple(i for s in held[max(0, k - 1):k + 1] for i in s.coming),
+                augments=tuple(p.picked for p in game.picks if p.kind == "augment" and p.picked and since < p.t1 <= r.set_at),
+                items=tuple(i for s in held[last + 1:k + 1] for i in s.coming),
                 ready=tuple(u for u in r.entered if r.stars.get(u, 1) >= 2),
                 unlocked=tuple(u for u in r.entered if k - 1 <= opened.get(u, -9) <= k),
                 toward=tuple((u, who) for u, who in helpers if who),
             ))
         if r.board is not None:
-            like = r.comp
+            last, like = k, r.comp
     return tuple(out)
 
 
@@ -253,15 +257,18 @@ def settled_at(rounds: Sequence[Round], units: Iterable[str]) -> str:
 def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: str = "") -> Digest:
     comp_id, hits, size = final_comp(game, snap)
     comp = snap.comp(comp_id) if comp_id else None
-    points, held, top = [], stocks(game, snap), ""
-    for r, stock in zip(game.rounds, held):
+    points, held, top, since = [], stocks(game, snap), "", first_seen(game)
+    for k, (r, stock) in enumerate(zip(game.rounds, held)):
         before, top = top, next(iter(r.fought), top)         # 选秀那回合不打，看再前一回合的
         if r.stage not in POINTS:
             continue
         point = Point(r.stage, r.level_start, r.gold_start, r.health, stock, r.comp, top=before)
         if planner is not None:
-            hand = Hand(Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage))
-            point = judge(point, planner.advise(hand), comp)
+            # 解锁了就会出现在商店里：到这回合还一次都没见过的，当还没解锁
+            sealed = frozenset(u for u, unit in snap.units.items() if unit.unlockable and since.get(u, k + 1) > k)
+            advice = planner.advise(Hand(Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage), sealed))
+            locked = tuple(u for u in planner.locked(advice.pick.comp) if u in sealed) if advice.pick else ()
+            point = replace(judge(point, advice, comp), locked=locked, sealed=tuple(c.id for c in advice.sealed))
         points.append(point)
     seen = [r.board for r in game.rounds if r.board and r.board.seen]
     return Digest(
@@ -310,11 +317,11 @@ def _gap(a: str, b: str) -> int:
 
 
 def hand_text(p: Point, snap: Snapshot, *, names: int = 5) -> str:
-    """定阵点那回合开始时手里有什么：等级、金币、血量、装备、三张以上的牌。"""
+    """定阵点那回合开始时手里有什么：等级、金币、血量、装备、三张以上的牌（四费、五费两张就写）。"""
     items = "、".join(snap.name(i) for i in p.stock.built) or "没有成装"
     if p.stock.parts:
         items += "，散件 " + "、".join(snap.name(i) for i in p.stock.parts)
-    many = sorted(((n, u) for u, n in p.stock.copies.items() if n >= 3), key=lambda x: (-x[0], x[1]))[:names]
+    many = sorted(((n, u) for u, n in p.stock.copies.items() if n >= (2 if snap.unit_cost(u) >= 4 else 3)), key=lambda x: (-x[0], x[1]))[:names]
     hand = "、".join(f"{snap.short_name(u)} {n}" for n, u in many)
     head = f"{p.stage} {p.level or '?'} 级 {'?' if p.gold is None else p.gold} 金 {'?' if p.health is None else p.health} 血"
     return f"{head}｜{items}" + (f"｜{hand}" if hand else "") + (f"｜上回合伤害最高 {snap.short_name(p.top)}" if p.top else "")
@@ -326,12 +333,15 @@ def point_text(p: Point, final: str, snap: Snapshot) -> str:
     comp = lambda i: snap.comp(i).name if snap.comp(i) else "?"  # noqa: E731
     if p.like and p.like != final:
         text += f"｜这时场上像 {comp(p.like)}"
+    sealed = "、".join(map(comp, p.sealed))
     if not p.pick:
-        return text + "｜选路：装备还定不了方向"
+        return text + (f"｜选路：装备只接得上 {sealed}，可是还没解锁" if sealed else "｜选路：装备还定不了方向")
+    gone = f"（{sealed} 还没解锁，不算）" if sealed else ""
     routes = "、".join(f"{comp(i)} {place:.2f}" for i, place in p.routes)
     verdict = {"same": "和他一样", "near": "他走的差不多一样好", "other": "和他不一样"}.get(p.verdict, "")
     went = f"（他走的预计 {p.went:.2f}）" if p.went is not None and p.verdict != "same" else ""
-    return f"{text}｜选路首选 {comp(p.pick)}：{routes}" + (f"｜{verdict}{went}" if verdict else "")
+    locked = f"（{'、'.join(map(snap.short_name, p.locked))} 还没解锁）" if p.locked else ""
+    return f"{text}｜选路首选 {comp(p.pick)}{locked}：{routes}{gone}" + (f"｜{verdict}{went}" if verdict else "")
 
 
 def line(d: Digest, snap: Snapshot) -> str:
@@ -530,6 +540,6 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
             "built": [snap.name(i) for i in p.stock.built], "parts": [snap.name(i) for i in p.stock.parts],
             "copies": {snap.name(u): n for u, n in sorted(p.stock.copies.items(), key=lambda kv: -kv[1])},
             "top": snap.name(p.top) if p.top else None, "like": comp(p.like), "routes": [{"name": snap.comp(i).name, "place": place} for i, place in p.routes],
-            "pick": comp(p.pick), "went": p.went, "verdict": p.verdict, "listed": p.listed,
+            "pick": comp(p.pick), "locked": [snap.name(u) for u in p.locked], "sealed": [comp(i) for i in p.sealed], "went": p.went, "verdict": p.verdict, "listed": p.listed,
         } for p in d.points],
     }

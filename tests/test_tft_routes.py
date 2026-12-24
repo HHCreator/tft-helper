@@ -163,6 +163,19 @@ def test_nothing_to_go_on(planner, name, snap):
     assert "没有强阵容接得上" in planner.headline(planner.advise(odd), odd)
 
 
+def test_a_carry_still_locked_when_its_round_comes_is_not_a_route(planner, name):
+    """锤石要先攒够沉醉的时间：4-2 还没解锁，商店里就不会有，搜也搜不到；4-2 以前还来得及，照样列。艾希的条件当回合就能凑。"""
+    now = hand(name, "无尽之刃", now=(4, 2))
+    advice = planner.advise(replace(now, sealed=frozenset({name["锤石"]})))
+    assert planner.advise(now).pick.comp.id == THRESH and THRESH not in names(advice) and [c.id for c in advice.sealed] == [THRESH]
+    early = planner.advise(replace(now, now=(3, 5), sealed=frozenset({name["锤石"]})))
+    assert THRESH in names(early) and early.sealed == ()
+    assert planner.slow(name["锤石"]) and not planner.slow("DA_Ashe19")
+    ashe = planner.advise(hand(name, "无尽之刃", copies={"DA_Ashe19": 5}, now=(3, 2)))
+    assert ASHE in names(planner.advise(replace(hand(name, "无尽之刃", copies={"DA_Ashe19": 5}, now=(3, 2)), sealed=frozenset({"DA_Ashe19"}))))
+    assert ASHE in names(ashe)
+
+
 def test_doubted_comps_are_named_but_not_listed(snap, details, name):
     planner = Planner(snap, details, {DRAVEN: 0.8, THRESH: 0.1, ASHE: -0.1})
     advice = planner.advise(hand(name, "无尽之刃"))
@@ -205,6 +218,7 @@ def run(fake, details, tmp_path, monkeypatch, capsys):
 def test_command_line_routes(run):
     code, out, _ = run("无尽", "--have", "德莱文=7", "--rival", "德莱文=0", "--round", "3-5")
     assert code == 0 and "锁 花式射手 德莱文" in out and "德莱文 7/0→" in out
+    assert "｜锤石 要先解锁，得攒几回合：敌人因【古典乐】" in out and "烬 要先解锁" not in out           # 没解锁就搜不到，锁之前要看一眼
     code, out, _ = run("无尽之刃", "--json", "--top", "1")
     assert code == 0 and '"picked": true' in out
     code, out, _ = run("暴风大剑", "拳套")
@@ -299,7 +313,7 @@ def test_page_follows_the_items_page(qapp, window, snap, name):
     assert "先写上手里的装备" in page.text() and not page.cards
     window.items_page.set_counts({}, {name["无尽之刃"]: 1})
     assert {c.key for c in page.cards} == {THRESH, ASHE, DRAVEN}
-    assert "追到的概率" in page.text()
+    assert "追到的概率" in page.text() and "锤石 要先解锁，得攒几回合：敌人因【古典乐】" in page.text()
     # 点张数和同行：格子不挪位置，路重新排
     page.rounds.button(2).click()
     draven = name["德莱文"]

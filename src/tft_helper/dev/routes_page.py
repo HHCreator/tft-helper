@@ -15,6 +15,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QMouseEvent, QShowEvent
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
+from tft_helper.advisor import unlock_text
 from tft_helper.data.metatft import MetaTftClient, MetaTftError
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import DOUBT, START, Advice, Hand, KeyUnit, Planner, Round, Route, round_text
@@ -134,6 +135,8 @@ def card_keys_html(planner: Planner, route: Route) -> str:
         key, counts = start
         words = [f"{who} {'追不到' if n is None else f'{n} 张'}" for who, n in zip(("没人抢", "一家在抢", "两家在抢"), counts)]
         text += "<br>" + dim(f"{planner.snap.short_name(key.unit)}起步：" + "，".join(words))
+    for unit in planner.locked(route.comp):
+        text += "<br>" + dim(f"{planner.snap.short_name(unit)} 要先解锁{'，得攒几回合' if planner.slow(unit) else ''}：{unlock_text(planner.snap, unit)}")
     return text
 
 

@@ -14,6 +14,7 @@ from collections import Counter
 from collections.abc import Iterable
 from statistics import correlation, mean
 
+from tft_helper.advisor import unlock_text
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import (
     COPIES,
@@ -129,6 +130,7 @@ def cmd_route(kit: Kit, a: argparse.Namespace) -> int:
 def route_line(planner: Planner, r: Route, *, picked: bool) -> str:
     name = planner.snap.name
     keys = " ".join(f"{name(k.key.unit)} {k.have}/{k.gone:.0f}→{k.chance:.0%}" for k in r.keys)
+    keys += "".join(f"｜{name(u)} 要先解锁{'，得攒几回合' if planner.slow(u) else ''}：{unlock_text(planner.snap, u)}" for u in planner.locked(r.comp))
     items = "、".join(name(i) for i, _ in r.items)
     return (f"{'→' if picked else ' '} {r.place:.2f} {r.comp.name}（{round_text(r.lock_at)} 定{'，到了' if r.ready else ''}）平时 {r.comp.avg:.2f}，"
             f"手牌 {r.cards:+.2f}，同行 {r.crowd:+.2f}，{items} 用得上 {r.fit:.0%} | {keys}")

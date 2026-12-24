@@ -89,9 +89,24 @@ def test_one_game_in_a_few_lines(game, zh, planner):
     assert "第 2" in lines[0] and "古典乐 锤石" in lines[0] and "4-2 起" in lines[0] and len(lines) <= 9
     assert lines[1].startswith("  节奏 4-2 升 8") and "最多有 50 金（4-2）" in lines[1]
     assert "散件" in lines[2] and "内瑟斯 3" in lines[2] and "选路首选" in lines[2]
+    assert "选路首选 古典乐 锤石（锤石 还没解锁）：" in lines[2] and D.point_text(d.points[-1], d.comp, zh).count("还没解锁") == 0
     assert len(D.line(d, zh)) < 100
     plain = json.loads(json.dumps(D.to_dict(d, zh), ensure_ascii=False))
     assert plain["comp"]["name"] == "古典乐 锤石" and plain["points"][0]["copies"]["内瑟斯"] == 3
+
+
+def test_a_carry_he_never_unlocked_is_not_the_better_route(zh, table, planner):
+    """锤石一次都没在商店里出现过，就是没解锁：到了 4-2 不能说选路首选是古典乐 锤石。四费两张也写出来。"""
+    rows, end = played(zh, table, final="Olaf Taric Nasus Mel Jhin Galio")
+    d = D.digest(build(rows, zh, table, end)[0], zh, planner)
+    at = {p.stage: p for p in d.points}
+    assert at["3-5"].locked == tuple(units("Thresh")) and at["3-5"].sealed == ()          # 还没到 4-2，来得及去解锁
+    assert at["4-2"].sealed == (THRESH,) and at["4-2"].pick != THRESH and at["4-2"].locked == ()
+    assert D.point_text(at["4-2"], d.comp, zh).endswith("｜选路：装备只接得上 古典乐 锤石，可是还没解锁")
+    assert [c["name"] for c in D.to_dict(d, zh)["points"][2]["sealed"]] == ["古典乐 锤石"]
+    two = replace(at["3-2"], stock=replace(at["4-2"].stock, copies={units("Jhin")[0]: 2, units("Nasus")[0]: 2}), sealed=(ASHE,))
+    assert D.point_text(two, THRESH, zh).endswith("（主宰 艾希 还没解锁，不算）")
+    assert D.hand_text(two, zh).endswith("｜烬 2")                    # 内瑟斯是二费，两张不写
 
 
 def test_the_tool_checks_itself_with_the_damage_numbers(zh, table):
@@ -154,7 +169,7 @@ def test_tempo_says_when_it_levels_and_rolls(zh, table):
 
 
 def test_a_big_change_says_what_just_happened(game, zh, table):
-    """4-2 升 8 换成最后的阵容；3-2 那回合得到的装备离得远，不算。"""
+    """只写上一个棋盘定下来以后的事：4-2 升 8 换成最后的阵容；3-1 备战时得到的拳套，3-1 就用上了，不算 3-2 变阵的原因。"""
     d = D.digest(game, zh, None, "对局")
     (turn,) = d.turns
     assert (turn.stage, turn.leveled, turn.after) == ("4-2", 8, THRESH) and turn.items == ()
@@ -167,7 +182,7 @@ def test_a_big_change_says_what_just_happened(game, zh, table):
     log = Log(zh, table)(0, stage="3-1", bar=True, level=6, health=[90, 2]).board(5, "Olaf Taric Nasus Sett Kennen")
     for k in range(3):
         log.shop(1 + 3 * k, " ".join(["-"] * k + ["Jhin"] * (3 - k) + ["Ashe", "Olaf"]), 50 - 4 * k)
-    log.shop(10, "- - - Ashe Olaf", 38)(20, items=bench("BFSword")).team(38, "Olaf Taric Nasus Sett Kennen")
+    log.shop(10, "- - - Ashe Olaf", 38)(20, items=bench("SparringGloves"))(35, items=bench("BFSword SparringGloves")).team(38, "Olaf Taric Nasus Sett Kennen")
     log(40, stage="3-2")(41, choice=None).board(45, "Thresh Mel Jhin Galio KSante Taric").team(78, "Jhin2 Thresh Mel Galio KSante Taric")(80, stage="3-3")
     (turn,) = D.digest(build(log.rows, zh, table, 120.0)[0], zh).turns
     assert turn.stage == "3-2" and not turn.leveled and turn.items == (SWORD,) and turn.ready == tuple(units("Jhin"))
@@ -214,6 +229,7 @@ def test_one_round_step_by_step(zh, table):
     log(46, choice=None, bar=True).shop(46.5, "Mel Jhin Olaf Sett Nasus", 54).shop(50, "- Jhin Olaf Sett Nasus", 50)
     log(52, level=8, gold=46)(53, items=bench("BFSword"))(54, augments=[["DA_ClearMind"]])
     log.shop(60, "Thresh Ashe Taric Annie Lulu", 44).shop(64, "Galio KSante Vi Ashe Olaf", 38).board(66, "Mel Thresh Jhin Galio Nasus")
+    log(70, gold=58)(71, gold=75)(74, gold=92)                         # 捡到的钱：挨着的几次合成一行
     log.team(76, "Mel2 Jhin Nasus Galio")(80, stage="4-3")
     (game,) = build(log.rows, zh, table, 100.0)
     said = story(game, "4-2", log.rows, zh).splitlines()
@@ -225,9 +241,10 @@ def test_one_round_step_by_step(zh, table):
         "  +12 秒 升 8",
         "  +13 秒 装备栏多了 暴风大剑",
         "  +20 秒 搜牌 锤石、艾希、塔里克、安妮、璐璐｜买 锤石（按金币推的）｜剩 44 金",
-        "  +24 秒 搜牌 加里奥、奎桑提、蔚、艾希、奥拉夫｜剩 38 金",
+        "  +24 秒 搜牌 加里奥、奎桑提、蔚、艾希、奥拉夫｜剩 92 金",
     ]
-    assert said[7].startswith("  棋盘 ") and "梅尔 2 星" in said[7] and said[-1] == "  伤害从高到低 梅尔、烬、内瑟斯、加里奥"
+    assert said[7] == "  +30 秒 多了 54 金"
+    assert said[8].startswith("  棋盘 ") and "梅尔 2 星" in said[8] and said[-1] == "  伤害从高到低 梅尔、烬、内瑟斯、加里奥"
     assert story(game, "5-5", log.rows, zh) == "5-5：没有这一回合"
 
 
@@ -244,8 +261,9 @@ def test_summary_lists_only_what_differs(zh, table, planner):
     differing = [d for d in digests if any(p.verdict == "other" for p in d.points)]
     assert said.count("选路要") == len(differing) >= 1 and "选得不一样的局" in said
     assert "追二费的到定阵回合时，主 C 手里中位 0 张（1 局" in said
-    listed, ladder = (int(n) for n in re.search(r"选路前 3 条里：(\d+)/12；.*榜单前 3 名：(\d+)/12", said).groups())
-    assert listed == sum(p.listed for d in digests for p in d.points) and ladder == 12      # 小份数据里最强的三条就有这两套
+    # 12 个定阵点里，对局 3 的 4-2、5-1 装备只接得上没解锁的锤石，比不了
+    listed, ladder = (int(n) for n in re.search(r"选路前 3 条里：(\d+)/10；.*榜单前 3 名：(\d+)/10", said).groups())
+    assert listed == sum(p.listed for d in digests for p in d.points) and ladder == 10      # 小份数据里最强的三条就有这两套
     assert D.summary([], zh) == "还没有认过的局。"
     assert "还有 1 局没列" in D.summary(digests, zh, planner, most=len(differing) - 1)
 

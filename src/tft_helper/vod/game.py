@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from bisect import bisect_right
 from collections import Counter
@@ -109,6 +110,7 @@ class Round:
     stage: str
     t0: float
     t1: float
+    set_at: float = math.inf                     # 棋盘大约什么时候定下来：在这以后买的、得到的，下回合才用得上
     level: int | None = None                     # 这回合打的时候几级
     level_start: int | None = None               # 回合开始时几级
     gold_start: int | None = None                # 发完钱、还没花的时候；开头在三选一的，是选完那一刻
@@ -673,9 +675,9 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         counted.append(count)
         r.size = max(count or (r.level + extra if r.level else 0), len(r.fought)) or None
         last_change = max((s.t0 for s in traits if t0 <= s.t0 < t1), default=t0)
-        deadline = max(t0 + PLANNING, last_change + 1)
-        pending += Counter(e.unit for e in r.bought if e.t <= deadline)
-        maybe += [e for e in mine if e.kind == "maybe" and e.t <= deadline]
+        r.set_at = max(t0 + PLANNING, last_change + 1)
+        pending += Counter(e.unit for e in r.bought if e.t <= r.set_at)
+        maybe += [e for e in mine if e.kind == "maybe" and e.t <= r.set_at]
         panels = _panels(traits, t0, t1)
         r.panel = panels[0][0] if panels else None
         if panels and r.size:
@@ -685,8 +687,8 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
             pending, maybe = Counter(), []
         else:
             clues.append(None)
-        pending += Counter(e.unit for e in r.bought if e.t > deadline)
-        maybe += [e for e in mine if e.kind == "maybe" and e.t > deadline]
+        pending += Counter(e.unit for e in r.bought if e.t > r.set_at)
+        maybe += [e for e in mine if e.kind == "maybe" and e.t > r.set_at]
         rounds.append(r)
 
     previous: BoardGuess | None = None

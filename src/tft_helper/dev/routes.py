@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -56,6 +57,7 @@ TIE = 0.25               # 差这么多名以内当一样强（MetaTFT 一档的
 MIN_FIT = 0.65           # 手里的装备至少用得上这么多才算接得上
 DOUBT = 0.5              # tactics.tools 的平均名次比 MetaTFT 差这么多的阵容，数据先不信
 MAX_OVERLAP = 0.35       # 换路时，关键牌重合到这个程度的不算换
+SLOW_UNLOCK = re.compile("秒|次|伤害")      # 解锁条件里有这些的要打几回合才攒得够；别的（上几个谁、带几件装备）当回合就能凑
 
 
 def parse_round(text: str) -> Round:
@@ -159,6 +161,7 @@ class Hand:
     copies: Mapping[str, int] | None = None                      # 英雄 → 几张；None 是没填，填了以后没写的二费三费算 0 张
     rivals: Mapping[str, float] = field(default_factory=dict)    # 英雄 → 另外几家在用；没写的按平时几家算
     now: Round = (3, 2)
+    sealed: frozenset[str] = frozenset()                         # 知道还没解锁的英雄；看录像时填，小窗和命令行只提醒要解锁
 
     @property
     def empty(self) -> bool:
@@ -209,6 +212,7 @@ class Advice:
     routes: tuple[Route, ...]        # 预计名次好的在前
     pick: Route | None               # 现在最该走的那条
     doubted: tuple[Comp, ...]        # 接得上、但两家网站的数据对不上，所以没列
+    sealed: tuple[Comp, ...] = ()    # 接得上、定阵的回合也到了，但主要英雄还没解锁，来不及了，所以没列
 
     @property
     def worth(self) -> bool:
@@ -264,6 +268,19 @@ class Planner:
     def carry(self, comp: Comp) -> KeyUnit | None:
         """主 C 那张关键牌；主 C 不用追（比如五费）时是 None。"""
         return next((k for k in self.keys(comp) if k.weight > 1), None)
+
+    def main(self, comp: Comp) -> tuple[str, ...]:
+        """少了就不是这个阵容的英雄：名字里的和主 C。"""
+        carry = self.carry(comp)
+        return tuple(dict.fromkeys((*(u for u in comp.name_ids if u in self.snap.units), *([carry.unit] if carry else ()))))
+
+    def locked(self, comp: Comp) -> tuple[str, ...]:
+        """主要英雄和关键牌里要先解锁的：没解锁就不会出现在商店里。"""
+        return tuple(u for u in dict.fromkeys((*self.main(comp), *(k.unit for k in self.keys(comp)))) if self.snap.units[u].unlockable)
+
+    def slow(self, unit: str) -> bool:
+        """解锁条件要打几回合才攒得够，到了定阵的回合才开始就来不及。"""
+        return bool(SLOW_UNLOCK.search(self.snap.units[unit].unlock))
 
     def level(self, comp: Comp) -> int:
         """在几级大搜。"""
@@ -356,7 +373,7 @@ class Planner:
 
     def advise(self, hand: Hand, top: int = 0) -> Advice:
         """手里的局面能走哪几条路。top 限制列几条（0 = 全部），首选和牌已经够起步的那条一定在里面。"""
-        routes, doubted = [], []
+        routes, doubted, sealed = [], [], []
         for comp in self.comps:
             if comp.avg > MAX_AVG:
                 continue
@@ -369,6 +386,9 @@ class Planner:
             if self.gaps.get(comp.id, 0.0) >= DOUBT:
                 doubted.append(comp)
                 continue
+            if hand.now >= start and self._sealed(comp, hand):
+                sealed.append(comp)
+                continue
             routes.append(self._route(comp, hand, items, ready=hand.now >= start))
         routes.sort(key=lambda r: r.place)
         near = [r for r in routes if r.place <= routes[0].place + TIE]
@@ -379,7 +399,11 @@ class Planner:
             # 首选、已经在追三星的一定留下：手里牌最多的那条不划算时，也要看得到为什么
             first = sorted(routes, key=lambda r: (r is not pick, r.level > 7 or not self._started(r.comp, hand)))
             routes = sorted(first[:top], key=lambda r: r.place)
-        return Advice(tuple(routes), pick, tuple(doubted))
+        return Advice(tuple(routes), pick, tuple(doubted), tuple(sealed))
+
+    def _sealed(self, comp: Comp, hand: Hand) -> bool:
+        """主要英雄还没解锁，这回合也凑不出条件：商店里不会有，搜也搜不到。"""
+        return any(u in hand.sealed and self.slow(u) for u in self.main(comp))
 
     def _started(self, comp: Comp, hand: Hand) -> bool:
         """已经在走这条路：主 C 的张数到了平时起步的数。"""

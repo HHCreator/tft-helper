@@ -32,7 +32,7 @@ class Stock:
     built: tuple[str, ...] = ()          # 合好的装备（装备栏里的和英雄身上的）
     parts: tuple[str, ...] = ()          # 还没合的散件（同上）
     copies: Mapping[str, int] = field(default_factory=dict)    # 英雄 → 手里几张：买过的，再照看到的星级改；没见他买过、但在场上的算 1 张；多半卖了的不算
-    coming: tuple[str, ...] = ()         # 这回合里新得到的装备（拆下来的、合成的、重铸换来的不算）
+    coming: tuple[str, ...] = ()         # 上回合棋盘定下来以后、这回合定下来以前新得到的装备（拆下来的、合成的、重铸换来的不算）
 
 
 @dataclass
@@ -220,10 +220,12 @@ def stocks(game: Game, snap: Snapshot) -> list[Stock]:
     ledger.finish(game.final_items)
 
     out: list[Stock] = []
-    for k, (r, copies) in enumerate(zip(game.rounds, hands(game, snap)[0])):
-        until = game.rounds[k + 1].t0 if k + 1 < len(game.rounds) else math.inf
-        coming = tuple(p.item for p in ledger.pieces if p.new and r.t0 <= p.t0 < until and p.item in ledger.whole | ledger.single)
+    since = -math.inf
+    for r, copies in zip(game.rounds, hands(game, snap)[0]):
+        until = min(r.set_at, r.t1)
+        coming = tuple(p.item for p in ledger.pieces if p.new and since <= p.t0 < until and p.item in ledger.whole | ledger.single)
         out.append(Stock(*ledger.held(r.t0), copies, coming))
+        since = until
     return out
 
 

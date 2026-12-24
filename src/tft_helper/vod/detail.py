@@ -14,6 +14,7 @@ from tft_helper.vod.report import clock
 from tft_helper.vod.stock import hands
 
 SOON = 0.6                    # 同时发生的几件事，读出来可能差这么多秒
+CLOSE = 5.0                   # 捡到的钱，前后差不到这么多秒的写成一行
 
 
 def story(game: Game, stage: str, readings: Sequence[Reading], snap: Snapshot) -> str:
@@ -72,9 +73,20 @@ def _shops(game: Game, r: Round, readings: Sequence[Reading], snap: Snapshot) ->
 
 
 def _sales(game: Game, r: Round, snap: Snapshot) -> list[tuple[float, str]]:
-    """金币自己多了几块：多半卖了谁；对不上价钱的就是捡到的。"""
-    return [(sale.t, f"卖牌 +{sale.gold} 金，多半是 {'、'.join(snap.short_name(u) + (f' {n} 张' if n > 1 else '') for u, n in gone)}"
-             if gone else f"多了 {sale.gold} 金") for sale, gone in hands(game, snap)[1] if r.t0 <= sale.t < r.t1]
+    """金币自己多了几块：多半卖了谁；对不上价钱的就是捡到的，挨着的几次合成一行。"""
+    out: list[tuple[float, str]] = []
+    found: list[tuple[float, float, int]] = []      # 捡到的：(从什么时候, 到什么时候, 一共几块)
+    for sale, gone in hands(game, snap)[1]:
+        if not r.t0 <= sale.t < r.t1:
+            continue
+        if gone:
+            who = "、".join(snap.short_name(u) + (f" {n} 张" if n > 1 else "") for u, n in gone)
+            out.append((sale.t, f"卖牌 +{sale.gold} 金，多半是 {who}"))
+        elif found and sale.t - found[-1][1] <= CLOSE:
+            found[-1] = found[-1][0], sale.t, found[-1][2] + sale.gold
+        else:
+            found.append((sale.t, sale.t, sale.gold))
+    return out + [(t, f"多了 {gold} 金") for t, _, gold in found]
 
 
 def _board(r: Round, snap: Snapshot) -> list[str]:
