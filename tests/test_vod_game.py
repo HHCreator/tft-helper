@@ -237,6 +237,40 @@ def test_shop_batches_and_cards_sold(zh, table):
     assert [(x.t, x.gold) for x in second.sales] == [(50, 4)]
 
 
+def test_an_augment_that_takes_gold_is_not_a_roll(costs):
+    """选海克斯时看不到商店，选完已经自动刷新过了：金币变少是海克斯扣的。"""
+    log = Log()(0, bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 50)(40, bar=False)(62, bar=True)
+    log.shop(62.4, "Galio Kayn KSante Taric Ziggs", 48).shop(66, "Lux Sett Annie Olaf Kayn", 46)
+    assert kinds(shop_events(log.rows, [0, 40], costs)) == ["refresh", "roll"]
+
+
+def _sold(log: Log, zh, table, end: float) -> list[tuple[float, int, bool]]:
+    return [(x.t, x.gold, x.early) for r in build(log.rows, zh, table, end)[0].rounds for x in r.sales]
+
+
+def test_a_card_sold_and_another_bought_right_away(zh, table):
+    """卖了 4 块、半秒后又花 4 块，金币闪一下又变回来：买牌对得上，是真的。对不上的还是认错。"""
+    log = Log(zh, table)(0, stage="4-6", bar=True).shop(1, "Jhin Nasus Varus Kennen Elise", 6)
+    log(17, gold=10).shop(17.5, "- Nasus Varus Kennen Elise", 6)(25, gold=8)(25.4, gold=6)
+    assert _sold(log, zh, table, 40) == [(17, 4, False)]
+    assert [e.unit for e in build(log.rows, zh, table, 40)[0].rounds[0].bought] == [unit("Jhin")]
+
+
+def test_a_roll_already_paid_is_not_added_to_the_next_sale(zh, table):
+    log = Log(zh, table)(0, stage="4-5", bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 20)
+    log.shop(10, "Galio Kayn KSante Taric Ziggs", 18)(10.1, gold=19)                         # 搜牌扣过了，再多 1 块
+    log.shop(20, "Braum Sett Annie Olaf Kayn", 20)                                           # 卖 3 块马上搜牌：只看到多了 1 块
+    log(30, gold=23).shop(30.1, "- Sett Annie Olaf Kayn")(30.2, gold=20)                     # 卖了再买，商店先变、金币晚一帧才少
+    assert _sold(log, zh, table, 40) == [(10.1, 1, False), (20, 3, False), (30, 3, False)]
+
+
+def test_a_card_sold_just_after_the_income(zh, table):
+    """回合开头几秒里最多的那一笔是发的钱，在它前面的是上一回合赢的，在它后面又多的可能是手快卖了牌。"""
+    log = Log(zh, table)(0, stage="4-2", bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 10)
+    log(38, gold=11)(40, stage="4-3", gold=17)(42, gold=18)(50, gold=22)
+    assert _sold(log, zh, table, 80) == [(42, 1, True), (50, 4, False)]
+
+
 def test_a_board_without_traits_is_taken_from_the_faces(zh, table):
     """第一阶段没有羁绊栏：打完时场上几个都看到了就用它，没看全的不用。"""
     log = Log(zh, table)(0, stage="1-2", bar=True, units=[1, 1]).team(38, "Varus")(40, stage="1-3", units=[2, 2]).team(78, "Varus ?")(80, stage="1-4")

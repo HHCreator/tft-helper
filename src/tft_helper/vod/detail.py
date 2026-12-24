@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Sequence
 
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.vod.game import Game, Round, at, spans
+from tft_helper.vod.game import ROLL_COST, SAME_MOMENT, Game, Round, Span, at, spans
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.report import clock
 from tft_helper.vod.stock import hands
@@ -64,7 +64,8 @@ def _shops(game: Game, r: Round, readings: Sequence[Reading], snap: Snapshot) ->
         # 按金币推出来的，是换下一批之前那一瞬间买的，时间和下一批一样
         mine = [e for e in r.bought if (t < e.t <= until if e.guessed else t <= e.t < until) or (k == 0 and e.t <= t)]
         bought = [snap.short_name(e.unit) + ("（按金币推的）" if e.guessed else "") for e in mine]
-        left = at(gold, until - SOON)
+        rolled = k + 1 < len(r.offers) and r.offers[k + 1].kind == "roll"
+        left = _before_roll(gold, until) if rolled else at(gold, until - SOON)
         if offer.kind == "still" and not bought:
             continue
         word = {"roll": "搜牌", "refresh": "自动刷新", "still": "商店"}[offer.kind]
@@ -72,15 +73,30 @@ def _shops(game: Game, r: Round, readings: Sequence[Reading], snap: Snapshot) ->
     return out
 
 
+def _before_roll(gold: Sequence[Span], t: float) -> int | None:
+    """t 那一刻搜了牌，搜之前剩多少钱：看搜的时候少到几块，加回 2 块。刚买完就搜的，不这么算会漏掉买牌的钱。"""
+    for before, now in zip(reversed(gold[:-1]), reversed(gold[1:])):
+        if abs(now.t0 - t) <= SAME_MOMENT / 2 and now.value <= before.value - ROLL_COST:
+            return now.value + ROLL_COST
+    return at(gold, t)          # 免费的搜牌
+
+
 def _sales(game: Game, r: Round, snap: Snapshot) -> list[tuple[float, str]]:
-    """金币自己多了几块：多半卖了谁；对不上价钱的就是捡到的，挨着的几次合成一行。"""
+    """金币自己多了几块：多半卖了谁；对不上价钱的就是捡到的，挨着的几次合成一行。
+
+    一回合里卖了好几张一样贵的，看不出谁先谁后，就把名字都写上。"""
     out: list[tuple[float, str]] = []
     found: list[tuple[float, float, int]] = []      # 捡到的：(从什么时候, 到什么时候, 一共几块)
-    for sale, gone in hands(game, snap)[1]:
-        if not r.t0 <= sale.t < r.t1:
-            continue
+    mine = [(sale, gone) for sale, gone in hands(game, snap)[1] if r.t0 <= sale.t < r.t1]
+    alike: dict[int, list[str]] = {}
+    for sale, gone in mine:
+        if len(gone) == 1 and snap.short_name(gone[0][0]) not in alike.setdefault(sale.gold, []):
+            alike[sale.gold].append(snap.short_name(gone[0][0]))
+    for sale, gone in mine:
         if gone:
             who = "、".join(snap.short_name(u) + (f" {n} 张" if n > 1 else "") for u, n in gone)
+            if len(gone) == 1 and len(alike[sale.gold]) > 1:
+                who = " 或 ".join(alike[sale.gold])
             out.append((sale.t, f"卖牌 +{sale.gold} 金，多半是 {who}"))
         elif found and sale.t - found[-1][1] <= CLOSE:
             found[-1] = found[-1][0], sale.t, found[-1][2] + sale.gold

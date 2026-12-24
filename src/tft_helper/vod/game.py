@@ -12,7 +12,7 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
 from itertools import combinations
-from typing import Any, Collection, Iterable, Sequence
+from typing import Any, Callable, Collection, Iterable, Sequence
 
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
@@ -24,6 +24,7 @@ FAR_STAGE = 3                 # 一下跳过这么多回合以上时，要停留
 LONG_ENOUGH = 6.0
 REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
 PAID_AFTER = 2.5              # 回合开始后这么多秒里金币变多是发钱，再往后是卖牌
+SAME_MOMENT = 0.3             # 秒：商店变和金币变隔这么短，就是同一次买牌、搜牌
 PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
 PUT_BACK = 8.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过（实测拖着看最长 7 秒）
@@ -70,10 +71,13 @@ class Offer:
 
 @dataclass(frozen=True)
 class Sale:
-    """金币自己变多了：卖了牌（不知道是哪张），也可能是捡到了钱。"""
+    """金币自己变多了：卖了牌（不知道是哪张），也可能是捡到了钱。
+
+    early：回合开头刚发完钱又多了一次。发钱也可能分几次到，所以这回合真有人下场、价钱又对得上才算卖牌。"""
 
     t: float
     gold: int
+    early: bool = False
 
 
 @dataclass(frozen=True)
@@ -189,18 +193,19 @@ def stage_at(place: int) -> str:
 # ---- 整理读数 ----------------------------------------------------------------
 
 
-def spans(readings: Iterable[Reading], kind: str, end: float) -> list[Span]:
+def spans(readings: Iterable[Reading], kind: str, end: float, real: Callable[[Any, Span], bool] | None = None) -> list[Span]:
     points = [(r.t, r.value) for r in readings if r.kind == kind]
     out = [Span(t, points[i + 1][0] if i + 1 < len(points) else max(end, t), value) for i, (t, value) in enumerate(points)]
-    return steady(out)
+    return steady(out, real)
 
 
-def steady(found: list[Span]) -> list[Span]:
-    """去掉“闪了一下又变回来”的，把前后一样的接起来。"""
+def steady(found: list[Span], real: Callable[[Any, Span], bool] | None = None) -> list[Span]:
+    """去掉“闪了一下又变回来”的，把前后一样的接起来。real(前面的值, 这一段)：说得出原因，不是认错的，留着。"""
     out: list[Span] = []
     for i, span in enumerate(found):
         after = found[i + 1].value if i + 1 < len(found) else None
-        if out and span.seconds <= BLIP and after is not None and after == out[-1].value:
+        blip = out and span.seconds <= BLIP and after is not None and after == out[-1].value
+        if blip and not (real and span.value != after and real(after, span)):
             out[-1] = Span(out[-1].t0, span.t1, out[-1].value)
         elif out and out[-1].value == span.value:
             out[-1] = Span(out[-1].t0, span.t1, span.value)
@@ -272,6 +277,7 @@ def shop_events(readings: Sequence[Reading], starts: Sequence[float], cost: dict
     gold: int | None = None
     waiting = list(starts)            # 还没见到自动刷新的回合
     away_until = -1.0                 # 刚看完别人、选完海克斯回来
+    back = -math.inf                  # 什么时候回来的。一回来就看到换了一批：金币少了是海克斯扣的，不是搜牌
     ticks: dict[float, dict[str, Any]] = {}
     for r in readings:
         if r.kind in ("shop", "gold", "bar"):
@@ -279,7 +285,7 @@ def shop_events(readings: Sequence[Reading], starts: Sequence[float], cost: dict
     for t in sorted(ticks):
         tick = ticks[t]
         if tick.get("bar"):
-            away_until = t + REFRESH_AFTER
+            away_until, back = t + REFRESH_AFTER, t
         # 下一回合都开始了，或者回合开始已经很久、自己的界面也一直看得到，却没有刷新：商店锁着，不用再等
         while len(waiting) > 1 and waiting[1] - REFRESH_BEFORE <= t:
             waiting.pop(0)
@@ -289,14 +295,14 @@ def shop_events(readings: Sequence[Reading], starts: Sequence[float], cost: dict
         gold_now = tick.get("gold", gold)
         if now is not None:
             if shop is not None:
-                out += _shop_change(t, shop, now, gold, gold_now, waiting, cost, out)
-            shop = [n if n is not None else (shop[k] if shop else None) for k, n in enumerate(now)]
+                out += _shop_change(t, shop, now, gold, gold_now, waiting, cost, out, t <= back + STAGE_LAG)
+            shop, back = [n if n is not None else (shop[k] if shop else None) for k, n in enumerate(now)], -math.inf
         gold = gold_now
     return out
 
 
 def _shop_change(t: float, old: list[str | None], new: list[str | None], gold: int | None, gold_now: int | None,
-                 waiting: list[float], cost: dict[str, int], sofar: list[ShopEvent]) -> list[ShopEvent]:
+                 waiting: list[float], cost: dict[str, int], sofar: list[ShopEvent], back: bool) -> list[ShopEvent]:
     seen = [k for k in range(len(new)) if new[k] is not None and old[k] is not None]
     emptied = [k for k in seen if old[k] and new[k] == ""]
     filled = [k for k in seen if new[k] and new[k] != old[k]]
@@ -308,7 +314,7 @@ def _shop_change(t: float, old: list[str | None], new: list[str | None], gold: i
             sofar.pop()             # 刚才那格不是真的空，是被挡了一下
         return []                   # 只有一格变了：认错的改过来了，不是换了一批
     paid = gold is not None and gold_now is not None and gold_now < gold
-    if waiting and t >= waiting[0] - REFRESH_BEFORE and not paid:     # 自动刷新不花钱，同时还会发钱
+    if waiting and t >= waiting[0] - REFRESH_BEFORE and (back or not paid):     # 自动刷新不花钱，同时还会发钱
         waiting.pop(0)
         return [ShopEvent(t, "refresh")]
     events: list[ShopEvent] = []
@@ -338,16 +344,63 @@ def offers(events: Sequence[ShopEvent], shops: Sequence[Reading], t0: float, t1:
     return [Offer(t, kind, tuple(next((r.value for r in reversed(shops) if r.t <= t + 1e-6), ()))) for t, kind in turns]
 
 
+def purse(readings: Sequence[Reading], events: Sequence[ShopEvent], cost: dict[str, int], end: float) -> list[Span]:
+    """金币的时间线。卖一张马上又买一张，金币会闪一下又变回来：和买牌、搜牌对得上的，不当成认错。"""
+    bills = _bills(events, cost)
+
+    def real(before: int, span: Span) -> bool:
+        when = span.t1 if span.value > before else span.t0
+        return _total(_settled([b for b in bills if abs(b[0] - when) <= SAME_MOMENT], abs(span.value - before))) == abs(span.value - before)
+
+    return spans(readings, "gold", end, real)
+
+
+def _bills(events: Sequence[ShopEvent], cost: dict[str, int]) -> list[tuple[float, int]]:
+    """花的每一笔：[(什么时候, 几块)]。"""
+    return [(e.t, cost.get(e.unit, 0) if e.kind == "buy" else ROLL_COST) for e in events if e.kind in ("buy", "roll")]
+
+
+def _total(bills: Iterable[tuple[float, int]]) -> int:
+    return sum(price for _, price in bills)
+
+
+def _settled(bills: Sequence[tuple[float, int]], amount: int) -> tuple[tuple[float, int], ...]:
+    """金币少了 amount 块，付的是哪几笔：加起来最接近、又不超过的那几笔。"""
+    ways = [way for n in range(len(bills) + 1) for way in combinations(bills, n) if _total(way) <= amount]
+    return max(ways, key=lambda way: (_total(way), -len(way)))
+
+
 def sales(gold: Sequence[Span], events: Sequence[ShopEvent], bar: Sequence[Span], starts: Sequence[float], cost: dict[str, int]) -> list[Sale]:
-    """金币自己变多的时刻：卖了牌。回合开头发的钱、刚从三选一回来时的变化不算。"""
-    quiet = [(t - REFRESH_BEFORE, t + PAID_AFTER) for t in starts] + [(b.t0 - 1, b.t0 + STAGE_LAG) for b in bar if b.value]
+    """金币自己变多的时刻：卖了牌。回合开头发的钱、刚从三选一回来时的变化不算。
+
+    又卖又花只隔一瞬间时，看到的是差价：花掉的那笔没见金币少过，就加回来。"""
+    away = [(b.t0 - 1, b.t0 + STAGE_LAG) for b in bar if b.value]
+    unpaid = _bills(events, cost)
+    steps = [(now.t0, now.value - before.value) for before, now in zip(gold, gold[1:]) if None not in (before.value, now.value)]
+    more: list[tuple[float, int]] = []
+    for k, (t, change) in enumerate(steps):
+        near = [bill for bill in unpaid if abs(bill[0] - t) <= SAME_MOMENT]
+        if change < 0:
+            settled = _settled(near, -change)
+        else:
+            settled = tuple(bill for bill in near if bill[0] <= t)
+            after = steps[k + 1] if k + 1 < len(steps) else None
+            if after and after[1] < 0:          # 商店先变、金币晚一帧才少的，下一步才付
+                settled = tuple(b for b in settled if b not in _settled([b for b in settled if after[0] - b[0] <= SAME_MOMENT], -after[1]))
+            more.append((t, change + _total(settled)))
+        for bill in settled:
+            unpaid.remove(bill)
+
     out = []
-    for before, now in zip(gold, gold[1:]):
-        if None in (before.value, now.value) or now.value <= before.value or any(a <= now.t0 <= b for a, b in quiet):
+    for t, much in more:
+        start = next((s for s in starts if s - REFRESH_BEFORE <= t <= s + PAID_AFTER), None)
+        if any(a <= t <= b for a, b in away):
             continue
-        # 同一眼里还买了牌、搜了牌的，把花掉的加回来
-        spent = sum(cost.get(e.unit, 0) if e.kind == "buy" else ROLL_COST for e in events if e.kind in ("buy", "roll") and abs(e.t - now.t0) < 0.2)
-        out.append(Sale(now.t0, now.value - before.value + spent))
+        if start is not None:          # 发的钱是这几秒里最多的那一笔；在它后面的可能是手快卖了牌
+            paid = max((x for x in more if start - REFRESH_BEFORE <= x[0] <= start + PAID_AFTER), key=lambda x: x[1])
+            if t <= paid[0]:
+                continue
+        out.append(Sale(t, much, early=start is not None))
     return out
 
 
@@ -613,7 +666,7 @@ def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]
 
 
 def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float) -> Game:
-    level, gold, health, traits, bar = (spans(readings, k, end) for k in ("level", "gold", "health", "traits", "bar"))
+    level, health, traits, bar = (spans(readings, k, end) for k in ("level", "health", "traits", "bar"))
     fought = [fighters(found, table.units) for found in teams(readings, timeline)]
     items = benches(readings, end)
     results = [r.value for r in readings if r.kind == "result"]
@@ -621,6 +674,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     final = tuple(u for u in last.get("units", ()) if u in table.units)
     cost, starts = {u.id: u.cost for u in snap.units.values()}, [s.t0 for s in timeline]
     events, shops = shop_events(readings, starts, cost), [r for r in readings if r.kind == "shop"]
+    gold = purse(readings, events, cost, end)
     sold = sales(gold, events, bar, starts, cost)
     used = item_events(readings, snap, end)
     emblems = emblem_traits(snap)

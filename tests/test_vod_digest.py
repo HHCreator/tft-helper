@@ -240,12 +240,23 @@ def test_one_round_step_by_step(zh, table):
         "  +6 秒 自动刷新 梅尔、烬、奥拉夫、瑟提、内瑟斯｜买 梅尔｜剩 46 金",
         "  +12 秒 升 8",
         "  +13 秒 装备栏多了 暴风大剑",
-        "  +20 秒 搜牌 锤石、艾希、塔里克、安妮、璐璐｜买 锤石（按金币推的）｜剩 44 金",
+        "  +20 秒 搜牌 锤石、艾希、塔里克、安妮、璐璐｜买 锤石（按金币推的）｜剩 40 金",
         "  +24 秒 搜牌 加里奥、奎桑提、蔚、艾希、奥拉夫｜剩 92 金",
     ]
     assert said[7] == "  +30 秒 多了 54 金"
     assert said[8].startswith("  棋盘 ") and "梅尔 2 星" in said[8] and said[-1] == "  伤害从高到低 梅尔、烬、内瑟斯、加里奥"
     assert story(game, "5-5", log.rows, zh) == "5-5：没有这一回合"
+
+
+def test_equally_priced_sales_name_everyone_they_could_be(zh, table):
+    """艾希和内瑟斯都是二费，同一回合先后卖掉：看得出卖了这两个，看不出谁先谁后。"""
+    log = Log(zh, table)(0, stage="2-5", bar=True, level=5).shop(1, "Ashe Nasus Olaf Lux Annie", 20).shop(2, "- - Olaf Lux Annie", 16)
+    log.board(5, "Ashe Nasus Taric Mel Jhin").team(38, "Jhin Ashe Nasus Taric Mel")(40, stage="2-6")(50, gold=18)(60, gold=20)
+    log.board(65, "Taric Mel Jhin").team(78, "Jhin Taric Mel")
+    (game,) = build(log.rows, zh, table, 80.0)
+    said = [line for line in story(game, "2-6", log.rows, zh).splitlines() if "卖牌" in line]
+    assert said == [f"  +{t} 秒 卖牌 +2 金，多半是 艾希 或 内瑟斯" for t in (10, 20)] or said == [
+        f"  +{t} 秒 卖牌 +2 金，多半是 内瑟斯 或 艾希" for t in (10, 20)]
 
 
 # ---- 很多局 --------------------------------------------------------------------

@@ -138,3 +138,19 @@ def test_gold_that_grows_by_itself_says_who_was_sold(zh):
     found = played(zh, {"2-5": "Olaf Olaf Olaf Ashe"}, {"2-5": "Olaf2", "2-6": "Nasus"}, {"2-6": "5"})
     assert found["2-6"] == "Ashe 1 Olaf 3" and found["2-7"] == "Nasus 1"                       # 两星奥拉夫 3 块，艾希 2 块
     assert [sale_value(1, 2), sale_value(2, 1), sale_value(2, 2), sale_value(4, 2), sale_value(1, 3)] == [3, 2, 5, 11, 9]
+
+
+def test_gold_right_after_the_income_is_a_sale_only_when_someone_left(zh):
+    """回合开头又多的一两块：这回合有人下场、价钱对得上才算卖牌，不然是发钱分几次到。"""
+    def left(fought: str) -> tuple[str, int]:
+        rounds = [Round("2-5", 0, 40), Round("2-6", 40, 80), Round("2-7", 80, 120)]
+        rounds[0].bought = [ShopEvent(5, "buy", u) for u in units("Olaf Nasus")]
+        rounds[1].sales = [Sale(41, 1, early=True)]
+        for r, names in zip(rounds, ("Olaf Nasus", fought, fought)):
+            r.fought = dict.fromkeys(units(names), 1)
+            r.board = BoardGuess(tuple(r.fought), {}, seen=tuple(r.fought))
+        copies, sold = hands(Game(rounds), zh)
+        return " ".join(u[3:-2] for u in sorted(copies[2])), len(sold)
+
+    assert left("Nasus") == ("Nasus", 1)                       # 奥拉夫（一费）下场了
+    assert left("Olaf Nasus") == ("Nasus Olaf", 0)

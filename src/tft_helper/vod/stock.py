@@ -261,7 +261,10 @@ def hands(game: Game, snap: Snapshot) -> tuple[list[dict[str, int]], list[tuple[
         now = r.board.units if r.board else board
         for event in sorted((*r.bought, *r.sales), key=lambda e: e.t):
             if isinstance(event, Sale):
-                gone = _sold(event.gold, copies, snap, set(board) - set(now), set(now), {u for u, j in last.items() if j > k})
+                down = set(board) - set(now)
+                gone = _sold(event.gold, copies, snap, down, set(now), {u for u, j in last.items() if j > k})
+                if event.early and not (len(gone) == 1 and gone[0][0] in down):
+                    continue
                 sold.append((event, gone))
                 for u, n in gone:
                     copies[u] -= n
