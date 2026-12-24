@@ -125,7 +125,7 @@ def test_augment_choices_are_compared_with_the_tier_list(zh, table):
     assert "4-2 没看清选了哪张：克隆 B、光明圣物 B、羁绊树 S" in D.text(d, zh)
     assert D._picked([d, d], zh) == ["三选一里档位有高有低的 4 次，选了最高档的 2 次（随便选大约 1 次；档位是 MetaTFT 现在的）"]
     assert D._picked([replace(d, picks=())], zh) == []
-    assert D.to_dict(d, zh)["picks"][0] == {"stage": "2-1", "cards": ["带之工匠", "Drop", "一二二三"], "picked": "Drop", "rerolls": 1}
+    assert D.to_dict(d, zh)["picks"][0] == {"stage": "2-1", "kind": "augment", "cards": ["带之工匠", "Drop", "一二二三"], "picked": "Drop", "rerolls": 1}
 
 
 def test_settling_without_a_big_turn_is_written_too(zh, table):

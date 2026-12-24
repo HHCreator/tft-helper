@@ -341,6 +341,27 @@ def test_a_choice_closed_to_look_at_the_board_is_still_the_same_one():
     show(19, "Bow", "Rod", "Cloak", kind="item")(22, choice=None)
     assert [(p.t0, p.t1) for p in choices(log.rows, 900)] == [(10, 18), (19, 22)]
 
+    log = Log()                                                           # 面板开着时可以把一件拖出来，那个位置就空了
+    show(10, "Rod", "Cloak", "Vest", kind="item"), show(12, "Bow", "Rod", "Cloak", "Vest", kind="item")
+    show(14, "Bow", "Rod", "Vest", kind="item")(16, choice=None)
+    assert [(p.last, p.rerolls) for p in choices(log.rows, 900)] == [(("Bow", "Rod", "Cloak", "Vest"), 0)]
+
+
+def test_the_item_taken_is_the_one_that_appears_on_the_bench(zh, table):
+    """选装备选了哪件：选完以后装备栏里多出来的、面板上有的那件。接着又开了一个的，各认各的；没多出来的写没看清。"""
+    sword, vest, gloves, cloak = (item(i) for i in ("BFSword", "ChainVest", "SparringGloves", "NegatronCloak"))
+    show = lambda t, *cards: log(t, bar=False)(t, choice={"kind": "item", "cards": list(cards)})  # noqa: E731
+    log = Log(zh, table)(0, stage="3-1", bar=True, level=6)(1, items=bench("BFSword"))
+    show(10, sword, vest, gloves)(13, choice=None)
+    show(14, vest, cloak)(17, choice=None, bar=True)(18, items=bench("BFSword ChainVest NegatronCloak"))
+    show(30, sword, gloves)(33, choice=None, bar=True)(60, items=bench("BFSword ChainVest NegatronCloak SparringGloves"))
+    show(62, "DA_InfinityEdgeRadiant", "DA_BlueBuffRadiant")(65, choice=None, bar=True)                  # 光明版在装备栏里认成了普通的
+    log(66, items=[*bench("BFSword ChainVest NegatronCloak SparringGloves"), "DA_InfinityEdge"])
+    game = build(log.rows, zh, table, 80)[0]
+    assert [(p.kind, p.stage, p.picked) for p in game.picks] == [
+        ("item", "3-1", vest), ("item", "3-1", cloak), ("item", "3-1", None), ("item", "3-1", "DA_InfinityEdgeRadiant")]
+    assert "选装备：" in text(game, zh) and "，选了 锁子甲" in text(game, zh) and "选装备" in story(game, "3-1", log.rows, zh)
+
 
 def test_an_augment_seen_in_the_grass_is_not_owned():
     """还没选海克斯时草地上认出来一个，后来又有一次多认出一个：海克斯只会越来越多，和后面对不上的不算。"""

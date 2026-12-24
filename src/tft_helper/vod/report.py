@@ -146,7 +146,7 @@ class _Page:
             for k, ident in enumerate(slot):
                 chosen = ident == pick.picked and k == len(slot) - 1
                 state = "picked" if chosen else "gone" if k < len(slot) - 1 else ""
-                tier = self.snap.augments[ident].tier if ident in self.snap.augments else ""
+                tier = self.snap.tier(ident)
                 tail = f'<span class="tier">{escape(tier)}</span>' if tier else ""
                 mark = '<span class="tag">选了</span>' if chosen else '<span class="tag quiet">换掉</span>' if state == "gone" else ""
                 cards.append(f'<span class="card {state}">{self.icon(kind, ident)}'
@@ -154,7 +154,7 @@ class _Page:
             slots.append(f'<div class="slot">{"".join(cards)}</div>')
         title = "海克斯三选一" if pick.kind == "augment" else "选装备"
         seconds = f"想了 {round(pick.t1 - pick.t0)} 秒"
-        unknown = "" if pick.picked or pick.kind != "augment" else "，没看清选了哪张"
+        unknown = "" if pick.picked else "，没看清选了哪张"
         return (f'<section class="pick"><h3>{pick.stage} {title}</h3><p class="when">{clock(pick.t0)}，{seconds}{unknown}</p>'
                 f'<div class="slots">{"".join(slots)}</div></section>')
 
@@ -426,8 +426,8 @@ def text(game: Game, snap: Snapshot) -> str:
             bits.append("伤害统计和羁绊栏对不上")
         lines.append(f"{clock(r.t0):>7}  {r.stage}  " + "  ".join(bits) + ("  ← 大变阵" if r.turn else ""))
         for p in game.picks:
-            if p.stage == r.stage and p.kind == "augment":
-                lines.append(f"{clock(p.t0):>7}       海克斯：" + " / ".join(snap.name(i) for i in p.last)
+            if p.stage == r.stage:
+                lines.append(f"{clock(p.t0):>7}       {'海克斯' if p.kind == 'augment' else '选装备'}：" + " / ".join(snap.name(i) for i in p.last)
                              + (f"，选了 {snap.name(p.picked)}" if p.picked else "，没看清选了哪张"))
     if game.place:
         lines.append(f"{clock(game.t1):>7}  最后第 {game.place} 名")

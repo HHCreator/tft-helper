@@ -29,7 +29,8 @@ FIRST_LEVEL = 5               # 从升 5 开始写：前面的都是自动升的
 LATEST_FIRST = "3-1"          # 从这回合以后才看到的，算只录到半局：定阵点看不全
 BIG_ROLL = 3                  # 一回合搜这么多次以上才单独写出来
 UNLOCK_SOON = 2               # 换上来以后这么多回合里解锁了谁，就算这次变阵凑了它的条件
-TIERS = "SABCD"               # 海克斯的档位，从高到低
+TIERS = "SABCD"               # 海克斯、装备的档位，从高到低
+PICKS = {"augment": "三选一", "item": "选装备"}
 ANYTIME = ("升级", "刚选完海克斯", "刚得到装备")     # 没换人的回合也会有的事：变阵的回合比平时多见得多，才像是它引起的
 EVEN = 0.1                    # 装备用得上几件、关键牌凑齐几成，差这么点的算一样
 
@@ -268,12 +269,13 @@ def key_cards(game: Game, comps: Iterable[Comp], planner: Planner) -> tuple[Card
 
 @dataclass(frozen=True)
 class Pick:
-    """一次三选一的海克斯。"""
+    """选了一次海克斯，或者选了一件装备。"""
 
     stage: str
     cards: tuple[str, ...]              # 最后摆着的几张
     picked: str                         # 选了哪张，没看清是空
     rerolls: int                        # 换过几张
+    kind: str = "augment"               # augment / item
 
 
 @dataclass(frozen=True)
@@ -299,7 +301,7 @@ class Digest:
     first: str = ""                     # 从哪一回合开始看到的
     over: bool = True                   # 看到打完了
     old: str = ""                       # 录像是哪天的，早于现在的版本才写：阵容强弱变了，不和选路比
-    picks: tuple[Pick, ...] = ()        # 每次选海克斯
+    picks: tuple[Pick, ...] = ()        # 每次选海克斯、选装备
 
     @property
     def turns(self) -> tuple[Turn, ...]:
@@ -378,7 +380,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         planner is not None and not old and comp is not None and any(same_line(c, comp) for c in ladder(planner)),
         key_cards(game, [c for c in (comp, *(snap.comp(p.pick) for p in points if p.pick)) if c], planner) if planner else (),
         game.rounds[0].stage, game.over, old,
-        tuple(Pick(p.stage, p.last, p.picked or "", p.rerolls) for p in game.picks if p.kind == "augment"),
+        tuple(Pick(p.stage, p.last, p.picked or "", p.rerolls, p.kind) for p in game.picks),
     )
 
 
@@ -498,15 +500,11 @@ def turn_text(t: Turn, snap: Snapshot, landed: bool = False) -> str:
 
 
 def pick_text(p: Pick, snap: Snapshot) -> str:
-    """一次选海克斯：选了哪张、没选哪几张，后面是 MetaTFT 现在的档位。"""
-    name = lambda a: snap.name(a) + (f" {tier}" if (tier := _tier(a, snap)) else "")  # noqa: E731
+    """选了哪张、没选哪几张，后面是 MetaTFT 现在的档位（散件没有档位）。"""
+    name = lambda a: snap.name(a) + (f" {tier}" if (tier := snap.tier(a)) else "")  # noqa: E731
     left = "、".join(name(a) for a in p.cards if a != p.picked)
     return (f"{p.stage} " + (f"选 {name(p.picked)}" + (f"，没选 {left}" if left else "") if p.picked else f"没看清选了哪张：{left}")
             + (f"，换了 {p.rerolls} 张" if p.rerolls else ""))
-
-
-def _tier(augment: str, snap: Snapshot) -> str:
-    return snap.augments[augment].tier if augment in snap.augments else ""
 
 
 def card_text(c: Card, snap: Snapshot) -> str:
@@ -524,8 +522,9 @@ def text(d: Digest, snap: Snapshot) -> str:
         lines.append(f"  录像是 {d.old} 的，早于现在的版本 {snap.patch}：阵容强弱变了，没和选路比")
     if d.augments:
         lines.append("  海克斯 " + "、".join(snap.name(a) for a in d.augments))
-    if d.picks:
-        lines.append("  三选一 " + "；".join(pick_text(p, snap) for p in d.picks))
+    for kind, word in PICKS.items():
+        found = [pick_text(p, snap) for p in d.picks if p.kind == kind]
+        lines += [f"  {word} " + "；".join(found)] if found else []
     if tempo_text(d.tempo):
         lines.append("  节奏 " + tempo_text(d.tempo))
     lines += ["  " + point_text(p, d.comp, snap) for p in d.points]
@@ -647,15 +646,19 @@ def _leads(digests: Sequence[Digest]) -> list[str]:
 
 
 def _picked(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
-    """选海克斯照不照网站的档位：选了三张里最高档的有几次，随便选大约会有几次。"""
-    hits, luck, count = 0, 0.0, 0
-    for p in (p for d in digests for p in d.picks if p.picked):
-        ranks = {a: TIERS.index(tier) for a in p.cards if (tier := _tier(a, snap)) and tier in TIERS}
-        if len(ranks) < 2 or p.picked not in ranks or len(set(ranks.values())) < 2:       # 档位都一样，看不出来
-            continue
-        best = min(ranks.values())
-        count, hits, luck = count + 1, hits + (ranks[p.picked] == best), luck + sum(r == best for r in ranks.values()) / len(ranks)
-    return [f"三选一里档位有高有低的 {count} 次，选了最高档的 {hits} 次（随便选大约 {luck:.0f} 次；档位是 MetaTFT 现在的）"] if count else []
+    """选海克斯、选装备照不照网站的档位：选了几张里最高档的有几次，随便选大约会有几次。"""
+    out = []
+    for kind, word in PICKS.items():
+        hits, luck, count = 0, 0.0, 0
+        for p in (p for d in digests for p in d.picks if p.kind == kind and p.picked):
+            ranks = {a: TIERS.index(tier) for a in p.cards if (tier := snap.tier(a)) and tier in TIERS}
+            if len(ranks) < 2 or p.picked not in ranks or len(set(ranks.values())) < 2:       # 档位都一样，看不出来
+                continue
+            best = min(ranks.values())
+            count, hits, luck = count + 1, hits + (ranks[p.picked] == best), luck + sum(r == best for r in ranks.values()) / len(ranks)
+        if count:
+            out.append(f"{word}里档位有高有低的 {count} 次，选了最高档的 {hits} 次（随便选大约 {luck:.0f} 次；档位是 MetaTFT 现在的）")
+    return out
 
 
 def _reasons(digests: Sequence[Digest]) -> list[str]:
@@ -724,8 +727,8 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
         "levels": dict(d.tempo.levels), "rolls": dict(d.tempo.rolls), "richest": list(d.tempo.richest or ()),
         "landed": why_text(d.landed, snap) if d.landed else "",
         "calm": [list(t.reasons) for t in d.moves if not t.big and not t.early],
-        "picks": [{"stage": p.stage, "cards": [snap.name(a) for a in p.cards], "picked": snap.name(p.picked) if p.picked else "",
-                   "rerolls": p.rerolls} for p in d.picks],
+        "picks": [{"stage": p.stage, "kind": p.kind, "cards": [snap.name(a) for a in p.cards],
+                   "picked": snap.name(p.picked) if p.picked else "", "rerolls": p.rerolls} for p in d.picks],
         "points": [{
             "stage": p.stage, "level": p.level, "gold": p.gold, "health": p.health,
             "built": [snap.name(i) for i in p.stock.built], "parts": [snap.name(i) for i in p.stock.parts],

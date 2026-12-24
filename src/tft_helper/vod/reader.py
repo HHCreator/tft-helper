@@ -16,7 +16,7 @@ HudReader 只管“把这一帧里的某样东西读出来”，Scanner 管“�
 - health    [自己的血量, 排第几]；出局时血量是 0 或者负数，还不知道排第几时是 None
 - items     装备栏从上到下的装备 id，没认出来的格子是 ""，像但是没把握的前面加一个 "?"
 - augments  自己已选的海克斯，每个是一组可能的 id（共用图标的分不开），没认出来的是 []
-- choice    {"kind": "augment" / "item", "cards": 从左到右的 id}；离开选择界面时是 None
+- choice    {"kind": "augment" / "item", "cards": 从左到右认出来的 id}；离开选择界面时是 None
 - result    {"place": 最后第几}；到了结算页还有 "units"：最后场上的英雄 id（没认出来的是 ""），"stars"、"items"：
             他们各是几星、带着哪些装备（没认出来的不算），和 "more"：还有几个没显示
 """
@@ -25,12 +25,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable, Iterator, Sequence
+from typing import Any, Callable, Generator, Iterable, Iterator, Sequence
 
 import numpy as np
 
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.vision.augments import AugmentIndex, detect_cards, normalize_name, ocr_scale, title_band, unscale_lines
+from tft_helper.vision.augments import AugmentIndex, Band, detect_cards, normalize_name, ocr_scale, title_band, unscale_lines
+from tft_helper.vision.items import ItemIndex, detect_items, item_band
 from tft_helper.vision.ocr import OcrLine
 from tft_helper.vod.align import Ruler
 from tft_helper.vod.board import TraitTable
@@ -39,6 +40,7 @@ from tft_helper.vod.hud import (
     GOLD,
     HEALTH,
     HEALTH_PITCH,
+    ITEMS_HEADER,
     LEVEL,
     PLACE,
     PLAYERS,
@@ -85,8 +87,8 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 7                   # 认法变了就加一：以前认过的录像可以用 --again 重认
-ONLY = {7: ("team",)}         # 这一版只改了这几种读数的认法：旧读数照存下来的时间重看那几帧就行，不用全部重认
+VERSION = 8                   # 认法变了就加一：以前认过的录像可以用 --again 重认
+ONLY = {7: ("team",), 8: ("choice",)}       # 这一版只改了这几种读数的认法：旧读数只重看用得着的那几段，不用全部重认
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 MAX_EXTRA_UNITS = 4           # 人口最多比等级多几个（海克斯、金铲铲冠冕给的）
 OWN_HEALTH_HEIGHT = 14        # 自己的血量字比别人的大：1080p 上 16~17 像素，别人的最多 11
@@ -118,7 +120,7 @@ class Names:
             cost: frozenset(u.id for u in units if u.cost == cost) for cost in {u.cost for u in units}}
         self.traits = NameIndex([(t.name, t.id) for t in snap.traits.values()], short=0.5)
         self.augments = AugmentIndex(snap.augments.values())
-        self.items = NameIndex([(i.name, i.id) for i in snap.items.values()], floor=0.75)
+        self.items = ItemIndex(snap.items.values())
 
 
 @dataclass(frozen=True)
@@ -306,14 +308,28 @@ class HudReader:
 
     # ---- 选择界面 ----
 
-    def choosing(self, frame: Frame) -> bool:
-        text = normalize_name(self._text(frame, CHOICE_HEADER))
-        return any(_alike(text, word) for word in CHOICE_WORDS)
+    def choosing(self, frame: Frame) -> str:
+        """正在选什么：augment 是画面中间的三选一海克斯，item 是从屏幕底部滑上来的几件装备。没在选是空的。"""
+        for kind, header in (("augment", CHOICE_HEADER), ("item", ITEMS_HEADER)):
+            text = normalize_name(self._text(frame, header))
+            if any(_alike(text, word) for word in CHOICE_WORDS):
+                return kind
+        return ""
 
-    def choice(self, frame: Frame) -> Choice | None:
-        """三选一界面上的几张卡：海克斯，或者几件装备。"""
-        left, top, w, h = self.hud.window(frame)
-        band = title_band(w, h)
+    def choice(self, frame: Frame, kind: str) -> Choice | None:
+        """摆着哪几张卡。kind 是 choosing() 说的。还在滑上来、一张都没认出来时是 None。"""
+        _, _, w, h = self.hud.window(frame)
+        if kind == "augment":
+            cards = [c.match.augment.id for c in detect_cards(self._lines(frame, title_band(w, h)), self.names.augments, h)]
+        else:
+            band = item_band(w, h)
+            found = detect_items(self._lines(frame, band), self.names.items, band, h)
+            cards = [match.item.id for _, match in sorted(found.cards.items())] if found else []
+        return Choice(kind, tuple(cards)) if cards else None
+
+    def _lines(self, frame: Frame, band: Band) -> list[OcrLine]:
+        """游戏画面里这一条上的字，坐标是这一条里的像素。"""
+        left, top, _, h = self.hud.window(frame)
         left, top = max(0, left + band.left), max(0, top + band.top)
         image = frame.image[top:top + band.height, left:left + band.width]
         scale = ocr_scale(h)
@@ -323,12 +339,7 @@ class HudReader:
             import cv2
 
             image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-        lines = unscale_lines(self.text.lines(image), scale)
-        cards = detect_cards(lines, self.names.augments, h)
-        if cards:
-            return Choice("augment", tuple(c.match.augment.id for c in cards))
-        items = _same_row(((line, self.names.items.match(line.text)) for line in lines), h)
-        return Choice("item", tuple(items)) if len(items) >= 2 else None
+        return unscale_lines(self.text.lines(image), scale)
 
 
 def _count(text: str, level: int | None, wide: bool = False) -> tuple[int, int] | None:
@@ -409,17 +420,6 @@ def _idle_count(text: str, first: int) -> int | None:
     found = re.search(r"\d", text)
     value = int(found[0]) if found else 0
     return value if 1 <= value < first else None
-
-
-def _same_row(found: Iterable[tuple[OcrLine, Any]], height: float) -> list[str]:
-    """名字在同一排上的几张卡（从左到右）。"""
-    hits = [(line, match) for line, match in found if match is not None]
-    best: list[tuple[OcrLine, Any]] = []
-    for line, _ in hits:
-        row = [(l, m) for l, m in hits if abs(l.cy - line.cy) <= 0.015 * height]
-        if len(row) > len(best):
-            best = row
-    return [m.id for l, m in sorted(best, key=lambda x: x[0].cx)]
 
 
 # ---- 先对准 ------------------------------------------------------------------
@@ -637,13 +637,19 @@ class Scanner:
     def _choice(self, frame: Frame) -> None:
         if not self._is_due("choice", frame.t):
             return
-        if not self.reader.choosing(frame):
+        kind = self.reader.choosing(frame)
+        if not kind:
             if self._last.get("choice"):
                 self._put(frame.t, "choice", None)
             return
-        choice = self.reader.choice(frame)
+        choice = self.reader.choice(frame, kind)
         if choice:
             self._put(frame.t, "choice", {"kind": choice.kind, "cards": list(choice.cards)})
+
+    def only_choices(self, frame: Frame) -> float:
+        """底部那一条看不见的时候，只看在不在选东西（见 choose_again）。"""
+        self._choice(frame)
+        return AWAY
 
     def _read_shop(self, frame: Frame) -> None:
         hud = self.reader.hud
@@ -674,19 +680,46 @@ class Scanner:
         self._put(frame.t, "shop", list(self._shop))
 
 
-def scan(frames: Callable[[], Iterator[Frame]] | Any, reader: HudReader,
-         progress: Callable[[float], None] | None = None) -> list[Reading]:
-    """把一段录像（video.Video 或者测试里的假录像）从头看到尾。它要有 frames()：每次 send 隔多少秒要下一帧。"""
-    out: list[Reading] = []
-    scanner = Scanner(reader, out.append)
-    source = frames.frames() if hasattr(frames, "frames") else frames()
+def _watch(source: Generator[Frame, float, None], look: Callable[[Frame], float], progress: Callable[[float], None] | None = None) -> None:
+    """从头看到尾：look 看一帧，返回隔多少秒要下一帧。"""
     try:
         frame = next(source)
         while True:
-            wait = scanner.feed(frame)
+            wait = look(frame)
             if progress:
                 progress(frame.t)
             frame = source.send(wait)
     except StopIteration:
         pass
+
+
+def scan(frames: Callable[[], Iterator[Frame]] | Any, reader: HudReader,
+         progress: Callable[[float], None] | None = None) -> list[Reading]:
+    """把一段录像（video.Video 或者测试里的假录像）从头看到尾。它要有 frames()：每次 send 隔多少秒要下一帧。"""
+    out: list[Reading] = []
+    _watch(frames.frames() if hasattr(frames, "frames") else frames(), Scanner(reader, out.append).feed, progress)
     return out
+
+
+def hidden(readings: Iterable[Reading], end: float) -> list[tuple[float, float]]:
+    """自己还没出局、底部那一条却看不见的那几段：选海克斯、选装备都在这里面。"""
+    out: list[tuple[float, float]] = []
+    since: float | None = None
+    for r in readings:
+        if r.kind == "bar" and not r.value:
+            since = r.t if since is None else since
+        elif since is not None and r.kind in ("bar", "result"):
+            out.append((since, r.t))
+            since = None
+    return out if since is None else [*out, (since, end)]
+
+
+def choose_again(readings: Sequence[Reading], reader: HudReader, end: float,
+                 frames: Callable[[float, float], Generator[Frame, float, None]]) -> list[Reading]:
+    """选海克斯、选装备的认法改过：只重看可能在选的那几段，别的读数不动。frames(从, 到) 给出那一段的画面。"""
+    out = [r for r in readings if r.kind != "choice"]
+    for t0, t1 in hidden(readings, end):
+        found: list[Reading] = []
+        _watch(frames(t0, t1), Scanner(reader, found.append).only_choices)
+        out += [*found, Reading(t1, "choice", None)] if found and found[-1].value else found
+    return sorted(out, key=lambda r: r.t)

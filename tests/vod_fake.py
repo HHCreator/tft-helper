@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
+from pick_fake import panel
 from tft_fake import raw_data
 from tft_helper.data.models import pretty_id
 from tft_helper.data.snapshot import Snapshot, build_snapshot
@@ -133,7 +134,7 @@ class Screen:
     items: tuple[str, ...] = ()                    # "" 是空格：刚拖走一件，下面的还没补上来
     augments: tuple[str, ...] = ()
     away: str = ""                                 # "" 看自己；other 看别人；choice 三选一；out 出局画面；result 结算页
-    cards: tuple[str, ...] = ()                    # 三选一的三张（海克斯或装备 id）
+    cards: tuple[str, ...] = ()                    # 三选一的三张海克斯，或者面板上的几件装备（id）
     damage: tuple[int, ...] = ()                   # 每回合打完那几秒，右边换成伤害统计
     team: tuple[str, ...] = ()                     # 伤害统计里从上到下是哪些英雄
     stars: tuple[int, ...] = ()                    # 伤害统计（和结算页）里他们各几星，没写的是一星
@@ -219,6 +220,8 @@ class Painter:
         self._traits(d, s.panel if s.away != "other" else TraitPanel(()))
         if s.away:
             if s.away == "choice":
+                if s.cards and s.cards[0] in self.snap.items:      # 选装备：从屏幕底部滑上来的面板，盖住商店
+                    return np.asarray(panel([self.snap.name(card) for card in s.cards], size=(self.width, HEIGHT), image=image, fill=(16, 40, 60)))
                 self._text(d, 960, 203, "Choose One", 38)
                 for k, card in enumerate(s.cards):
                     x = 960 + (k - (len(s.cards) - 1) / 2) * 406

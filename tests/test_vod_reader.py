@@ -33,7 +33,7 @@ from tft_helper.vod.debug import GREEN, annotate, describe, values
 from tft_helper.vod.game import build
 from tft_helper.vod.hud import STRAIGHT, Frame, Hud, Place, find_bar, settle_bar
 from tft_helper.vod.icons import RESULT_FACE, TEAM_FACE, WORN_ITEM, AugmentIcons, IconFiles, ItemIcons, UnitIcons, bench_name, item_order
-from tft_helper.vod.reader import VERSION, Choice, HudReader, Names, Reading, _count, calibrate, level_of, place_of, scan, stale
+from tft_helper.vod.reader import VERSION, Choice, HudReader, Names, Reading, _count, calibrate, hidden, level_of, place_of, scan, stale
 from tft_helper.vod.text import NameIndex, TextReader
 from tft_helper.vod.video import Video, VideoError
 
@@ -126,6 +126,7 @@ def moments(screen) -> list[Screen]:
     team = units("Thresh Jhin Mel Galio KSante")
     return [screen, replace(screen, items=screen.items[:2], gold=12), replace(screen, away="other"),
             replace(screen, team=team, damage=(900, 800, 70)), replace(screen, team=team[:4], stars=(2,), health=(55, 4)),
+            replace(screen, away="choice", cards=("DA_InfinityEdge", "DA_GiantSlayer", "DA_Bloodthirster")),
             replace(screen, away="choice", cards=("DA_BeltSmith1", "DA_ClearMind", "DA_EpicRolldown"))]
 
 
@@ -139,7 +140,10 @@ def test_a_picture_the_streamer_moved_is_read_the_same(en, text, icons, reader, 
     for s in moments:
         want = values(Frame(plain(s)), straight)
         assert values(Frame(moved(s)), right) == want
-    assert right.choice(Frame(moved(moments[-1]))) == straight.choice(Frame(plain(moments[-1]))) == Choice("augment", moments[-1].cards)
+    for k, kind in ((-2, "item"), (-1, "augment")):
+        frames = Frame(moved(moments[k])), Frame(plain(moments[k]))
+        assert [r.choosing(f) for r, f in zip((right, straight), frames)] == [kind, kind]
+        assert right.choice(frames[0], kind) == straight.choice(frames[1], kind) == Choice(kind, moments[k].cards)
     # 核对图上的框也跟着画面走：左上角那块装备栏的框，正好画在挪过的图标外面
     frame = Frame(moved(moments[0]))
     drawn = np.asarray(annotate(frame, right, values(frame, right)))
@@ -373,21 +377,23 @@ def test_gold_numbers(en, reader, screen, value):
 
 
 def test_choice_screens(en, reader, screen):
+    """三选一的海克斯在画面中间，选装备的面板从底部滑上来；一件都没认出来不算看清了。"""
     paint = Painter(en)
     cards = ("DA_BeltSmith1", "DA_EpicRolldown", "DA_TheTraitTree")
     frame = Frame(paint(replace(screen, away="choice", cards=cards)))
-    assert reader.choosing(frame)
-    assert (reader.choice(frame).kind, reader.choice(frame).cards) == ("augment", cards)
-    things = ("DA_InfinityEdge", "DA_GiantSlayer", "DA_Bloodthirster")
-    choice = reader.choice(Frame(paint(replace(screen, away="choice", cards=things))))
-    assert (choice.kind, choice.cards) == ("item", things)
-    assert not reader.choosing(Frame(paint(screen)))
+    assert reader.choosing(frame) == "augment" and reader.choice(frame, "augment") == Choice("augment", cards)
+    for things in (("DA_InfinityEdge", "DA_GiantSlayer", "DA_Bloodthirster"),
+                   (item("BFSword"), item("ChainVest"), item("SparringGloves"), item("NegatronCloak"))):
+        frame = Frame(paint(replace(screen, away="choice", cards=things)))
+        assert not reader.hud.bar_visible(frame) and reader.choosing(frame) == "item"
+        assert reader.choice(frame, "item") == Choice("item", things)
+    assert not reader.choosing(Frame(paint(screen))) and reader.choice(Frame(paint(screen)), "item") is None
 
 
 def test_blank_picture_reads_as_nothing(reader):
     frame = Frame(np.zeros((1080, 1920, 3), np.uint8))
     assert reader.stage(frame) is None and reader.gold(frame) is None and reader.traits(frame) is None
-    assert reader.health(frame) is None and reader.unit_count(frame) is None and reader.choice(frame) is None
+    assert reader.health(frame) is None and reader.unit_count(frame) is None and not reader.choosing(frame)
 
 
 def test_names_are_only_matched_within_reach():
@@ -612,19 +618,42 @@ def test_only_the_frames_that_changed_are_read_again(offline, en, screen, tmp_pa
              for r in readings]
     cli.save_readings(saved, [replace(r, t=r.t - 0.25) if r.kind == "team" else r for r in wrong], {**meta, "version": 6})     # 早了一点，还没弹出来
     capsys.readouterr()
-    assert cli.main([str(path)]) == 0 and "重看了 1 帧" in capsys.readouterr().err
+    assert cli.main([str(path)]) == 0 and "只重看用得着的那几段" in capsys.readouterr().err
     again, meta = cli.load_readings(saved)
     assert [r.value for r in again if r.kind == "team"] == shown and meta["version"] == VERSION
     assert {r.value for r in again if r.kind == "gold"} == {99}
     assert cli.main([str(path)]) == 0 and "用存下来的读数\n" in capsys.readouterr().err       # 已经是新的了
 
     # 再旧的什么都改了；录像不在了的也没法重看
-    assert stale(VERSION) == () and stale(6) == ("team",) and stale(5) is None
+    assert stale(VERSION) == () and stale(7) == ("choice",) and stale(6) == ("team", "choice") and stale(5) is None
     cli.save_readings(saved, wrong, {**meta, "version": 5})
     assert cli.main([str(path)]) == 0 and "要重认加 --again" in capsys.readouterr().err
     path.unlink()
     cli.save_readings(saved, wrong, {**meta, "version": 6})
     assert cli.main([str(saved)]) == 0 and "要重认加 --again" in capsys.readouterr().err
+
+
+def test_choices_are_looked_for_again_while_the_bar_is_gone(offline, en, screen, tmp_path, capsys):
+    """以前没认出选装备的面板：旧读数只重看底部那一条不见了的那几段，别的读数不动。"""
+    things = ("DA_InfinityEdge", "DA_GiantSlayer", "DA_Bloodthirster")
+    path = film(tmp_path / "选装备.avi", Painter(en, 67),
+                [screen, replace(screen, away="choice", cards=things), replace(screen, items=(*screen.items, "DA_GiantSlayer"))], 35)
+    assert cli.main([str(path)]) == 0
+    saved = tmp_path / "选装备.readings.jsonl"
+    readings, meta = cli.load_readings(saved)
+    chosen = [r for r in readings if r.kind == "choice"]
+    assert [r.value for r in chosen] == [{"kind": "item", "cards": list(things)}, None]
+
+    cli.save_readings(saved, [replace(r, value=99) if r.kind == "gold" else r for r in readings if r.kind != "choice"], {**meta, "version": 7})
+    capsys.readouterr()
+    assert cli.main([str(path)]) == 0
+    assert re.search("选装备：.*，选了 ", (said := capsys.readouterr()).out) and "只重看用得着的那几段" in said.err
+    again, meta = cli.load_readings(saved)
+    assert [r.value for r in again if r.kind == "choice"] == [r.value for r in chosen] and meta["version"] == VERSION
+    assert {r.value for r in again if r.kind == "gold"} == {99}
+
+    rows = [Reading(t, "bar", on) for t, on in ((0, True), (10, False), (20, True), (30, False), (50, True), (60, False), (62, False))]
+    assert hidden([*rows[:4], Reading(35, "result", {"place": 6}), *rows[4:]], 70) == [(10, 20), (30, 35), (60, 70)]      # 出局以后不用看
 
 
 def test_command_line_puts_a_moved_picture_right(offline, en, screen, tmp_path, capsys):

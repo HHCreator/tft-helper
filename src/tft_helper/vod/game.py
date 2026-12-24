@@ -33,6 +33,7 @@ TOO_SOON = 1.0                # 秒：刚发完钱就又多了一两块，人来
 COINS = 2                     # 捡钱是一枚一枚捡的：一眼里多的比这还多，不是捡到的
 SAME_MOMENT = 0.3             # 秒：商店变和金币变隔这么短，就是同一次买牌、搜牌
 PEEK = 60.0                   # 秒：三选一收起来看棋盘，看不了这么久；隔得更久又打开的是另一次
+TAKEN = 10.0                  # 秒：选好的装备这么久以内会出现在装备栏里
 PLANNING = 30.0               # 备战时间大约这么长
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
 SURE_AFTER = 2.0              # 秒：装备栏里没把握的图标，连着看到这么久才算
@@ -633,7 +634,10 @@ def choices(readings: Sequence[Reading], end: float) -> list[AugmentPick]:
             slots = [[] for _ in range(max(3, len(cards)))]
             out.append(AugmentPick(value["kind"], span.t0, t1, ()))
         current, shut = out[-1], False
-        if len(cards) == len(slots):
+        if current.kind == "item":              # 装备不能换：正拖在手里的、没认出来的那件，别的时候看到过就补上
+            most, less = sorted((cards, current.last), key=len, reverse=True)
+            slots = [[card] for card in dict.fromkeys([*most, *less])]
+        elif len(cards) == len(slots):
             for slot, card in zip(slots, cards):
                 if not slot or slot[-1] != card:
                     slot.append(card)
@@ -669,6 +673,24 @@ def match_picks(picks: list[AugmentPick], readings: Sequence[Reading], end: floa
     seen = [next((i for i in ids if i in chosen), ids[0]) if ids else "" for ids in final.value]
     spare = iter([i for i in chosen if i not in seen])       # 图标没认出来的位置，用选的时候认出来的补上
     return tuple(i for i in (i or next(spare, "") for i in seen) if i)
+
+
+def match_items(picks: Iterable[AugmentPick], events: Iterable[ItemEvent]) -> None:
+    """选装备选了哪件：选完以后装备栏里多出来的、面板上又有的那件。接连开了几个的，先认只有一种可能的。
+
+    光明装备在装备栏里和普通的只差一圈金边，认成普通的也算。"""
+    got, waiting = [e for e in events if e.kind == "gain"], [p for p in picks if p.kind == "item"]
+    while True:
+        for pick in waiting:
+            named = {plain: card for card in pick.last for plain in (card, re.sub(r"_?Radiant$", "", card))}
+            mine = [e for e in got if e.item in named and pick.t1 - 1 <= e.t <= pick.t1 + TAKEN]
+            if len({e.item for e in mine}) == 1:
+                pick.picked = named[mine[0].item]
+                got.remove(mine[0])
+                waiting.remove(pick)
+                break
+        else:
+            return
 
 
 # ---- 拼起来 ------------------------------------------------------------------
@@ -927,6 +949,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         middle = (pick.t0 + pick.t1) / 2
         pick.stage = next((r.stage for r in reversed(rounds) if r.t0 <= middle), rounds[0].stage)
     game.augments = match_picks(game.picks, readings, end)
+    match_items(game.picks, used)
     game.copies = dict(Counter(e.unit for r in rounds for e in r.bought))
     # 血量没了以后，自己那一行还会往上跳：排第几照刚没的那一眼
     left, rank = next((s.value for s in health if s.value[0] <= 0), health[-1].value) if health else (None, None)
