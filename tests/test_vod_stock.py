@@ -92,6 +92,19 @@ def test_the_reforger_can_change_a_component_first(held):
     assert found["2-6"][:2] == ("", "ChainVest SparringGloves") and found["2-7"] == found["3-1"] == ("LastWhisper", "", "")
 
 
+def test_the_component_from_the_reforger_replaces_the_one_put_in(held):
+    """换来的反曲看清楚了：锁子甲就没了，反曲不算新得到的；早就带着的反曲也不是拿回来的。"""
+    start = (1, "SparringGloves ChainVest RecurveBow DA_Reforger"), (10, "ChainVest RecurveBow DA_Reforger"), (12, "ChainVest DA_Reforger")
+    reforge = (50, "DA_Reforger"), (51, "RecurveBow"), (53, "")
+    found = held(*start, *reforge)
+    assert found["2-6"][1:] == ("ChainVest RecurveBow SparringGloves", "")
+    assert found["2-7"] == found["3-5"] == ("", "RecurveBow RecurveBow SparringGloves", "")
+    assert held(*start, *reforge, (130, "LastWhisper"))["2-7"] == ("LastWhisper", "RecurveBow", "")
+    # 拿去重铸的那件早就带上了：是哪件看不出来，总归少了一件
+    late = held((1, "ChainVest DA_Reforger"), (10, "DA_Reforger"), (50, ""), (51, "RecurveBow"), (53, ""))
+    assert late["2-6"][1] == "ChainVest" and late["2-7"][1:] == ("RecurveBow", "")
+
+
 def test_the_remover_gives_back_what_was_worn(held):
     found = held((1, "BFSword DA_ItemRemover"), (10, "DA_ItemRemover"), (124, ""), (126, "BFSword"))
     assert found["3-1"][2] == "" and found["3-2"] == ("", "BFSword", "")

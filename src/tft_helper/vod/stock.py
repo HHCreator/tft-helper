@@ -55,6 +55,7 @@ class Ledger:
         self.single = {i.id for i in snap.items.values() if i.kind == "component"}
         self.pieces: list[_Piece] = []
         self._used = {REFORGER: -math.inf, REMOVER: -math.inf}
+        self._waiting = False              # 用了重铸器，还没见到换来的是什么
         self._carousel = ""                # 选秀拿的那件已经见过了：哪个阶段的
         self._reforged: list[tuple[_Piece, float]] = []     # 重铸出来的，和重铸的时间
 
@@ -75,6 +76,7 @@ class Ledger:
                     piece.t1 = t
                     if _tool(e.item):
                         self._used[_tool(e.item)] = t
+                        self._waiting |= _tool(e.item) == REFORGER
         gained = [e.item for e in events if e.kind == "gain"]
         whole = [i for i in gained if i in self.whole]
         unknown = len(whole)
@@ -84,10 +86,11 @@ class Ledger:
         sold = len(whole) < unknown        # 有成装从英雄身上回来了：同时回来的散件也是
         for item in whole:
             self._new(item, t)
+        remade = t - self._used[REFORGER] <= TOOL_TIME          # 刚重铸过：多出来的散件是换来的，不是拿回来的
         for item in gained:
             if item in self.whole:
                 continue
-            if item not in self.single or not (sold or self._back(t, stage, len(gained))) or not self._take_off(item):
+            if item not in self.single or remade or not (sold or self._back(t, stage, len(gained))) or not self._take_off(item):
                 self._new(item, t)
 
     def _bench(self, item: str, t: float) -> _Piece:
@@ -137,22 +140,32 @@ class Ledger:
     def _new(self, item: str, t: float) -> None:
         when = self._used[REFORGER]
         piece = _Piece(item, t)
-        if item in self.recipe and when > -math.inf:
+        if item in self.recipe and self._waiting:
             # 用过重铸器、又不是英雄身上的散件合得出来的成装：多半就是重铸来的
-            piece.t0, piece.new = when, False
-            self._used[REFORGER] = -math.inf
+            piece.t0, piece.new, self._waiting = when, False, False
             if not self._remade_part(item, when):
                 self._reforged.append((piece, when))
+        elif item in self.single and t - when <= TOOL_TIME:
+            piece.new = self._waiting = False
+            turned = self._just_worn(when)
+            if turned:
+                turned[-1].t1 = when
+            else:
+                self._reforged.append((piece, when))
         self.pieces.append(piece)
+
+    def _just_worn(self, when: float) -> list[_Piece]:
+        """when 那一刻前后带到英雄身上的散件，也就是拿去重铸的，晚带上的在后。"""
+        return sorted((p for part in self.single for p in self._worn(part) if abs(p.worn - when) <= TOOL_TIME), key=lambda p: p.worn)
 
     def _remade_part(self, item: str, when: float) -> bool:
         """重铸的是一个散件，正好换来合 item 缺的那一个，另一个早就带在英雄身上了。"""
         for have in self.recipe[item]:
             other = self._worn(have)[:1]
-            turned = [p for part in self.single for p in self._worn(part) if abs(p.worn - when) <= TOOL_TIME and p not in other]
+            turned = [p for p in self._just_worn(when) if p not in other]
             if other and turned:
                 other[0].t1 = max(when, other[0].worn)
-                max(turned, key=lambda p: p.worn).t1 = when
+                turned[-1].t1 = when
                 return True
         return False
 
@@ -185,11 +198,13 @@ class Ledger:
                 lost.t1 = when
 
     def _source(self, piece: _Piece, when: float, final: Sequence[str]) -> list[_Piece]:
-        """piece 是 when 那一刻拿哪件重铸出来的：那时带着、后来再没下落的成装；没有的话，就是没见它合起来的两个散件。"""
+        """piece 是 when 那一刻拿哪件重铸出来的：那时带着、后来再没下落的成装；没有的话，就是没见它合起来的两个散件。散件是散件换来的。"""
         def worn(kinds: Iterable[str]) -> list[_Piece]:
             return sorted((p for p in self.pieces if p.item in kinds and p is not piece and p.t1 == math.inf
                            and p.worn is not None and p.worn <= when), key=lambda p: -p.worn)
 
+        if piece.item in self.single:
+            return worn(self.single)[:1]
         alive, end = Counter(p.item for p in self.pieces if p.t1 == math.inf), Counter(final)
         whole = [p for p in worn(self.recipe) if not final or alive[p.item] > end[p.item]]
         return whole[:1] or worn(self.single)[:2]
