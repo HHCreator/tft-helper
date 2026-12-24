@@ -476,8 +476,8 @@ def sales(found: Sequence[Gain], paid: Sequence[tuple[float, float | None, Gain 
 def benches(readings: Sequence[Reading], end: float) -> list[Span]:
     """装备栏的时间线，值是认出来的那些装备。
 
-    有格子突然认不出来，多半是说明框挡着，过几秒就好：这种不算。一直认不出来的那格就当它不存在。
-    多出来一下又没了的是真的：拿到马上就用掉了。"""
+    有格子突然认不出来，多半是说明框、鼠标挡着，过几秒就好：这一眼里少了的不算，看清楚是新来的照样算。
+    一直认不出来的那格就当它不存在。多出来一下又没了的是真的：拿到马上就用掉了。"""
     bar = spans(readings, "bar", end)
 
     def seen(t0: float, t1: float) -> float:
@@ -488,11 +488,13 @@ def benches(readings: Sequence[Reading], end: float) -> list[Span]:
     blind = 0
     found = _sure(spans(readings, "items", end, lambda *_: True), seen)
     for span in steady(found, lambda before, now: bool(Counter(filter(None, now.value)) - Counter(before))):
-        unknown = span.value.count("")
+        unknown, known = span.value.count(""), tuple(i for i in span.value if i)
         if unknown > blind and seen(span.t0, span.t1) < LONG_ENOUGH:
-            continue
-        blind = unknown
-        out.append(Span(span.t0, span.t1, tuple(i for i in span.value if i)))
+            before = out[-1].value if out else ()
+            known = (*before, *(Counter(known) - Counter(before)).elements())
+        else:
+            blind = unknown
+        out.append(Span(span.t0, span.t1, known))
     return _put_back(out)
 
 

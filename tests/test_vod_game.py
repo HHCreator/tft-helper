@@ -478,6 +478,14 @@ def test_a_cursor_on_an_empty_slot_is_not_an_item(zh):
     assert len(_moves(log, zh)) == 2
 
 
+def test_a_new_item_beside_a_covered_slot_still_counts(zh):
+    """旁边有一格没认出来的那一眼里，看清楚的新装备照样算；少了的可能是被挡着，不算用掉。"""
+    sword, vest, cloak = bench("BFSword ChainVest NegatronCloak")
+    log = Log()(0, items=[sword, vest])(10, items=[sword, "", cloak])(10.6, items=[sword, vest])(20, items=[sword, "?DA_Deathblade"])
+    log(20.6, items=[sword, vest])
+    assert _moves(log, zh) == [(10, "gain", cloak), (10.6, "use", cloak)]
+
+
 def test_an_icon_that_never_looks_certain_still_counts(zh):
     """装备拆卸器和金制的太像，一直没把握：连着看到两秒就算，中间装备栏里来了别的也不打断。"""
     tool, (sword,) = "DA_Consumable_ItemRemover", bench("BFSword")
