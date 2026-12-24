@@ -1,7 +1,8 @@
 """一局压成几行，很多局汇总成一张表。分析大量录像时先看这些，有疑问的回合再去看画面。
 
 每局只留四个定阵点（3-2、3-5、4-2、5-1）：这回合开始时手里有什么装备、几张牌，选路的思路（dev/routes.py）会选哪条，
-他最后走了哪条。选得一样的只计数，不一样的才列出来。另外写上名次、哪回合升几级、搜了几次牌、从哪一回合起定下最后的阵容；
+他最后走了哪条。选得一样的只计数，不一样的才列出来。他最后走的只按装备、只按关键牌各能排第几也写上：不管阵容强弱，
+看得出他是跟着装备定的还是跟着牌定的。另外写上名次、哪回合升几级、搜了几次牌、从哪一回合起定下最后的阵容；
 每次大变阵从什么换成什么、换之前刚升级、刚选海克斯、刚得到装备还是刚凑够两星；
 和程序自己查出来的疑点（回合缺了、血量变多……）、哪些回合的棋盘没把握：这些多的局先别拿来下结论。
 """
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from statistics import mean, median, median_low
 from typing import Any, Iterable, Sequence
 
@@ -28,9 +29,21 @@ FIRST_LEVEL = 5               # 从升 5 开始写：前面的都是自动升的
 LATEST_FIRST = "3-1"          # 从这回合以后才看到的，算只录到半局：定阵点看不全
 BIG_ROLL = 3                  # 一回合搜这么多次以上才单独写出来
 UNLOCK_SOON = 2               # 换上来以后这么多回合里解锁了谁，就算这次变阵凑了它的条件
+EVEN = 0.1                    # 装备用得上几件、关键牌凑齐几成，差这么点的算一样
 
 
 # ---- 一局 ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Lead:
+    """不管阵容强弱，只看手里的一样东西，他最后走的那条路排第几。"""
+
+    name: str                                        # 看什么：装备、关键牌
+    rank: int                                        # 比它好的有几条，加一
+    ties: int                                        # 和它差不多的一共几条，算上它自己
+    hit: float                                       # 差不多的里面随便排，它排进前几条（SHOWN_ROUTES）的机会
+    luck: float                                      # 随便换一条路，这个机会平均是多少
 
 
 @dataclass(frozen=True)
@@ -52,6 +65,39 @@ class Point:
     locked: tuple[str, ...] = ()                     # 选路首选的关键牌里，这时还没解锁的
     sealed: tuple[str, ...] = ()                     # 到了定阵的回合、主要英雄还没解锁，选路没列的阵容
     asked: bool = False                              # 和选路比过没有
+    leads: tuple[Lead, ...] = ()                     # 不管强弱，只看手里的一样东西，他最后走的排第几
+
+
+def leads(planner: Planner, hand: Hand, comp: Comp) -> tuple[Lead, ...]:
+    """不管阵容强弱，他最后走的 comp 只看手里的装备、只看手里的关键牌各排第几。阵容强弱变了的旧录像也能算。
+
+    手里还没有能定方向的装备，或者还没有哪条路的关键牌，就没有那一样。"""
+    if comp.id not in planner.stats:
+        return ()
+    lines = [[comp]]
+    for c in planner.comps:
+        line = next((x for x in lines if same_line(x[0], c)), None)
+        if line is None:
+            lines.append([c])
+        else:
+            line.append(c)
+
+    def items(c: Comp) -> float:
+        return sum(min(1.0, rate) for _, rate in planner.items(c, hand))
+
+    def cards(c: Comp) -> float:
+        keys = planner.keys(c)
+        return sum(k.weight * min(1.0, (hand.copies or {}).get(k.unit, 0) / k.need) for k in keys) / (sum(k.weight for k in keys) or 1)
+
+    out = []
+    for name, score in (("装备", items), ("关键牌", cards)):
+        scores = [max(map(score, line)) for line in lines]
+        if max(scores) <= EVEN:
+            continue
+        places = [(sum(x > mine + EVEN for x in scores), sum(abs(x - mine) <= EVEN for x in scores)) for mine in scores]
+        hits = [min(1.0, max(0.0, (SHOWN_ROUTES - better) / ties)) for better, ties in places]
+        out.append(Lead(name, places[0][0] + 1, places[0][1], round(hits[0], 3), round(mean(hits), 3)))
+    return tuple(out)
 
 
 def judge(point: Point, advice: Advice, comp: Comp | None) -> Point:
@@ -274,10 +320,13 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         if r.stage not in POINTS:
             continue
         point = Point(r.stage, r.level_start, r.gold_start, r.health, stock, r.comp, top=before)
+        # 解锁了就会出现在商店里：到这回合还一次都没见过的，当还没解锁
+        sealed = frozenset(u for u, unit in snap.units.items() if unit.unlockable and since.get(u, k + 1) > k)
+        hand = Hand(Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage), sealed)
+        if planner is not None and comp is not None:
+            point = replace(point, leads=leads(planner, hand, comp))
         if planner is not None and not old:
-            # 解锁了就会出现在商店里：到这回合还一次都没见过的，当还没解锁
-            sealed = frozenset(u for u, unit in snap.units.items() if unit.unlockable and since.get(u, k + 1) > k)
-            advice = planner.advise(Hand(Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage), sealed))
+            advice = planner.advise(hand)
             locked = tuple(u for u in planner.locked(advice.pick.comp) if u in sealed) if advice.pick else ()
             point = replace(judge(point, advice, comp), locked=locked, sealed=tuple(c.id for c in advice.sealed))
         points.append(point)
@@ -345,6 +394,9 @@ def point_text(p: Point, final: str, snap: Snapshot) -> str:
     comp = lambda i: snap.comp(i).name if snap.comp(i) else "?"  # noqa: E731
     if p.like and p.like != final:
         text += f"｜这时场上像 {comp(p.like)}"
+    if p.leads:
+        text += "｜他最后走的" + "、".join(
+            f"只看{x.name}排第 {x.rank}" + (f"（{x.ties} 条差不多）" if x.ties > 1 else "") for x in p.leads)
     if not p.asked:
         return text
     sealed = "、".join(map(comp, p.sealed))
@@ -482,6 +534,7 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
         if len(other) > most:
             lines.append(f"  还有 {len(other) - most} 局没列")
 
+    lines += _leads(digests)
     groups: dict[str, list[Digest]] = {}
     for d in digests:
         groups.setdefault(d.comp, []).append(d)
@@ -501,6 +554,22 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
         lines.append(f"没看清的地方多、先别拿来下结论的 {len(bad)} 局：" + "、".join(
             f"{d.label}（疑点 {len(d.doubts)} 处，{d.rounds} 回合里 {len(d.unsure)} 回合棋盘没把握）" for d in bad))
     return "\n".join(lines + cut)
+
+
+def _leads(digests: Sequence[Digest]) -> list[str]:
+    """定下来以前，只看装备、只看关键牌，最后走的那条有多大机会排进前几条：比碰运气大得多的，才像是跟着它定的。"""
+    seen: dict[str, dict[str, list[Lead]]] = {}
+    for d in digests:
+        for p in d.points:
+            if not d.settled or position(p.stage) <= position(d.settled):
+                for lead in p.leads:
+                    seen.setdefault(lead.name, {}).setdefault(p.stage, []).append(lead)
+    if not seen:
+        return []
+    said = "；".join(f"只看{name} " + "、".join(f"{stage} {mean(x.hit for x in got):.0%}（{len(got)} 局）" for stage, got in sorted(stages.items()))
+                    for name, stages in seen.items())
+    luck = mean(x.luck for stages in seen.values() for got in stages.values() for x in got)
+    return [f"定下来以前，不管强弱，他最后走的能排进前 {SHOWN_ROUTES} 的机会：{said}；碰运气是 {luck:.0%}"]
 
 
 def _reasons(digests: Sequence[Digest]) -> list[str]:
@@ -565,5 +634,6 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
             "copies": {snap.name(u): n for u, n in sorted(p.stock.copies.items(), key=lambda kv: -kv[1])},
             "top": snap.name(p.top) if p.top else None, "like": comp(p.like), "routes": [{"name": snap.comp(i).name, "place": place} for i, place in p.routes],
             "pick": comp(p.pick), "locked": [snap.name(u) for u in p.locked], "sealed": [comp(i) for i in p.sealed], "went": p.went, "verdict": p.verdict, "listed": p.listed,
+            "leads": [asdict(x) for x in p.leads],
         } for p in d.points],
     }

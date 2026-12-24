@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ from PIL import Image
 from tft_fake import ASHE, DRAVEN, QIYANA, THRESH, details, planner, snap  # noqa: F401 — fixture
 from test_vod_game import Log, bench
 from vod_fake import FakeVideo, Painter, Script, en, item, pattern, table, units, zh  # noqa: F401 — zh / en / table 是 fixture
+from tft_helper.dev.routes import Hand
 from tft_helper.vod import cli
 from tft_helper.vod import digest as D
 from tft_helper.vod import hud as H
@@ -107,6 +109,31 @@ def test_a_carry_he_never_unlocked_is_not_the_better_route(zh, table, planner):
     two = replace(at["3-2"], stock=replace(at["4-2"].stock, copies={units("Jhin")[0]: 2, units("Nasus")[0]: 2}), sealed=(ASHE,))
     assert D.point_text(two, THRESH, zh).endswith("（主宰 艾希 还没解锁，不算）")
     assert D.hand_text(two, zh).endswith("｜烬 2")                    # 内瑟斯是二费，两张不写
+
+
+def test_what_pointed_at_the_comp_he_ended_up_with(zh, planner):
+    """不管阵容强弱，只看手里的装备、只看关键牌，他最后走的排第几：和别的差不多时平分机会，手里什么都没有时说不上来。"""
+    def seen(comp, built=(), **copies):
+        hand = Hand(Counter(built), copies={units(u)[0]: n for u, n in copies.items()})
+        found = D.leads(planner, hand, zh.comp(comp))
+        assert all(x.luck == 0.75 for x in found)                        # 小份数据里一共四条路
+        return [(x.name, x.rank, x.ties, x.hit) for x in found]
+
+    assert seen(DRAVEN, [EDGE], Draven=5) == [("装备", 1, 1, 1.0), ("关键牌", 1, 1, 1.0)]
+    assert seen(THRESH, [EDGE], Draven=5) == [("装备", 2, 2, 1.0), ("关键牌", 2, 3, 0.667)]       # 一张关键牌都没有，和另外两条一样
+    assert seen(QIYANA, [EDGE]) == [("装备", 4, 1, 0.0)] and seen(QIYANA, [EDGE], Qiyana=2)[1:] == [("关键牌", 1, 1, 1.0)]
+    assert seen(THRESH) == [] and D.leads(planner, Hand(), zh.comps[-1]) == ()                     # 没有详情的阵容算不了
+
+
+def test_old_recordings_still_show_what_he_followed(zh, table, planner):
+    """旧版本的录像不和选路比，但是他跟着什么定的照样看得出来：只算定下来以前的。"""
+    rows, end = played(zh, table)
+    d = D.digest(build(rows, zh, table, end)[0], zh, planner, "对局 1", old="2026-12-10")
+    text = D.text(d, zh)
+    assert "选路首选" not in text and text.count("｜他最后走的只看装备排第 2（2 条差不多）") == 4
+    said = D.summary([d, d], zh, planner)
+    assert "他最后走的能排进前 3 的机会：只看装备 3-2 100%（2 局）、3-5 100%（2 局）、4-2 100%（2 局）；碰运气是 75%" in said      # 4-2 起就在走，5-1 不算
+    assert D.to_dict(d, zh)["points"][0]["leads"] == [{"name": "装备", "rank": 2, "ties": 2, "hit": 1.0, "luck": 0.75}]
 
 
 def test_the_tool_checks_itself_with_the_damage_numbers(zh, table):
