@@ -179,14 +179,15 @@ def test_label_shows_the_tier_and_the_fitting_champions(qapp, badges, store, sna
     assert g.top() > 990 and g.bottom() < 0.978 * 1080 + 4
     image = badges.grab().toImage()                 # 适配英雄还在下载：先画评级，头像的地方空着
     tier, *portraits = boxes(badges, 1)
-    assert near(image.pixelColor(round(tier.center().x()), round(tier.top()) + 3), TIER_COLORS["S"])
+    assert near(image.pixelColor(round(tier.left()) + 4, round(tier.center().y())), TIER_COLORS["S"])
     assert not badges.icons._pending
     assert wait_until(qapp, lambda: store.fits(HYDRA) is not None and all(badges.icons.pixmap(u) is not None for u in UNITS))
     image = badges.grab().toImage()
     for rect, color in zip(portraits, UNITS.values()):
         assert near(image.pixelColor(round(rect.center().x()) - 4, round(rect.center().y()) - 4), color)
-    corner = portraits[3].bottomRight()             # 第四个（薇恩）右下角的档位是 A
-    assert near(image.pixelColor(round(corner.x()) - 7, round(corner.y()) - 12), TIER_COLORS["A"], 60)
+    corner = portraits[3].bottomRight()             # 第四个（薇恩）右下角的档位是 A：看小方块的左边，字母在中间，不同字体也碰不到
+    side = portraits[3].height() * 0.42
+    assert near(image.pixelColor(round(corner.x() - side) + 3, round(corner.y() - side / 2)), TIER_COLORS["A"])
 
 
 def test_label_falls_back_to_the_most_common_users(qapp, badges, store, snap):
