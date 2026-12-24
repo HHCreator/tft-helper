@@ -1,0 +1,83 @@
+"""文字识别读到的字 → 名称表里的条目（海克斯、装备共用）。
+
+OCR 会出现错字、漏字、多出标点或空格，所以名称先归一化再精确匹配，匹配不上再用编辑相似度找最接近的。
+两个字以内的名称只接受完全一致：界面上的短词和很多名称只差一两个字，模糊匹配会误认。
+中文和英文的名称可以放在同一张表里（玩英文客户端时认英文名）：中文的字只和中文名比，英文的只和英文名比。
+英文只有二十几个字母，不相干的两个词也有不少字母一样，局内识别时要更像才算（MIN_SCORE_EN：
+2026-12-24 拿全部英文名试，认错两个字母还有九成以上对得上，界面上别的英文词基本够不着）。
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from difflib import SequenceMatcher
+from typing import Callable, Generic, Iterable, TypeVar
+
+# 归一化时去掉的字符：空白和常见中英文标点（名称里的“！”“：”有时被 OCR 漏掉）。“+”不去：认知税 和 认知税+ 是两张卡
+_DROP = set(" \t\r\n　:：·・!！?？,，.。、-—–_'\"“”‘’()（）[]【】「」《》")
+MIN_SCORE = 0.6
+MIN_SCORE_EN = 0.75
+EXACT_ONLY_MAX_LEN = 2
+_MEMO_SIZE = 4096
+
+T = TypeVar("T")
+
+
+def normalize_name(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text or "")
+    return "".join(ch for ch in text if ch not in _DROP).lower()
+
+
+class NameTable(Generic[T]):
+    """名称 → 条目。better(新的, 原来的) 决定同名的几个用哪个，默认用先放进来的。
+    min_score_en 是英文名至少要多像。"""
+
+    def __init__(self, entries: Iterable[tuple[str, T]], better: Callable[[T, T], bool] | None = None,
+                 min_score_en: float = MIN_SCORE_EN) -> None:
+        self._min_score = {True: min_score_en, False: MIN_SCORE}   # 是不是纯英文 → 至少多像
+        self._by_norm: dict[str, T] = {}
+        for name, entry in entries:
+            key = normalize_name(name)
+            if key and (key not in self._by_norm or (better is not None and better(entry, self._by_norm[key]))):
+                self._by_norm[key] = entry
+        self._matchers: dict[bool, dict[str, SequenceMatcher]] = {True: {}, False: {}}
+        for key in self._by_norm:
+            self._matchers[key.isascii()][key] = SequenceMatcher(None, "", key, autojunk=False)
+        self._memo: dict[str, tuple[T, float] | None] = {}
+
+    def __len__(self) -> int:
+        return len(self._by_norm)
+
+    def values(self) -> Iterable[T]:
+        return self._by_norm.values()
+
+    def match(self, text: str) -> tuple[T, float] | None:
+        """最像的条目和相似度（1.0 是归一化后完全一样），都不够像时是 None。"""
+        if text not in self._memo:
+            if len(self._memo) >= _MEMO_SIZE:
+                self._memo.clear()
+            self._memo[text] = self._match(normalize_name(text))
+        return self._memo[text]
+
+    def _match(self, key: str) -> tuple[T, float] | None:
+        if not key:
+            return None
+        if key in self._by_norm:
+            return self._by_norm[key], 1.0
+        if len(key) <= EXACT_ONLY_MAX_LEN:
+            return None
+        lowest = self._min_score[key.isascii()]
+        best: tuple[float, int, str] | None = None
+        for norm, matcher in self._matchers[key.isascii()].items():
+            matcher.set_seq1(key)
+            floor = lowest if best is None else max(lowest, best[0])
+            # 先用两个便宜的上限筛掉不可能更像的名称，只给剩下的算准确的相似度（结果和挨个算一样）
+            if matcher.real_quick_ratio() < floor or matcher.quick_ratio() < floor:
+                continue
+            score = matcher.ratio()
+            tie = -abs(len(norm) - len(key))   # 分数一样时选长度更接近的
+            if best is None or (score, tie) > (best[0], best[1]):
+                best = (score, tie, norm)
+        if best is None or best[0] < lowest:
+            return None
+        return self._by_norm[best[2]], round(best[0], 3)

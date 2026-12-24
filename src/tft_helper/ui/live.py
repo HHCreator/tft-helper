@@ -17,10 +17,6 @@ from tft_helper.vision.watcher import AugmentView, AugmentWatcher
 
 logger = logging.getLogger(__name__)
 
-# 两次看画面之间隔多久：卡片在屏幕上时快一点（刷新了一张能马上跟上）。真正的文字识别没这么频繁，见 watcher.py
-POLL_S = 0.5
-POLL_SHOWING_S = 0.35
-
 
 class AugmentWorker(QObject):
     changed = Signal(object)   # AugmentView
@@ -74,6 +70,6 @@ class AugmentWorker(QObject):
                     last = view
                     self.view = view
                     self.changed.emit(view)
-                stop.wait(POLL_SHOWING_S if view.visible else POLL_S)
+                stop.wait(view.next_poll)
         finally:
             watcher.close()

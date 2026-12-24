@@ -9,8 +9,7 @@
 带鱼屏两边多出来的地方没有卡片，所以横带的左右范围也按画面高度算。
 认出两张时，按“左右对称”推算第三张在哪（missing_slots），给它标上“没认出”。
 
-OCR 会出现错字、漏字、多出标点或空格，所以名称先归一化再精确匹配，匹配不上再用编辑相似度找最接近的。
-两个字以内的名称只接受完全一致：界面上的短词和很多名称只差一两个字，模糊匹配会误认。
+名称怎么比对见 names.py。
 一次三选一的几张卡品质一样（都是银、金或彩）：OCR 漏掉名字末尾的级别时（“电火花 II”读成“电火花”，
 两张是不同品质、不同强度档的卡），按另外几张的品质换成同名的那个版本（same_rarity）。
 """
@@ -18,14 +17,13 @@ OCR 会出现错字、漏字、多出标点或空格，所以名称先归一化�
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections import Counter
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 from statistics import median
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from tft_helper.data.models import Augment
+from tft_helper.vision.names import MIN_SCORE, MIN_SCORE_EN, NameTable, normalize_name
 from tft_helper.vision.ocr import OcrLine
 
 # 截取的横带：上下占游戏画面高度的比例；左右是画面中心往两边各多少（占画面高度的比例）
@@ -47,18 +45,8 @@ SLOT_FIT = 0.25
 REFERENCE_HEIGHT = 1080
 MAX_UPSCALE = 2.0
 
-# 归一化时去掉的字符：空白和常见中英文标点（名称里的“！”“：”有时被 OCR 漏掉）。“+”不去：认知税 和 认知税+ 是两张卡
-_DROP = set(" \t\r\n　:：·・!！?？,，.。、-—–_'\"“”‘’()（）[]【】「」《》")
-MIN_SCORE = 0.6
-EXACT_ONLY_MAX_LEN = 2
-_MEMO_SIZE = 4096
 # 名称末尾的级别：电火花 II、珠光莲花 Ⅱ、认知税+（同一张卡不同品质的几个版本）
 _LEVEL_SUFFIX = re.compile(r"(?:\s+[IVX]+|\s*[\u2160-\u216b]|\s*\+)$")
-
-
-def normalize_name(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text or "")
-    return "".join(ch for ch in text if ch not in _DROP).lower()
 
 
 def base_name(name: str) -> str:
@@ -74,21 +62,18 @@ class AugmentMatch:
 
 
 class AugmentIndex:
-    """海克斯名称 → 海克斯。同名的几张（比如两个“盲盒”）优先用在强度榜上的那张。"""
+    """海克斯名称 → 海克斯。同名的几张（比如两个“盲盒”）优先用在强度榜上的那张。
+    en_names：海克斯 id → 英文名，给了以后英文客户端也认。"""
 
-    def __init__(self, augments: Iterable[Augment]) -> None:
-        self._by_norm: dict[str, Augment] = {}
-        for aug in augments:
-            key = normalize_name(aug.name)
-            if not key:
-                continue
-            existing = self._by_norm.get(key)
-            if existing is None or (aug.tier and not existing.tier):
-                self._by_norm[key] = aug
-        self._matchers = {k: SequenceMatcher(None, "", k, autojunk=False) for k in self._by_norm}
-        self._memo: dict[str, AugmentMatch | None] = {}
+    def __init__(self, augments: Iterable[Augment], en_names: Mapping[str, str] | None = None) -> None:
+        augments = list(augments)
+        names = [(a.name, a) for a in augments]
+        names += [(en_names[a.id], a) for a in augments if en_names and a.id in en_names]
+        # 没给 en_names 又是英文名字的是录像识别（vod）：录像压得糊，字母会多错几个，门槛和中文一样
+        self._table = NameTable(names, better=lambda new, old: bool(new.tier and not old.tier),
+                                min_score_en=MIN_SCORE_EN if en_names else MIN_SCORE)
         self._families: dict[str, list[Augment]] = {}
-        for aug in self._by_norm.values():
+        for aug in dict.fromkeys(self._table.values()):
             self._families.setdefault(base_name(aug.name), []).append(aug)
 
     def sibling(self, augment: Augment, rarity: str) -> Augment | None:
@@ -99,39 +84,11 @@ class AugmentIndex:
         return None
 
     def __len__(self) -> int:
-        return len(self._by_norm)
+        return len(self._table)
 
     def match(self, text: str) -> AugmentMatch | None:
-        if text in self._memo:
-            return self._memo[text]
-        result = self._match(text)
-        if len(self._memo) >= _MEMO_SIZE:
-            self._memo.clear()
-        self._memo[text] = result
-        return result
-
-    def _match(self, text: str) -> AugmentMatch | None:
-        key = normalize_name(text)
-        if not key:
-            return None
-        if key in self._by_norm:
-            return AugmentMatch(self._by_norm[key], 1.0, text)
-        if len(key) <= EXACT_ONLY_MAX_LEN:
-            return None
-        best: tuple[float, int, str] | None = None
-        for norm, matcher in self._matchers.items():
-            matcher.set_seq1(key)
-            floor = MIN_SCORE if best is None else max(MIN_SCORE, best[0])
-            # 先用两个便宜的上限筛掉不可能更像的名称，只给剩下的算准确的相似度（结果和挨个算一样）
-            if matcher.real_quick_ratio() < floor or matcher.quick_ratio() < floor:
-                continue
-            score = matcher.ratio()
-            tie = -abs(len(norm) - len(key))   # 分数一样时选长度更接近的
-            if best is None or (score, tie) > (best[0], best[1]):
-                best = (score, tie, norm)
-        if best is None or best[0] < MIN_SCORE:
-            return None
-        return AugmentMatch(self._by_norm[best[2]], round(best[0], 3), text)
+        found = self._table.match(text)
+        return AugmentMatch(found[0], found[1], text) if found else None
 
 
 @dataclass(frozen=True)

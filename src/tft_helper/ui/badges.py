@@ -10,12 +10,14 @@
 from __future__ import annotations
 
 import math
+from typing import Sequence
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from tft_helper.ui.theme import TIER_COLORS
+from tft_helper.vision.screen import Rect
 from tft_helper.vision.watcher import AugmentView
 
 FONT = "Microsoft YaHei UI"
@@ -41,8 +43,10 @@ def label_rects(view: AugmentView, dpr: float) -> tuple[list[QRectF], list[QRect
     return [above(c.title) for c in view.cards], [above(m) for m in view.missing]
 
 
-class AugmentBadges(QWidget):
-    def __init__(self) -> None:
+class GameLabels(QWidget):
+    """标签窗口的公共部分：不接鼠标、不抢焦点、总在最前，大小刚好包住几个标签。"""
+
+    def __init__(self, title: str) -> None:
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -52,7 +56,50 @@ class AugmentBadges(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setWindowTitle("海克斯强度档")
+        self.setWindowTitle(title)
+
+    @staticmethod
+    def dpr() -> float:
+        screen = QGuiApplication.primaryScreen()
+        return screen.devicePixelRatio() if screen else 1.0
+
+    def place(self, game: Rect, rects: Sequence[QRectF], dpr: float) -> list[QRectF]:
+        """把窗口摆到刚好包住 rects 的地方并显示出来。rects 是相对游戏画面左上角的逻辑坐标，返回它们在窗口里的位置。"""
+        bounds = rects[0]
+        for rect in rects[1:]:
+            bounds = bounds.united(rect)
+        bounds = bounds.adjusted(-MARGIN, -MARGIN, MARGIN, MARGIN)
+        left = math.floor(game.left / dpr + bounds.left())
+        top = math.floor(game.top / dpr + bounds.top())
+        right = math.ceil(game.left / dpr + bounds.right())
+        bottom = math.ceil(game.top / dpr + bounds.bottom())
+        dx, dy = left - game.left / dpr, top - game.top / dpr
+        self.setGeometry(left, top, right - left, bottom - top)
+        if not self.isVisible():
+            self.show()
+        self.update()
+        return [r.translated(-dx, -dy) for r in rects]
+
+
+def paint_box(p: QPainter, rect: QRectF, border: QColor | None = None) -> None:
+    """标签的深色底；border 是边框颜色，没有时是淡淡的白边。"""
+    path = QPainterPath()
+    path.addRoundedRect(rect, 6, 6)
+    p.fillPath(path, QColor(16, 20, 30, 225))
+    p.setPen(QPen(border or QColor(255, 255, 255, 60), 1.5 if border else 1))
+    p.drawPath(path)
+
+
+def paint_missing(p: QPainter, rect: QRectF) -> None:
+    paint_box(p, rect)
+    p.setPen(QColor(GREY))
+    p.setFont(QFont(FONT, 9))
+    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "没认出")
+
+
+class AugmentBadges(GameLabels):
+    def __init__(self) -> None:
+        super().__init__("海克斯强度档")
         self.view = AugmentView()
         self._labels: list[QRectF] = []
         self._gaps: list[QRectF] = []
@@ -65,26 +112,11 @@ class AugmentBadges(QWidget):
             return
         if (view.game, view.cards, view.missing) == (self.view.game, self.view.cards, self.view.missing) and self.isVisible():
             return
-        screen = QGuiApplication.primaryScreen()
-        dpr = screen.devicePixelRatio() if screen else 1.0
+        dpr = self.dpr()
         labels, gaps = label_rects(view, dpr)
-        bounds = labels[0]
-        for rect in labels[1:] + gaps:
-            bounds = bounds.united(rect)
-        bounds = bounds.adjusted(-MARGIN, -MARGIN, MARGIN, MARGIN)
-        g = view.game
-        left = math.floor(g.left / dpr + bounds.left())
-        top = math.floor(g.top / dpr + bounds.top())
-        right = math.ceil(g.left / dpr + bounds.right())
-        bottom = math.ceil(g.top / dpr + bounds.bottom())
-        dx, dy = left - g.left / dpr, top - g.top / dpr
-        self._labels = [r.translated(-dx, -dy) for r in labels]
-        self._gaps = [r.translated(-dx, -dy) for r in gaps]
         self.view = view
-        self.setGeometry(left, top, right - left, bottom - top)
-        if not self.isVisible():
-            self.show()
-        self.update()
+        placed = self.place(view.game, labels + gaps, dpr)
+        self._labels, self._gaps = placed[:len(labels)], placed[len(labels):]
 
     def paintEvent(self, _event) -> None:
         if not self.view.visible:
@@ -94,22 +126,12 @@ class AugmentBadges(QWidget):
         for card, rect in zip(self.view.cards, self._labels):
             self._paint_label(p, rect, card.augment.tier)
         for rect in self._gaps:
-            self._paint_box(p, rect)
-            p.setPen(QColor(GREY))
-            p.setFont(QFont(FONT, 9))
-            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "没认出")
+            paint_missing(p, rect)
         p.end()
-
-    def _paint_box(self, p: QPainter, rect: QRectF, border: QColor | None = None) -> None:
-        path = QPainterPath()
-        path.addRoundedRect(rect, 6, 6)
-        p.fillPath(path, QColor(16, 20, 30, 225))
-        p.setPen(QPen(border or QColor(255, 255, 255, 60), 1.5 if border else 1))
-        p.drawPath(path)
 
     def _paint_label(self, p: QPainter, rect: QRectF, tier: str) -> None:
         color = QColor(TIER_COLORS.get(tier, GREY))
-        self._paint_box(p, rect, color if tier else None)
+        paint_box(p, rect, color if tier else None)
         square = QRectF(rect.left() + 5, rect.top() + 4, rect.height() - 8, rect.height() - 8)
         path = QPainterPath()
         path.addRoundedRect(square, 4, 4)
