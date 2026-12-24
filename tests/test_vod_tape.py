@@ -131,6 +131,7 @@ def folder(whole, zh, planner, tmp_path, monkeypatch):
         cli.save_readings((tmp_path / name).with_suffix(cli.READINGS), part[0], {"version": VERSION, "end": part[1], "bar": 0.7, "lang": "zh"})
     monkeypatch.setattr(cli.Session, "snap", lambda self, lang: zh)
     monkeypatch.setattr(cli.Session, "planner", lambda self: planner)
+    monkeypatch.setattr(cli.Session, "patch_day", lambda self: "2026-12-18")
     return tmp_path
 
 
@@ -153,6 +154,18 @@ def test_half_games_are_listed_but_not_counted(folder, capsys):
     said = capsys.readouterr().out
     assert "1 局，平均第 2.00" in said and "只录到半局、没算进去的 1 局：P10（" in said
     assert [g["half"] for g in json.loads((folder / "汇总.json").read_text(encoding="utf-8"))] == [True, False]
+
+
+def test_recordings_from_an_older_patch_are_not_compared(folder, capsys):
+    """文件名上的日期比现在的版本早：阵容强弱变了，写明白，不和选路比；节奏、手里有什么照样写。"""
+    for end in (".mp4", ".readings.jsonl"):
+        (folder / f"P11{end}").rename(folder / f"2026-12-10 P11{end}")
+    assert cli.main([str(folder)]) == 0
+    assert "1 局是 19.2b 以前录的" in capsys.readouterr().out
+    old, new = (folder / "汇总.txt").read_text(encoding="utf-8").split("\n\n")[1:]
+    assert "录像是 2026-12-10 的，早于现在的版本 19.2b" in old and "3-2 6 级" in old and "选路首选" not in old and "节奏" in old
+    assert "早于现在的版本" not in new and "选路首选" in new
+    assert [T.recorded(Path(x)) for x in ("20261210_1.mp4", "对局 2026.mp4", "BV1202612109.mp4")] == ["2026-12-10", "", ""]
 
 
 # ---- 名字很长的录像 ----------------------------------------------------------------

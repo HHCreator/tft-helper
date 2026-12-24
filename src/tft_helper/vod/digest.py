@@ -51,12 +51,13 @@ class Point:
     top: str = ""                                    # 上一次打完时伤害最高的英雄
     locked: tuple[str, ...] = ()                     # 选路首选的关键牌里，这时还没解锁的
     sealed: tuple[str, ...] = ()                     # 到了定阵的回合、主要英雄还没解锁，选路没列的阵容
+    asked: bool = False                              # 和选路比过没有
 
 
 def judge(point: Point, advice: Advice, comp: Comp | None) -> Point:
     """把选路给的建议写进定阵点，和他最后走的阵容 comp 比。"""
     point = replace(point, routes=tuple((r.comp.id, round(r.place, 2)) for r in advice.routes[:SHOWN_ROUTES]),
-                    pick=advice.pick.comp.id if advice.pick else "")
+                    pick=advice.pick.comp.id if advice.pick else "", asked=True)
     if comp is None or advice.pick is None:
         return point
     k = next((k for k, r in enumerate(advice.routes) if same_line(r.comp, comp)), None)
@@ -225,6 +226,7 @@ class Digest:
     cards: tuple[Card, ...] = ()        # 他走的、选路推荐的那几条路的关键牌
     first: str = ""                     # 从哪一回合开始看到的
     over: bool = True                   # 看到打完了
+    old: str = ""                       # 录像是哪天的，早于现在的版本才写：阵容强弱变了，不和选路比
 
     @property
     def half(self) -> bool:
@@ -263,7 +265,7 @@ def settled_at(rounds: Sequence[Round], units: Iterable[str]) -> str:
     return since
 
 
-def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: str = "") -> Digest:
+def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: str = "", old: str = "") -> Digest:
     comp_id, hits, size = final_comp(game, snap)
     comp = snap.comp(comp_id) if comp_id else None
     points, held, top, since = [], stocks(game, snap), "", first_seen(game)
@@ -272,7 +274,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         if r.stage not in POINTS:
             continue
         point = Point(r.stage, r.level_start, r.gold_start, r.health, stock, r.comp, top=before)
-        if planner is not None:
+        if planner is not None and not old:
             # 解锁了就会出现在商店里：到这回合还一次都没见过的，当还没解锁
             sealed = frozenset(u for u, unit in snap.units.items() if unit.unlockable and since.get(u, k + 1) > k)
             advice = planner.advise(Hand(Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage), sealed))
@@ -287,9 +289,9 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
         (len(seen), sum(b.agrees for b in seen)),
         tuple((u, game.final_stars.get(u, 1), game.final_worn.get(u, ())) for u in game.final),
-        planner is not None and comp is not None and any(same_line(c, comp) for c in ladder(planner)),
+        planner is not None and not old and comp is not None and any(same_line(c, comp) for c in ladder(planner)),
         key_cards(game, [c for c in (comp, *(snap.comp(p.pick) for p in points if p.pick)) if c], planner) if planner else (),
-        game.rounds[0].stage, game.over,
+        game.rounds[0].stage, game.over, old,
     )
 
 
@@ -343,6 +345,8 @@ def point_text(p: Point, final: str, snap: Snapshot) -> str:
     comp = lambda i: snap.comp(i).name if snap.comp(i) else "?"  # noqa: E731
     if p.like and p.like != final:
         text += f"｜这时场上像 {comp(p.like)}"
+    if not p.asked:
+        return text
     sealed = "、".join(map(comp, p.sealed))
     if not p.pick:
         return text + (f"｜选路：装备只接得上 {sealed}，可是还没解锁" if sealed else "｜选路：装备还定不了方向")
@@ -414,6 +418,8 @@ def card_text(c: Card, snap: Snapshot) -> str:
 def text(d: Digest, snap: Snapshot) -> str:
     """一局几行。"""
     lines = [line(d, snap)]
+    if d.old:
+        lines.append(f"  录像是 {d.old} 的，早于现在的版本 {snap.patch}：阵容强弱变了，没和选路比")
     if d.augments:
         lines.append("  海克斯 " + "、".join(snap.name(a) for a in d.augments))
     if tempo_text(d.tempo):
@@ -448,6 +454,9 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
     comp = lambda i: snap.comp(i).name if i and snap.comp(i) else "没对上阵容"  # noqa: E731
     places = [d.place for d in digests if d.place]
     lines = [f"{len(digests)} 局" + (f"，平均第 {mean(places):.2f}" if places else "")]
+
+    if old := [d for d in digests if d.old]:
+        lines.append(f"  {len(old)} 局是 {snap.patch} 以前录的，阵容强弱变了，没和选路比")
 
     judged = [(d, p) for d in digests for p in d.points if p.verdict]
     if judged:
@@ -541,7 +550,7 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
     comp = lambda i: {"id": i, "name": snap.comp(i).name} if i and snap.comp(i) else None  # noqa: E731
     return {
         "label": d.label, "place": d.place, "comp": comp(d.comp), "hits": d.hits, "size": d.size, "settled": d.settled,
-        "first": d.first, "last": d.last, "half": d.half, "augments": [{"id": a, "name": snap.name(a)} for a in d.augments],
+        "first": d.first, "last": d.last, "half": d.half, "old": d.old, "augments": [{"id": a, "name": snap.name(a)} for a in d.augments],
         "turns": [{
             "stage": t.stage, "level": t.level, "gold": t.gold, "health": t.health, "before": comp(t.before), "after": comp(t.after),
             "entered": [snap.name(u) for u in t.entered], "left": [snap.name(u) for u in t.left], "why": why_text(t, snap),

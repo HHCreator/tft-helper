@@ -41,7 +41,7 @@ from tft_helper.vod.icons import (
     item_order,
 )
 from tft_helper.vod.reader import VERSION, HudReader, Names, Reading, calibrate, scan
-from tft_helper.vod.tape import READINGS, Tape, join, short_names, stem_of
+from tft_helper.vod.tape import READINGS, Tape, join, recorded, short_names, stem_of
 from tft_helper.vod.text import TextReader
 from tft_helper.vod.video import Video, VideoError
 
@@ -118,6 +118,13 @@ class Session:
             if note:
                 print(f"提示：{note}", file=sys.stderr)
         return self._planner
+
+    def patch_day(self) -> str:
+        """现在的版本是哪天开始的（年-月-日），取不到是空。"""
+        try:
+            return str(self.client.patch().get("start") or "")[:10]
+        except MetaTftError:
+            return ""
 
     def text(self) -> TextReader:
         # 离线分析，不和游戏抢 CPU，可以多用几个线程
@@ -295,7 +302,9 @@ def games_of(session: Session, tape: Tape) -> tuple[list[Any], list[Any]]:
     if tape.meta.get("set") and tape.meta["set"] != snap.tft_set:
         print(f"提示：录像是 {tape.meta['set']} 的，MetaTFT 现在是 {snap.tft_set}，名字和阵容可能对不上", file=sys.stderr)
     games = build(tape.readings, snap, TraitTable.from_snapshot(snap), tape.end)
-    return games, [digest(game, snap, session.planner(), name) for game, name in zip(games, tape.titles(len(games)))]
+    day = recorded(tape.path)
+    old = day if day and day < session.patch_day() else ""
+    return games, [digest(game, snap, session.planner(), name, old) for game, name in zip(games, tape.titles(len(games)))]
 
 
 def write_games(session: Session, tape: Tape, games: Sequence[Any], digests: Sequence[Any], folder: Path) -> list[Path]:

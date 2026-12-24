@@ -24,6 +24,12 @@ MOST_MISSED = 4               # 换文件时最多少几个回合：再多就当
 SHORT = 16                    # 录像的名字多宽就不用缩了（一个汉字算两格）
 
 
+def recorded(path: Path) -> str:
+    """文件名里写的是哪天（年-月-日），没写是空。"""
+    found = re.search(r"(?<!\d)(20\d\d)-?([01]\d)-?([0-3]\d)(?!\d)", path.name)
+    return "-".join(found.groups()) if found else ""
+
+
 def stem_of(path: Path) -> str:
     return path.name[:-len(READINGS)] if path.name.endswith(READINGS) else path.stem
 
