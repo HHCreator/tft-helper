@@ -19,7 +19,7 @@ from itertools import combinations, groupby
 from typing import Iterable, Mapping, Sequence
 
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.vod.game import Game, ItemEvent, Round, Sale, stage_key
+from tft_helper.vod.game import STAGE_LAG, Game, ItemEvent, Round, Sale, stage_key
 
 REFORGER, REMOVER = "reforger", "remover"
 TOOL_TIME = 3.0               # 用了重铸器、拆卸器以后这么多秒内回到装备栏的，就是换来的、拆下来的
@@ -224,7 +224,7 @@ def stocks(game: Game, snap: Snapshot) -> list[Stock]:
     for r, copies in zip(game.rounds, hands(game, snap)[0]):
         until = min(r.set_at, r.t1)
         coming = tuple(p.item for p in ledger.pieces if p.new and since <= p.t0 < until and p.item in ledger.whole | ledger.single)
-        out.append(Stock(*ledger.held(r.t0), copies, coming))
+        out.append(Stock(*ledger.held(r.t0 + STAGE_LAG), copies, coming))         # 选秀拿的，回合刚开始那一下才到装备栏
         since = until
     return out
 

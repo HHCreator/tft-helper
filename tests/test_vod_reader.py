@@ -30,8 +30,8 @@ from tft_helper.vod.board import TraitPanel
 from tft_helper.vod.debug import annotate, describe, values
 from tft_helper.vod.game import build
 from tft_helper.vod.hud import Frame, Hud, find_bar, settle_bar
-from tft_helper.vod.icons import RESULT_FACE, TEAM_FACE, WORN_ITEM, AugmentIcons, IconFiles, ItemIcons, UnitIcons, item_order
-from tft_helper.vod.reader import HudReader, Names, Reading, _count, calibrate, place_of, scan
+from tft_helper.vod.icons import RESULT_FACE, TEAM_FACE, WORN_ITEM, AugmentIcons, IconFiles, ItemIcons, UnitIcons, bench_name, item_order
+from tft_helper.vod.reader import HudReader, Names, Reading, _count, calibrate, level_of, place_of, scan
 from tft_helper.vod.text import NameIndex, TextReader
 from tft_helper.vod.video import Video, VideoError
 
@@ -187,6 +187,19 @@ def test_items_below_an_empty_cell_are_still_there(en, reader, screen):
     assert reader.items.read(reader.hud, frame) == tuple(i for i in kept if i)
 
 
+def test_an_item_half_covered_is_marked_as_unsure(en, zh, reader, screen):
+    """鼠标、拖着的装备压着一点：像它，但是没把握。压得多了就认不出来。"""
+    def read(covered: int) -> tuple[str, ...]:
+        image = Painter(en)(screen).copy()
+        x, y = round(H.BENCH_X) - 19, round(H.BENCH_Y0 + H.BENCH_PITCH) - 19
+        image[y:y + 38, x:x + covered] = 200
+        return reader.items.read(reader.hud, Frame(image))
+
+    sword, gloves, edge = screen.items
+    assert read(0) == (sword, gloves, edge) and read(16) == (sword, "?" + gloves, edge) and read(24) == (sword, "", edge)
+    assert [bench_name(i, zh.name) for i in read(16)[:2]] == ["暴风大剑", "拳套?"] and bench_name("", zh.name) == ""
+
+
 def test_dimmed_screen_is_not_read(en, reader, screen):
     """打开阵容规划器时整个画面变暗：颜色都变了，当成看不见。"""
     paint = Painter(en)
@@ -222,6 +235,12 @@ def test_final_place_and_final_board(en, reader, screen, place):
 def test_place_is_read_in_both_languages():
     assert [place_of(x) for x in ("6THPLACE", "1ST PLACE", "ISTPLACE", "3RD PLACE.", "第六名", "第 2 名")] == [6, 1, 1, 3, 6, 2]
     assert [place_of(x) for x in ("", "PLACE", "9TH PLACE", "6/6", "第九名", "REPLACE")] == [None] * 6
+
+
+def test_the_one_in_a_blurred_lvl_is_not_the_level():
+    """画面糊的时候 Lvl. 读成 Lv1.：那个 1 不是等级。"""
+    assert [level_of(x) for x in ("Lvl. 6", "Lvl.10", "6级", "10 级", "Lv1. 7", "LvI.5", "Lv13", "lvl 1")] == [6, 10, 6, 10, 7, 5, 3, 1]
+    assert [level_of(x) for x in ("", "Lvl.", "Lv1", "Lv1.", "级", "Lvl. 47")] == [None] * 6
 
 
 def test_characters_sharing_one_picture_are_not_a_tie():
@@ -339,6 +358,8 @@ def test_check_picture_marks_every_box(en, zh, reader, screen):
     assert picture.shape == frame.image.shape and (picture != frame.image).any()
     said = describe(frame, read, zh)
     assert "2:05" in said and "回合 4-2" in said and "金币 53" in said and zh.name(unit("Senna")) in said and "空" in said
+    frame = Frame(Painter(en)(replace(screen, team=units("Thresh Jhin"), stars=(2, 1))), 125.0)
+    assert "伤害统计里有 锤石 2 星，烬 1 星" in describe(frame, values(frame, reader), zh)
 
 
 # ---- 一段录像 ----------------------------------------------------------------

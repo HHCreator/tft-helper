@@ -13,7 +13,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any, Callable, Generator, Sequence
 
-from tft_helper.vod.game import at, game_over, position, spans, split_rounds
+from tft_helper.vod.game import at, game_over, levels, position, spans, split_rounds
 from tft_helper.vod.hud import Frame
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.video import Video
@@ -135,7 +135,7 @@ def _edge(readings: Sequence[Reading], end: float, *, first: bool) -> tuple[_Edg
         return None, math.inf
 
     def seen(kind: str) -> Any:
-        found = [s for s in spans(part, kind, end) if s.value]
+        found = levels(part, end) if kind == "level" else [s for s in spans(part, kind, end) if s.value]
         return (found[0].value if first else at(found, end)) if found else None
 
     owned = [[frozenset(ids) for ids in r.value if ids] for r in part if r.kind == "augments"]

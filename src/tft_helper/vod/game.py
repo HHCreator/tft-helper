@@ -12,11 +12,12 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
 from itertools import combinations
-from typing import Any, Callable, Collection, Iterable, Mapping, Sequence
+from typing import Any, Callable, Collection, Iterable, Sequence
 
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod.board import BoardGuess, Clue, TraitCount, TraitPanel, TraitTable, solve_game
+from tft_helper.vod.icons import UNSURE
 from tft_helper.vod.reader import Reading
 
 BLIP = 1.6                    # 秒：只出现这么一会儿、前后又一样的读数当成认错
@@ -30,6 +31,7 @@ COINS = 2                     # 捡钱是一枚一枚捡的：一眼里多的比
 SAME_MOMENT = 0.3             # 秒：商店变和金币变隔这么短，就是同一次买牌、搜牌
 PLANNING = 30.0               # 备战时间大约这么长（看不到“6/6”时用）
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
+SURE_AFTER = 2.0              # 秒：装备栏里没把握的图标，连着看到这么久才算
 PUT_BACK = 8.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过（实测拖着看最长 7 秒）
 WON = 1.0                     # 秒：伤害统计弹出来的前后这么久里多了 1 块，是打赢给的（真实录像里最多差 0.6 秒）
 TEAM_LAG = 5.0                # 伤害统计在打完时弹出、最多 5 秒，偶尔拖到下一回合开头：这么多秒里看到的还是上一回合的
@@ -219,6 +221,24 @@ def steady(found: list[Span], real: Callable[[Any, Span], bool] | None = None) -
         else:
             out.append(span)
     return out
+
+
+def levels(readings: Iterable[Reading], end: float) -> list[Span]:
+    """等级的时间线。等级只升不降：留下前后说得通、加起来时间最长的那几段，夹在中间的是认错了。"""
+    found = spans(readings, "level", end)
+    best: list[tuple[float, int]] = []          # 到这一段为止加起来多久，前面接的是哪一段（没有是 -1）
+    for span in found:
+        k = max((k for k, s in enumerate(found[:len(best)]) if s.value <= span.value), key=lambda k: best[k][0], default=-1)
+        best.append((span.seconds + (best[k][0] if k >= 0 else 0.0), k))
+    out: list[Span] = []
+    k = max(range(len(found)), key=lambda k: best[k][0], default=-1)
+    while k >= 0:
+        until = out[-1].t0 if out else end
+        if out and out[-1].value == found[k].value:
+            until = out.pop().t1
+        out.append(Span(found[k].t0, until, found[k].value))
+        k = best[k][1]
+    return out[::-1]
 
 
 def at(found: Sequence[Span], t: float) -> Any:
@@ -453,42 +473,43 @@ def sales(found: Sequence[Gain], paid: Sequence[tuple[float, float | None, Gain 
 # ---- 装备 --------------------------------------------------------------------
 
 
-def _recipes(snap: Snapshot) -> dict[tuple[str, ...], str]:
-    """两个散件（按编号排好）→ 合成的装备。"""
-    return {tuple(sorted(i.composition)): i.id for i in snap.items.values() if len(i.composition) == 2}
-
-
-def benches(readings: Sequence[Reading], snap: Snapshot, end: float) -> list[Span]:
+def benches(readings: Sequence[Reading], end: float) -> list[Span]:
     """装备栏的时间线，值是认出来的那些装备。
 
-    有格子突然认不出来，多半是说明框挡着，过几秒就好：这种不算。一直认不出来的那格就当它不存在。"""
+    有格子突然认不出来，多半是说明框挡着，过几秒就好：这种不算。一直认不出来的那格就当它不存在。
+    多出来一下又没了的是真的：拿到马上就用掉了。"""
+    bar = spans(readings, "bar", end)
+
+    def seen(t0: float, t1: float) -> float:
+        """其中有多少秒看得到装备栏。"""
+        return sum(max(0.0, min(t1, s.t1) - max(t0, s.t0)) for s in bar if s.value) if bar else t1 - t0
+
     out: list[Span] = []
     blind = 0
-    for span in spans(readings, "items", end):
+    found = _sure(spans(readings, "items", end, lambda *_: True), seen)
+    for span in steady(found, lambda before, now: bool(Counter(filter(None, now.value)) - Counter(before))):
         unknown = span.value.count("")
-        if unknown > blind and span.seconds < LONG_ENOUGH:
+        if unknown > blind and seen(span.t0, span.t1) < LONG_ENOUGH:
             continue
         blind = unknown
         out.append(Span(span.t0, span.t1, tuple(i for i in span.value if i)))
-    return _put_back(_half_hidden(out, _recipes(snap)))
+    return _put_back(out)
 
 
-def _half_hidden(found: list[Span], made: Mapping[tuple[str, ...], str]) -> list[Span]:
-    """拖着一件装备划过别的格子时，底下那件半遮着，会闪一下认成不相干的装备：换回后一眼里认出来的那件。
+def _sure(found: list[Span], seen: Callable[[float, float], float]) -> list[Span]:
+    """没把握的图标：前后连着看到 SURE_AFTER 秒以上的才算，不然当没认出来。鼠标压在空格子上，一眼就过去了。"""
+    plain = [[i.removeprefix(UNSURE) for i in span.value] for span in found]
 
-    只看到一眼、前后都没有，后一眼又多出这一眼没有的，才算认错。两个散件合成的不算：合好马上就能拿走。"""
-    out = list(found)
-    for i in range(1, len(found) - 1):
-        before, now, after = (Counter(span.value) for span in out[i - 1:i + 2])
-        crafted = made.get(tuple(sorted((before - now).elements())))
-        odd = [item for item in (now - (before | after)).elements() if item != crafted]
-        hidden = list((after - now).elements())
-        if out[i].seconds <= BLIP and odd and hidden:
-            value = list(out[i].value)
-            for wrong, right in zip(odd, hidden):
-                value[value.index(wrong)] = right
-            out[i] = Span(out[i].t0, out[i].t1, tuple(value))
-    return out
+    def lasts(k: int, item: str) -> bool:
+        count, first, last = plain[k].count(item), k, k
+        while first and plain[first - 1].count(item) >= count:
+            first -= 1
+        while last + 1 < len(found) and plain[last + 1].count(item) >= count:
+            last += 1
+        return seen(found[first].t0, found[last].t1) >= SURE_AFTER
+
+    return [Span(span.t0, span.t1, tuple(item if raw == item or lasts(k, item) else "" for raw, item in zip(span.value, plain[k])))
+            for k, span in enumerate(found)]
 
 
 def _put_back(found: list[Span]) -> list[Span]:
@@ -508,11 +529,11 @@ def _put_back(found: list[Span]) -> list[Span]:
 
 
 def item_events(readings: Sequence[Reading], snap: Snapshot, end: float) -> list[ItemEvent]:
-    made = _recipes(snap)
+    made = {tuple(sorted(i.composition)): i.id for i in snap.items.values() if len(i.composition) == 2}
     parts = {i.id for i in snap.items.values() if i.kind == "component"}
     out: list[ItemEvent] = []
     before: Counter[str] = Counter()
-    for span in benches(readings, snap, end):
+    for span in benches(readings, end):
         now = Counter(span.value)
         gone, new = list((before - now).elements()), list((now - before).elements())
         pair = tuple(sorted(gone))
@@ -741,10 +762,11 @@ def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]
 
 
 def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float) -> Game:
-    level, health, traits, bar = (spans(readings, k, end) for k in ("level", "health", "traits", "bar"))
+    level = levels(readings, end)
+    health, traits, bar = (spans(readings, k, end) for k in ("health", "traits", "bar"))
     after_fight = teams(readings, timeline)
     fought = [fighters(found, table.units) for found in after_fight]
-    items = benches(readings, snap, end)
+    items = benches(readings, end)
     results = [r.value for r in readings if r.kind == "result"]
     last = results[-1] if results else {}
     final = tuple(u for u in last.get("units", ()) if u in table.units)

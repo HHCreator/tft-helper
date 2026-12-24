@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Sequence
 
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.vod.game import ROLL_COST, SAME_MOMENT, Game, Round, Span, at, spans
+from tft_helper.vod.game import ROLL_COST, SAME_MOMENT, Game, Round, Span, at, levels
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.report import clock
 from tft_helper.vod.stock import hands
@@ -31,7 +31,7 @@ def story(game: Game, stage: str, readings: Sequence[Reading], snap: Snapshot) -
 
 
 def _levels(r: Round, readings: Sequence[Reading], end: float) -> list[tuple[float, str]]:
-    found = spans(readings, "level", end)
+    found = levels(readings, end)
     return [(now.t0, f"升 {now.value}") for before, now in zip(found, found[1:]) if r.t0 <= now.t0 < r.t1 and now.value > before.value]
 
 

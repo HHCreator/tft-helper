@@ -47,15 +47,19 @@ class Look:
     score: float
     lead: float
     reach: int = 2                      # 位置允许差几个像素
+    sure: tuple[float, float] = (0.0, 0.0)      # 分数、领先都到这么多才算有把握
 
 
-BENCH_ITEM = Look(38, 30, 0.55, 0.06)   # 装备栏
+# 装备栏。实测 3 份录像六千多格：没被压着的 0.73 以上、领先 0.25 以上（装备拆卸器只有 0.65~0.70，比金制的多 0.17）；
+# 鼠标、拖着的装备压在空格子上时，会有一眼像某件装备，最高 0.64；真的装备被压着时能低到 0.5
+BENCH_ITEM = Look(38, 30, 0.55, 0.06, sure=(0.7, 0.2))
 WORN_ITEM = Look(22, 18, 0.65, 0.2)     # 结算页上头像下面的小图标：实测对的 0.72~0.97、领先 0.35 以上，没有装备的位置最高 0.53
 MAX_WORN = 3                            # 一个英雄最多带几件
 ITEM_EMPTY = 22.0                       # 格子里亮度变化比这小就是空的（实测空格 11~12，有装备 50 以上）
 ITEM_SAME = 0.97                        # 两张图标像到这个程度就是同一张图
 ITEM_ORDER = ("component", "craftable", "emblem", "artifact", "other", "radiant")
 UNKNOWN = ""                            # 格子里有东西，但没认出来
+UNSURE = "?"                            # 加在编号前面：像这件，可是没把握
 
 AUGMENT_SIZES, AUGMENT_CORE = (42, 44), 34
 AUGMENT_REACH = 2
@@ -83,6 +87,11 @@ RESULT_FACE = Face(62, (6, 12, 56, 42), 3, 0.5, 0.1)
 TEAM_FACE = Face(28, (2, 3, 26, 22), 1, 0.75, 0.25, "right")
 # MetaTFT 的图取景比游戏里宽的：只用 64×64 图标里的这一块（左、上、边长）
 ZOOMED = {"DA_Sett19": (23, 2, 31)}
+
+
+def bench_name(ident: str, name: Callable[[str], str]) -> str:
+    """装备栏里读出来的一格，给人看的名字，没把握的后面加问号。没认出来是空的。"""
+    return name(ident.removeprefix(UNSURE)) + ("?" if ident.startswith(UNSURE) else "") if ident else ""
 
 
 # ---- 图标文件 ----------------------------------------------------------------
@@ -214,7 +223,7 @@ class ItemIcons:
         self._bank = np.stack(rows) if rows else np.zeros((0, 1), np.float32)
 
     def read(self, hud: Hud, frame: Frame) -> tuple[str, ...]:
-        """装备栏从上到下的装备 id，没认出来的格子是 UNKNOWN。
+        """装备栏从上到下的装备 id，没认出来的格子是 UNKNOWN，没把握的前面加 UNSURE。
 
         装备从上往下连续放，但拖走、用掉一件以后，那一格会空一两秒，下面的才补上来：所以遇到空格还要往下看。
         空格下面认不出来的不算（那里多半本来就没有东西）。"""
@@ -227,7 +236,7 @@ class ItemIcons:
                 continue
             found = self.match(area)
             if found or not gap:
-                items.append(found[0] if found else UNKNOWN)
+                items.append(UNKNOWN if not found else found[0] if found[1] else UNSURE + found[0])
         return tuple(items)
 
     def worn(self, hud: Hud, frame: Frame, cx: float, cy: float) -> tuple[str, ...]:
@@ -244,7 +253,8 @@ class ItemIcons:
         half = self.look.core / 2 + self.look.reach + 1
         return hud.crop(frame, Box(cx - half, cy - half, cx + half, cy + half, anchor))
 
-    def match(self, area: np.ndarray) -> tuple[str, float] | None:
+    def match(self, area: np.ndarray) -> tuple[str, bool] | None:
+        """(最像哪件, 有没有把握)。哪件都不像是 None。"""
         h, w = area.shape[:2]
         core, reach = self.look.core, self.look.reach
         top, left = (h - core) // 2, (w - core) // 2
@@ -254,10 +264,10 @@ class ItemIcons:
         scores = (queries @ self._bank.T).max(axis=0)
         order = np.argsort(-scores)
         best = float(scores[order[0]])
-        second = float(scores[order[1]]) if len(order) > 1 else -1.0
-        if best < self.look.score or best - second < self.look.lead:
+        lead = best - float(scores[order[1]]) if len(order) > 1 else 1.0
+        if best < self.look.score or lead < self.look.lead:
             return None
-        return self.ids[int(order[0])], round(best, 3)
+        return self.ids[int(order[0])], best >= self.look.sure[0] and lead >= self.look.sure[1]
 
 
 def _flat_rgb(image: np.ndarray) -> np.ndarray:

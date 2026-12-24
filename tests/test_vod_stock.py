@@ -37,8 +37,13 @@ def _plain(ids) -> str:
 
 def test_two_parts_worn_one_after_another_are_not_one_item(held):
     """大剑、拳套先后带上，可能在两个英雄身上：没有证据就还是散件。"""
-    found = held((1, "BFSword SparringGloves"), (10, "SparringGloves"), (30, ""))
+    found = held((3, "BFSword SparringGloves"), (10, "SparringGloves"), (30, ""))
     assert found["2-5"] == ("", "", "BFSword SparringGloves") and found["3-5"] == ("", "BFSword SparringGloves", "")
+
+
+def test_the_carousel_item_counts_from_the_start_of_the_round(held):
+    """选秀拿的那件，回合刚换那一下才到装备栏：早一点晚一点看到，都算这回合开始时就有。"""
+    assert [held((t, "BFSword"))["3-1"][1] for t in (119.8, 120.9, 123)] == ["BFSword", "BFSword", ""]
 
 
 def test_parts_that_leave_together_became_an_item(held):

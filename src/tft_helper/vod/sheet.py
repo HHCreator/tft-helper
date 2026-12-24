@@ -16,6 +16,7 @@ from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod import hud as H
 from tft_helper.vod.game import Game, Round, Span, at, head_count, spans, teams
 from tft_helper.vod.hud import Box, Frame, Hud
+from tft_helper.vod.icons import bench_name
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.report import clock
 
@@ -96,7 +97,7 @@ def lines(r: Round, t: float, v: dict[str, Any], snap: Snapshot) -> list[str]:
         f"{show(v['stage'])}   Lv {show(v['level'])}   XP {pair(v['xp'])}   $ {show(v['gold'])}   HP/# {pair(v['health'])}   {pair(v['units'])}",
         "shop: " + " | ".join("-" if u == "" else "?" if u is None else name(u) for u in v["shop"] or ()),
         "traits: " + traits + (f"  +{v['traits']['hidden']}" if v["traits"] and v["traits"]["hidden"] else ""),
-        "items: " + " | ".join(name(i) if i else "?" for i in v["items"] or ()),
+        "items: " + " | ".join(bench_name(i, name) or "?" for i in v["items"] or ()),
         f"rolls {r.rolls}   bought: " + " | ".join(name(e.unit) for e in r.bought),
         "board: " + (" | ".join(name(u) + ("*" if u in r.board.seen else "" if r.board.chance.get(u, 1) >= 0.85 else "?")
                                for u in r.board.units) + ("" if r.board.agrees else "   !!") if r.board else "?"),

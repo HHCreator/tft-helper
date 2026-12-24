@@ -58,7 +58,7 @@ def game(zh, table):
 
 def test_stock_follows_items_onto_champions_and_back(zh, table):
     """装备栏里没了的散件是带到英雄身上了：先后两个能合的算合成一件；卖了英雄又回来的不算又得到一件。"""
-    log = Log(zh, table)(0, bar=True, stage="2-5", level=5)(1, items=bench("BFSword SparringGloves ChainVest"))
+    log = Log(zh, table)(0, bar=True, stage="2-5", level=5)(3, items=bench("BFSword SparringGloves ChainVest"))
     log(10, items=bench("SparringGloves ChainVest"))(20, items=bench("ChainVest"))           # 大剑、拳套先后带上
     log(40, stage="2-6")(50, items=[VEST, EDGE])                                             # 卖了英雄，无尽回到装备栏
     log(80, stage="2-7")(90, items=[VEST])(95, items=[])                                     # 又都带上

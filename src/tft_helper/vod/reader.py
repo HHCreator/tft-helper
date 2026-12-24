@@ -14,7 +14,7 @@ HudReader 只管“把这一帧里的某样东西读出来”，Scanner 管“�
 - units     [场上人数, 人口]，备战时棋盘上的大字；每回合至少记一次
 - team      每回合打完时伤害统计里自己上场的英雄，伤害高的在前，每个是 [id, 几星]；中间没认出来的那行是 ["", null]
 - health    [自己的血量, 排第几]；出局时血量是 0 或者负数，还不知道排第几时是 None
-- items     装备栏从上到下的装备 id，没认出来的格子是 ""
+- items     装备栏从上到下的装备 id，没认出来的格子是 ""，像但是没把握的前面加一个 "?"
 - augments  自己已选的海克斯，每个是一组可能的 id（共用图标的分不开），没认出来的是 []
 - choice    {"kind": "augment" / "item", "cards": 从左到右的 id}；离开选择界面时是 None
 - result    {"place": 最后第几}；到了结算页还有 "units"：最后场上的英雄 id（没认出来的是 ""），"stars"、"items"：
@@ -81,7 +81,7 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 4                   # 认法变了就加一：以前认过的录像可以用 --again 重认
+VERSION = 5                   # 认法变了就加一：以前认过的录像可以用 --again 重认
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 MAX_EXTRA_UNITS = 4           # 人口最多比等级多几个（海克斯、金铲铲冠冕给的）
 OWN_HEALTH_HEIGHT = 14        # 自己的血量字比别人的大：1080p 上 16~17 像素，别人的最多 11
@@ -157,8 +157,7 @@ class HudReader:
         return f"{stage}-{rnd}" if 1 <= stage <= 9 and 1 <= rnd <= STAGE_ROUNDS.get(stage, 7) else None
 
     def level(self, frame: Frame) -> int | None:
-        found = re.search(r"\d+", self._text(frame, LEVEL))
-        return int(found[0]) if found and 1 <= int(found[0]) <= MAX_LEVEL else None
+        return level_of(self._text(frame, LEVEL))
 
     def xp(self, frame: Frame) -> tuple[int, int] | None:
         found = re.fullmatch(r"\D*(\d{1,2})\s*/\s*(\d{1,3})\D*", self._text(frame, XP))
@@ -344,6 +343,12 @@ def place_of(text: str) -> int | None:
     return None
 
 
+def level_of(text: str) -> int | None:
+    """“6级”“Lvl. 6” → 6。画面糊的时候 Lvl. 会读成 Lv1.，那个 1 不是等级。"""
+    found = re.findall(r"\d+", re.sub(r"[vVyY][lL1Ii|!]\W*", " ", text))
+    return int(found[-1]) if found and 1 <= int(found[-1]) <= MAX_LEVEL else None
+
+
 def frame_stars(edge: np.ndarray) -> int:
     """伤害统计里头像边框的颜色 → 几星：棕色一星，银色两星，金色三星。
 
@@ -436,7 +441,7 @@ def calibrate(frames: Iterable[Frame], languages: Sequence[Names], text: TextRea
 FAST, NORMAL, AWAY = 0.1, 0.2, 0.4        # 隔多少秒看一帧：商店刚变过；平时；底部那条不在时
 FAST_FOR = 3.0                            # 商店变过以后快多久
 EVERY = {                                 # 每样东西至少隔多少秒再看一次
-    "stage": 1.0, "level": 1.0, "units": 1.0, "items": 1.0, "traits": 1.0, "augments": 3.0, "health": 2.0,
+    "stage": 1.0, "level": 1.0, "units": 1.0, "items": 0.5, "traits": 1.0, "augments": 3.0, "health": 2.0,
     "choice": 0.6, "result": 0.8, "gold": 0.0, "team": 0.8,
 }
 REFRESH = {"gold": 2.0, "traits": 8.0}    # 看起来没变也隔这么久重认一次，免得一次认错一直错下去

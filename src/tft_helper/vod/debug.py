@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod import hud as H
 from tft_helper.vod.hud import Box, Frame, Hud
+from tft_helper.vod.icons import bench_name
 from tft_helper.vod.reader import HudReader
 
 GREEN, YELLOW = (90, 255, 120), (255, 220, 80)
@@ -90,9 +91,9 @@ def describe(frame: Frame, v: dict[str, Any], snap: Snapshot) -> str:
         + (f"，有 {traits['missing']} 行没认出名字" if traits and traits["missing"] else ""),
     ]
     if v["items"] is not None:
-        lines.append("  装备栏 " + ("，".join(name(i) if i else UNREAD for i in v["items"]) or "空"))
+        lines.append("  装备栏 " + ("，".join(bench_name(i, name) or UNREAD for i in v["items"]) or "空"))
     if v["augments"] is not None:
         lines.append("  海克斯 " + ("，".join("或".join(map(name, ids)) or UNREAD for ids in v["augments"]) or "没看到"))
     if v["team"]:
-        lines.append("  伤害统计里有 " + "，".join(map(name, v["team"])))
+        lines.append("  伤害统计里有 " + "，".join(f"{name(u)} {stars} 星" if u else UNREAD for u, stars in v["team"]))
     return "\n".join(lines)

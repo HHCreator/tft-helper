@@ -18,6 +18,7 @@ from tft_helper.vod.game import (
     emblem_traits,
     game_over,
     item_events,
+    levels,
     likely_comp,
     match_picks,
     shop_events,
@@ -71,6 +72,13 @@ def costs(zh):
 def test_a_blip_is_ignored(zh):
     log = Log()(0, level=5)(10, level=8)(11, level=5)(30, level=6)
     assert [(s.t0, s.t1, s.value) for s in spans(log.rows, "level", 40)] == [(0, 30, 5), (30, 40, 6)]
+
+
+def test_levels_only_go_up():
+    """画面糊的时候 Lvl. 7 会读成 1，有时一连十几秒；偶尔也会读大。等级不会降：留下说得通的，中间的接起来。"""
+    log = Log()(0, level=1)(20, level=3)(60, level=1)(75, level=3)(90, level=5)(100, level=1)(103, level=5)(110, level=9)(114, level=6)(200, level=1)
+    assert [(s.t0, s.t1, s.value) for s in levels(log.rows, 210)] == [(0, 20, 1), (20, 90, 3), (90, 114, 5), (114, 210, 6)]
+    assert levels([], 10) == []
 
 
 def test_rounds_only_move_forward():
@@ -455,25 +463,42 @@ def test_items_picked_up_and_put_back_did_not_move(zh):
     assert [(e.t, e.kind, e.item) for e in events if e.t > 0] == [(30, "use", item("ChainVest")), (40, "gain", item("ChainVest"))]
 
 
-def test_an_item_dragged_across_another_is_not_a_new_item(zh):
-    """拖着一件划过别的格子时，底下那件会闪一下认成不相干的成装：不算得到又用掉。真拿到马上就用掉的还算。"""
-    def moved(*rows: str | list[str]) -> list[tuple[float, str, str]]:
-        log = Log()(0, items=bench("BFSword ChainVest"))
-        for k, row in enumerate(rows):
-            log(20 + k, items=bench(row) if isinstance(row, str) else row)
-        return [(e.t, e.kind, e.item) for e in item_events(log.rows, zh, 60) if e.t > 0]
+def _moves(log: Log, zh, end: float = 60.0) -> list[tuple[float, str, str]]:
+    return [(e.t, e.kind, e.item) for e in item_events(log.rows, zh, end) if e.t > 0]
 
+
+def test_a_cursor_on_an_empty_slot_is_not_an_item(zh):
+    """鼠标压着空格子时会有一眼像某件装备（没把握，前面带问号）：前后连着看到两秒才算。真的被压着，前后都看得清，也算。"""
     sword, vest, cloak = bench("BFSword ChainVest NegatronCloak")
-    wrong = "DA_Deathblade"
-    # 新来的斗篷第一眼认错了；下一眼认对，同时大剑用掉了
-    assert moved([sword, wrong, vest], "NegatronCloak ChainVest") == [(20, "gain", cloak), (21, "use", sword)]
-    # 大剑拖到锁子甲上面，给了英雄
-    assert moved([wrong], "ChainVest") == [(20, "use", sword)]
-    # 前后没有别的变化：没有哪件可以换，照看到的记
-    assert moved([sword, vest, wrong], "BFSword") == [(20, "gain", wrong), (21, "use", vest), (21, "use", wrong)]
-    # 在装备栏里合好，一秒内就拿走了，同时又来了一件
-    edge = moved(["DA_EdgeOfNight"], "NegatronCloak")
-    assert edge == [(20, "craft", "DA_EdgeOfNight"), (21, "use", "DA_EdgeOfNight"), (21, "gain", cloak)]
+    log = Log()(0, items=[sword, vest])(10, items=[sword, vest, "?DA_Deathblade"])(10.6, items=[sword, vest])
+    log(20, items=[sword, "?" + vest])(24, items=[sword, vest])                                 # 鼠标停在锁子甲上
+    log(30, items=[vest, "?DA_Deathblade"])(30.6, items=[vest, cloak])                          # 拖走大剑的同时来了斗篷
+    assert _moves(log, zh) == [(30.6, "use", sword), (30.6, "gain", cloak)]
+    log(40, items=[vest, cloak, "?" + vest])(41, items=[vest, cloak])                           # 本来就有一件，多出来的那件没把握
+    assert len(_moves(log, zh)) == 2
+
+
+def test_an_icon_that_never_looks_certain_still_counts(zh):
+    """装备拆卸器和金制的太像，一直没把握：连着看到两秒就算，中间装备栏里来了别的也不打断。"""
+    tool, (sword,) = "DA_Consumable_ItemRemover", bench("BFSword")
+    log = Log()(0, items=[])(10, items=["?" + tool])(11, items=["?" + tool, sword])(12.5, items=["?" + tool])(30, items=[])
+    assert _moves(log, zh) == [(10, "gain", tool), (11, "gain", sword), (12.5, "use", sword), (30, "use", tool)]
+
+
+def test_an_item_used_the_moment_it_arrives(zh):
+    """拿到不到一秒就给了英雄：看得清的一眼就算。"""
+    sword, vest = bench("BFSword ChainVest")
+    log = Log()(0, items=[sword])(10, items=[sword, vest])(10.6, items=[sword])(20, items=[sword, "DA_LastWhisper"])(21.2, items=[sword, vest])
+    assert _moves(log, zh) == [(10, "gain", vest), (10.6, "use", vest), (20, "gain", "DA_LastWhisper"),
+                               (21.2, "use", "DA_LastWhisper"), (21.2, "gain", vest)]
+
+
+def test_the_last_look_before_the_bar_disappears_does_not_last(zh):
+    """选海克斯、选秀时看不到装备栏：走开前那一眼没看清的，不能因为隔了很久才再看到就当真。"""
+    sword, vest = bench("BFSword ChainVest")
+    log = Log()(0, bar=True, items=[sword, vest])(20, items=[sword, vest, "?DA_Deathblade"])(20.4, bar=False)(50, bar=True, items=[sword, vest])
+    log(60, items=[sword, ""])(60.3, bar=False)(90, bar=True, items=[sword, vest])
+    assert _moves(log, zh, 120) == []
 
 
 def test_an_item_crafted_on_the_bench_stays_there(zh):
