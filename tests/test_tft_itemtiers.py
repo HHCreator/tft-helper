@@ -18,10 +18,12 @@ import pytest  # noqa: E402
 QtWidgets = pytest.importorskip("PySide6.QtWidgets", reason="没有可用的 Qt", exc_type=ImportError)
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, Qt  # noqa: E402
-from PySide6.QtGui import QColor, QImage  # noqa: E402
+from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
 from tft_fake import HYDRA, fake, snap  # noqa: E402,F401  （fake、snap 是 fixture）
+from tft_helper.ui import badges as badges_module  # noqa: E402
+from tft_helper.ui import widgets  # noqa: E402
 from tft_helper.ui.badges import ItemBadges  # noqa: E402
 from tft_helper.ui.icons import IconCache  # noqa: E402
 from tft_helper.ui.itemtiers import OPEN_ALL, ItemTiersPage  # noqa: E402
@@ -169,7 +171,25 @@ def near(color: QColor, expected: str, off: int = 40) -> bool:
     return all(abs(a - b) <= off for a, b in zip((color.red(), color.green(), color.blue()), (e.red(), e.green(), e.blue())))
 
 
-def test_label_shows_the_tier_and_the_fitting_champions(qapp, badges, store, snap):
+@pytest.fixture
+def letters(monkeypatch):
+    """画标签时画了哪些档位字母、画在哪。不看画出来的像素：Windows 的 CI 上没有字体，字母画成方框，挑哪个像素都不牢靠。"""
+    drawn: list[tuple[str, QRectF]] = []
+    for module in (badges_module, widgets):
+        monkeypatch.setattr(module, "draw_tier", lambda _p, rect, tier: drawn.append((tier, QRectF(rect))))
+    return drawn
+
+
+def test_tier_square_has_the_color_of_the_tier(qapp):
+    image = QImage(100, 100, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(QColor("#000000"))
+    p = QPainter(image)
+    widgets.draw_tier(p, QRectF(0, 0, 100, 100), "S")
+    p.end()
+    assert near(image.pixelColor(4, 50), TIER_COLORS["S"], 2)     # 靠边的地方，字母再宽也到不了
+
+
+def test_label_shows_the_tier_and_the_fitting_champions(qapp, badges, store, snap, letters):
     badges.show_view(view(snap, MAIL, HYDRA, BLADE))
     assert badges.isVisible() and len(badges._labels) == 3 and not badges._gaps
     # 窗口刚好包住三张卡名字下面的空处，不碰别的地方
@@ -177,17 +197,25 @@ def test_label_shows_the_tier_and_the_fitting_champions(qapp, badges, store, sna
     g = badges.geometry()
     assert g.left() <= rooms[0].left and g.right() >= rooms[2].left + rooms[2].width - 1 and g.height() < 60
     assert g.top() > 990 and g.bottom() < 0.978 * 1080 + 4
-    image = badges.grab().toImage()                 # 适配英雄还在下载：先画评级，头像的地方空着
     tier, *portraits = boxes(badges, 1)
-    assert near(image.pixelColor(round(tier.left()) + 4, round(tier.center().y())), TIER_COLORS["S"])
+
+    def on_label() -> list[tuple[str, QRectF]]:     # 中间那张（巨型九头蛇）上的字母
+        letters.clear()
+        badges.grab()
+        return [(t, r) for t, r in letters if badges._labels[1].contains(r)]
+
+    [(rated, square)] = on_label()                  # 适配英雄还在下载：先画评级，头像的地方空着
+    assert rated == snap.item_ratings[HYDRA].tier == "S" and square == tier
     assert not badges.icons._pending
     assert wait_until(qapp, lambda: store.fits(HYDRA) is not None and all(badges.icons.pixmap(u) is not None for u in UNITS))
     image = badges.grab().toImage()
     for rect, color in zip(portraits, UNITS.values()):
         assert near(image.pixelColor(round(rect.center().x()) - 4, round(rect.center().y()) - 4), color)
-    corner = portraits[3].bottomRight()             # 第四个（薇恩）右下角的档位是 A：看小方块的左边，字母在中间，不同字体也碰不到
-    side = portraits[3].height() * 0.42
-    assert near(image.pixelColor(round(corner.x() - side) + 3, round(corner.y() - side / 2)), TIER_COLORS["A"])
+    rating, *fits = on_label()                      # 每个头像右下角是他带这件装备的档位
+    assert rating == (rated, square)
+    assert [t for t, _ in fits] == [f.tier for f in store.fits(HYDRA)[:4]] == ["S", "S", "S", "A"]
+    for (_, corner), rect in zip(fits, portraits):
+        assert corner.contains(rect.bottomRight()) and corner.width() < rect.width() / 2
 
 
 def test_label_falls_back_to_the_most_common_users(qapp, badges, store, snap):
