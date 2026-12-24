@@ -49,7 +49,7 @@ def test_a_game_cut_in_two_is_put_back_together(whole, zh, table):
     rows, end = whole
     a, b = (tape(p, n) for p, n in zip(cut(rows, end, 325.0), ("P1.mp4", "P2.mp4")))
     assert T.join(a, b) and b.readings == [] and a.paths == [Path("P1.mp4"), Path("P2.mp4")]
-    assert a.more == [(326.0, Path("P2.mp4"))] and a.end == round(326 + end - 355, 2)
+    assert a.more == [(326.0, b)] and a.end == round(326 + end - 355, 2)
     (one,), (two,) = build(rows, zh, table, end), build(a.readings, zh, table, a.end)
     assert [r.stage for r in two.rounds] == [r.stage for r in one.rounds] and two.over and two.place == one.place == 2
     assert [(r.stage, r.rolls, [x.gold for x in r.sales], [e.unit for e in r.bought]) for r in two.rounds] == [
@@ -112,7 +112,7 @@ def test_pictures_come_from_the_file_they_are_in(monkeypatch):
             return (Frame(self.image, t) for t in times if t < 100)            # 每个文件 100 秒，再往后取不到
 
     monkeypatch.setattr(T, "Video", Fake)
-    a = T.Tape(Path("P1"), [], {"end": 100.0}, more=[(101.0, Path("P2")), (202.0, Path("P3"))])
+    a = T.Tape(Path("P1"), [], {"end": 100.0}, more=[(t, T.Tape(Path(p), [], {})) for t, p in ((101.0, "P2"), (202.0, "P3"))])
     assert [(f.image[0, 0, 0], f.t) for f in a.at([-1, 50.3, 100.5, 101, 150.3, 203])] == [
         (1, -1), (1, 50.3), (2, 101), (2, 150.3), (3, 203)]
 
@@ -153,3 +153,44 @@ def test_half_games_are_listed_but_not_counted(folder, capsys):
     said = capsys.readouterr().out
     assert "1 局，平均第 2.00" in said and "只录到半局、没算进去的 1 局：P10（" in said
     assert [g["half"] for g in json.loads((folder / "汇总.json").read_text(encoding="utf-8"))] == [True, False]
+
+
+# ---- 名字很长的录像 ----------------------------------------------------------------
+
+
+ONE, TWO = "[BV1xx411c7mD]", "[BV1yy411c7mE]"
+
+
+@pytest.mark.parametrize(("names", "short"), [
+    ([f"2026-12-20 【某人】19.1b 直播回放 {ONE} P01", f"2026-12-20 【某人】19.1b 直播回放 {ONE} P02"], ["2026-12-20 P01", "2026-12-20 P02"]),
+    ([f"2026-12-20 直播回放 {ONE} P01 上半场", f"2026-12-21 直播回放 {TWO} P01 上半场"], ["2026-12-20 P01", "2026-12-21 P01"]),
+    ([f"2026-12-20 【甲】直播回放 {ONE} P01", f"2026-12-20 【乙】直播回放 {TWO} P01"], ["【甲】直播回放", "【乙】直播回放"]),       # 两个人同一天的
+    ([f"2026-12-20 直播回放 {ONE} P01", f"2026-12-20 直播回放 {TWO} P01"], [ONE, TWO]),                                # 只有编号分得清
+    (["2026-12-20 晚上的回放 上", "2026-12-20 晚上的回放 下"], ["晚上的回放 上", "晚上的回放 下"]),                         # 标题里的字去掉就分不清
+    (["对局 1", "对局 2"], ["对局 1", "对局 2"]),                                                                 # 本来就短
+    ([f"2026-12-20 【某人】直播回放 {ONE}"], [f"2026-12-20 【某人】直播回放 {ONE}"]), ([], []),
+])
+def test_long_names_keep_only_the_words_that_tell_them_apart(names, short):
+    assert T.short_names(names) == short
+
+
+def test_long_names_are_short_in_the_summary(whole, folder, capsys):
+    """下载来的回放名字很长：汇总里写短的，网页和 JSON 里还是全名；照抄汇总里的名字就能只看那一局。"""
+    title = "2026-12-20 【某人】19.2B 直播回放，一共八小时 [BV1xx411c7mD]"
+    for path in list(folder.iterdir()):
+        name, dot, rest = path.name.partition(".")
+        path.rename(folder / f"{title} P{int(name[1:]):02d}{dot}{rest}")
+    assert cli.main([str(folder)]) == 0
+    said = capsys.readouterr()
+    assert "[1/4] 2026-12-20 P01（后面在 2026-12-20 P02、2026-12-20 P10）：第 2" in said.out and "[4/4] 2026-12-20 P11：第 2" in said.out
+    assert title not in said.out.split("存好了")[0] and title not in said.err
+    assert [g["video"] for g in json.loads((folder / "汇总.json").read_text(encoding="utf-8"))] == [f"{title} P01.mp4", f"{title} P11.mp4"]
+    assert f"{title} P01（后面在 {title} P02、{title} P10）" in (folder / f"{title} P01.html").read_text(encoding="utf-8")
+
+    for wanted in ("2026-12-20 P01（后面在 2026-12-20 P02、2026-12-20 P10）", "P01"):
+        assert cli.main([str(folder), "--game", wanted, "--round", "4-2"]) == 0
+        assert (said := capsys.readouterr().out).count("\n4-2（") == 1 and "P11" not in said
+    assert cli.main([str(folder), "--game", "2026-12-20 P11"]) == 0
+    said = capsys.readouterr().out
+    assert said.startswith("\n2026-12-20 P11：第 2") and "节奏" in said and "P01" not in said
+    assert cli.main([str(folder), "--game", "P01 第 2 局"]) == 2 and "没有叫“P01 第 2 局”的局" in capsys.readouterr().err

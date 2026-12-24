@@ -7,18 +7,59 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
-from typing import Any, Generator, Sequence
+from typing import Any, Callable, Generator, Sequence
 
 from tft_helper.vod.game import at, game_over, position, spans, split_rounds
 from tft_helper.vod.hud import Frame
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.video import Video
 
+READINGS = ".readings.jsonl"
 SEAM = 1.0                    # 接的地方隔开几秒（真正少了多久不知道）
 MOST_MISSED = 4               # 换文件时最多少几个回合：再多就当成别的局
+SHORT = 16                    # 录像的名字多宽就不用缩了（一个汉字算两格）
+
+
+def stem_of(path: Path) -> str:
+    return path.name[:-len(READINGS)] if path.name.endswith(READINGS) else path.stem
+
+
+def short_names(names: Sequence[str]) -> list[str]:
+    """汇总里每个录像怎么叫。直播回放的名字很长又都差不多，每局都写一遍的话汇总里就全是标题了，所以长的只留分得清谁是谁的那几个词：
+    “2026-12-20 直播回放 [BV1xx411c7mD] P01”和“… P02” → “2026-12-20 P01”“2026-12-20 P02”。
+
+    同一类的词要去掉就一起去掉，够短了就停。"""
+    split = [name.split() for name in names]
+    size: dict[tuple[int, str], int] = {}
+    for words in split:
+        for kind in set(map(_kind, words)):
+            size[kind] = max(size.get(kind, 0), sum(_width(word) for word in words if _kind(word) == kind))
+    for gone in sorted(size, key=lambda kind: (kind[0], -size[kind], kind)):
+        if all(_width(" ".join(words)) <= SHORT for words in split):
+            break
+        rest = [[word for word in words if _kind(word) != gone] for words in split]
+        if len(set(map(tuple, rest))) == len(set(names)) > 1 and all(rest):
+            split = rest
+    return [" ".join(words) for words in split]
+
+
+def _kind(word: str) -> tuple[int, str]:
+    """(第几个去掉, 哪一类)：先去一长串的编号，再去标题里的字，日期和第几 P 最后。"""
+    if re.fullmatch(r"\[?(?=\w*[0-9])(?=\w*[A-Za-z])[0-9A-Za-z_]{8,}\]?", word):
+        return 0, "编号"
+    if re.fullmatch(r"[0-9.:_-]+", word):
+        return 2, "日期"
+    if re.fullmatch(r"[Pp][0-9]+", word):
+        return 3, "第几 P"
+    return 1, re.sub(r"[0-9A-Za-z]+", "x", word) if re.search(r"[0-9A-Za-z]", word) else "字"
+
+
+def _width(text: str) -> int:
+    return sum(1 if c.isascii() else 2 for c in text)
 
 
 @dataclass
@@ -26,8 +67,12 @@ class Tape:
     path: Path
     readings: list[Reading]
     meta: dict[str, Any]
-    mark: str = ""                                                    # 命令行里打的“[第几个/一共几个]”
-    more: list[tuple[float, Path]] = field(default_factory=list)      # 后面接了哪些文件：(从第几秒起, 文件)
+    mark: str = ""                                                      # 命令行里打的“[第几个/一共几个]”
+    name: str = ""                                                      # 汇总里怎么叫它，不给就是文件名
+    more: list[tuple[float, Tape]] = field(default_factory=list)        # 后面接了哪些：(从第几秒起, 录像)
+
+    def __post_init__(self) -> None:
+        self.name = self.name or stem_of(self.path)
 
     @property
     def end(self) -> float:
@@ -35,11 +80,18 @@ class Tape:
 
     @property
     def paths(self) -> list[Path]:
-        return [self.path, *(path for _, path in self.more)]
+        return [self.path, *(tape.path for _, tape in self.more)]
+
+    def titles(self, count: int, name: Callable[[Tape], str] = lambda tape: tape.name) -> list[str]:
+        """里面 count 局各叫什么。最后一局打到一半换了文件的，写明后面在哪个里。"""
+        out = [name(self) + ("" if count == 1 else f" 第 {i} 局") for i in range(1, count + 1)]
+        if out and self.more:
+            out[-1] += f"（后面在 {'、'.join(name(tape) for _, tape in self.more)}）"
+        return out
 
     def at(self, times: Sequence[float]) -> Generator[Frame, None, None]:
         """那几个时刻的画面，在哪个文件里就从哪个文件取。"""
-        parts = [(0.0, self.path), *self.more]
+        parts = [(0.0, self.path), *((start, tape.path) for start, tape in self.more)]
         where = lambda t: max(k for k, (start, _) in enumerate(parts) if start <= max(t, 0.0))  # noqa: E731
         for k, group in groupby(times, key=where):
             start, path = parts[k]
@@ -105,6 +157,6 @@ def join(a: Tape, b: Tape) -> bool:
                   Reading(a.end, "bar", False), Reading(a.end, "seam", None),
                   *(Reading(round(r.t + start, 2), r.kind, r.value) for r in mine)]
     a.meta = {**a.meta, "end": round(start + min(stop, b.end), 2)}
-    a.more.append((start, b.path))
+    a.more.append((start, b))
     b.readings = b.readings[len(mine):]
     return True

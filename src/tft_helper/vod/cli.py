@@ -7,6 +7,7 @@
     python tools/vod.py 录像.readings.jsonl          # 认过一遍的录像：只重新拼回合、出网页，几秒就好
     python tools/vod.py 放录像的文件夹                 # 一个个认完（认过的不再认），最后出一张汇总；一局切在两个文件里的会接起来
     python tools/vod.py 放录像的文件夹 --summary        # 只汇总认过的
+    python tools/vod.py 放录像的文件夹 --game "P03 第 2 局" --round 4-2     # 汇总里的这一局，这个回合怎么操作的
 
 说明见 docs/VOD-KIT.md。
 """
@@ -21,7 +22,7 @@ import sys
 import time
 from itertools import islice
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
 from tft_helper.data.metatft import MetaTftError
 from tft_helper.data.snapshot import Snapshot, load_snapshot
@@ -40,11 +41,10 @@ from tft_helper.vod.icons import (
     item_order,
 )
 from tft_helper.vod.reader import VERSION, HudReader, Names, Reading, calibrate, scan
-from tft_helper.vod.tape import Tape, join
+from tft_helper.vod.tape import READINGS, Tape, join, short_names, stem_of
 from tft_helper.vod.text import TextReader
 from tft_helper.vod.video import Video, VideoError
 
-READINGS = ".readings.jsonl"
 VIDEOS = (".mp4", ".mkv", ".flv", ".mov", ".avi", ".webm", ".ts")
 SUMMARY = "汇总"
 LANGS = {"zh": "zh_cn", "en": "en_us"}
@@ -81,6 +81,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--again", action="store_true", help="认过的录像也从头再认一遍（默认用存下来的读数）")
     p.add_argument("--summary", action="store_true", help="只汇总认过的录像，不认新的，也不重新出网页")
     p.add_argument("--round", nargs="+", default=[], metavar="回合", help="只打印这几个回合的流水账，比如 --round 3-2 4-2")
+    p.add_argument("--game", default="", metavar="哪一局",
+                   help="只看这一局：照抄汇总里的名字，比如 --game \"P03 第 2 局\"。单独用打印摘要，加 --round 打印那几个回合")
     p.add_argument("--fresh", action="store_true", help="重新下载 MetaTFT 的名字和阵容，不用缓存")
     return p
 
@@ -219,43 +221,43 @@ def recognize(session: Session, path: Path, args: argparse.Namespace) -> tuple[l
     return readings, meta
 
 
-def stem_of(path: Path) -> str:
-    return path.name[:-len(READINGS)] if path.name.endswith(READINGS) else path.stem
-
-
 def saved_of(path: Path, args: argparse.Namespace) -> Path:
     """这个录像的读数存在哪。"""
     return path if path.name.endswith(READINGS) else (args.out or path.parent) / f"{path.stem}{READINGS}"
 
 
-def readings_of(session: Session, path: Path, args: argparse.Namespace) -> tuple[list[Reading], dict[str, Any]]:
+def readings_of(session: Session, path: Path, args: argparse.Namespace, quiet: bool = False) -> tuple[list[Reading], dict[str, Any]]:
     """认过的直接用存下来的读数，没认过的（或者要求看的不是同一段）从头认。"""
     saved = saved_of(path, args)
     if path == saved or (saved.is_file() and not args.again):
         readings, meta = load_readings(saved)
         if path == saved or meta.get("asked", [0.0, None]) == [args.start, args.end]:
-            old = meta.get("version", 1) < VERSION
-            print(f"{path.name}：用存下来的读数" + ("；认法后来改过，要重认加 --again" if old else ""), file=sys.stderr)
+            if not quiet:
+                old = meta.get("version", 1) < VERSION
+                print(f"{path.name}：用存下来的读数" + ("；认法后来改过，要重认加 --again" if old else ""), file=sys.stderr)
             return readings, meta
     readings, meta = recognize(session, path, args)
     save_readings(saved, readings, meta)
     return readings, meta
 
 
-def tape_of(session: Session, path: Path, args: argparse.Namespace, mark: str = "") -> Tape:
-    return Tape(path, *readings_of(session, path, args), mark)
+def names_of(paths: Sequence[Path]) -> dict[Path, str]:
+    """汇总里怎么叫这些录像。"""
+    return dict(zip(paths, short_names([stem_of(path) for path in paths])))
 
 
-def tapes(session: Session, paths: Sequence[Path], args: argparse.Namespace, failed: list[str] | None = None) -> Iterator[Tape]:
+def tapes(session: Session, paths: Sequence[Path], args: argparse.Namespace, names: Mapping[Path, str],
+          failed: list[str] | None = None) -> Iterator[Tape]:
     """按顺序一个个认，一局切在两个文件里的接起来：半局挪到前一个后面，后一个里就没有它了。
 
     给了 failed 的话，出错的记下来接着认下一个；按 Ctrl+C 也只是不再往下认，认完的照样给出来。"""
     held: Tape | None = None
     whole = not args.start and args.end is None          # 只看其中一段的，结尾不是文件的结尾
+    old = 0
     for i, path in enumerate(paths, 1):
         mark = f"[{i}/{len(paths)}]"
         try:
-            tape = tape_of(session, path, args, mark)
+            tape = Tape(path, *readings_of(session, path, args, quiet=len(paths) > 1), mark, names[path])
         except KeyboardInterrupt:
             if failed is None:
                 raise
@@ -269,8 +271,9 @@ def tapes(session: Session, paths: Sequence[Path], args: argparse.Namespace, fai
             failed.append(f"{path.name}：{exc}")
             print(f"{mark} {path.name}：没认成，{exc}", flush=True)
             continue
+        old += tape.meta.get("version", 1) < VERSION
         if held and whole and join(held, tape):
-            print(f"{path.name}：开头是 {held.path.name} 没打完的那一局，接上了", file=sys.stderr)
+            print(f"{tape.name}：开头是 {held.name} 没打完的那一局，接上了", file=sys.stderr)
             if not tape.readings:          # 整个文件都是那一局，后面可能还有
                 continue
         if held:
@@ -278,6 +281,8 @@ def tapes(session: Session, paths: Sequence[Path], args: argparse.Namespace, fai
         held = tape
     if held:
         yield held
+    if old and len(paths) > 1:
+        print(f"有 {old} 个用的是以前认的读数，认法后来改过，要重认加 --again", file=sys.stderr)
 
 
 def games_of(session: Session, tape: Tape) -> tuple[list[Any], list[Any]]:
@@ -286,29 +291,26 @@ def games_of(session: Session, tape: Tape) -> tuple[list[Any], list[Any]]:
     from tft_helper.vod.digest import digest
     from tft_helper.vod.game import build
 
-    snap, stem = session.snap("zh"), stem_of(tape.path)
+    snap = session.snap("zh")
     if tape.meta.get("set") and tape.meta["set"] != snap.tft_set:
         print(f"提示：录像是 {tape.meta['set']} 的，MetaTFT 现在是 {snap.tft_set}，名字和阵容可能对不上", file=sys.stderr)
     games = build(tape.readings, snap, TraitTable.from_snapshot(snap), tape.end)
-    names = [stem if len(games) == 1 else f"{stem} 第 {i} 局" for i in range(1, len(games) + 1)]
-    if names and tape.more:
-        names[-1] += f"（后面在 {'、'.join(stem_of(p) for p in tape.paths[1:])}）"
-    return games, [digest(game, snap, session.planner(), name) for game, name in zip(games, names)]
+    return games, [digest(game, snap, session.planner(), name) for game, name in zip(games, tape.titles(len(games)))]
 
 
-def write_games(session: Session, games: Sequence[Any], digests: Sequence[Any], meta: dict[str, Any], folder: Path,
-                stem: str) -> list[Path]:
+def write_games(session: Session, tape: Tape, games: Sequence[Any], digests: Sequence[Any], folder: Path) -> list[Path]:
     """每局一个网页，加一份 JSON。"""
     from tft_helper.vod import digest as D
     from tft_helper.vod.game import to_dict
     from tft_helper.vod.report import render
 
-    snap = session.snap("zh")
+    snap, stem, meta = session.snap("zh"), stem_of(tape.path), tape.meta
+    titles = tape.titles(len(games), lambda t: stem_of(t.path))
     out: list[Path] = []
     for i, (game, d) in enumerate(zip(games, digests), 1):
         path = folder / f"{stem}{'' if len(games) == 1 else f'_第{i}局'}.html"
         unsure = ["棋盘没把握的回合：" + "、".join(d.unsure)] if d.unsure else []
-        path.write_text(render(game, snap, title=d.label, icon=session.files.png, doubts=[*d.doubts, *unsure],
+        path.write_text(render(game, snap, title=titles[i - 1], icon=session.files.png, doubts=[*d.doubts, *unsure],
                                points=[D.point_text(p, d.comp, snap) for p in d.points],
                                why={t.stage: D.why_text(t, snap) for t in d.turns}), encoding="utf-8")
         out.append(path)
@@ -387,45 +389,58 @@ def single(session: Session, path: Path, args: argparse.Namespace) -> list[Path]
     from tft_helper.vod import digest as D
     from tft_helper.vod.report import text
 
-    folder, stem, snap = args.out or path.parent, stem_of(path), session.snap("zh")
-    tape = tape_of(session, path, args)
+    folder, snap = args.out or path.parent, session.snap("zh")
+    tape = Tape(path, *readings_of(session, path, args))
     games, digests = games_of(session, tape)
     for game, d in zip(games, digests):
         print(f"\n{d.label}\n{text(game, snap)}\n\n{D.text(d, snap)}")
     if not games:
         print("没有认出完整的回合：看不到顶部的回合数字（比如 3-2）时没法分回合", file=sys.stderr)
-    out = write_games(session, games, digests, tape.meta, folder, stem)
+    out = write_games(session, tape, games, digests, folder)
     if args.sheet:
         out += write_sheets(session, tape, args, games, digests, folder)
     return [*out, saved_of(path, args)]
 
 
 def stories(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> None:
-    """只打印要看的那几回合。"""
+    """只打印要看的那几回合，没说哪几回合就打印摘要。--game 里的词，录像名字和“第几局”里都有的才打印。"""
+    from tft_helper.vod import digest as D
     from tft_helper.vod.detail import story
 
-    snap = session.snap("zh")
-    for tape in tapes(session, paths, args):
-        for game, d in zip(*games_of(session, tape)):
-            print("\n" + "\n".join([d.label, *(story(game, stage, tape.readings, snap) for stage in args.round)]))
+    snap, found = session.snap("zh"), False
+    wanted = set(args.game.split("（后面在 ")[0].split())
+    called = {word for word in wanted if word not in ("第", "局") and not word.isdigit()}
+    ready = [p for p in paths if saved_of(p, args).is_file()] if wanted else paths          # 汇总里有的都认过了
+    for tape in tapes(session, ready, args, names_of(paths)):
+        own = set(stem_of(tape.path).split())
+        if called - own:
+            continue
+        for i, (game, d) in enumerate(zip(*games_of(session, tape)), 1):
+            if wanted - own - {"第", str(i), "局"}:
+                continue
+            found = True
+            print("\n" + ("\n".join([d.label, *(story(game, stage, tape.readings, snap) for stage in args.round)])
+                          if args.round else D.text(d, snap)))
+    if wanted and not found:
+        raise VideoError(f"没有叫“{args.game}”的局：名字照抄汇总里的，录像给汇总时的那个文件夹")
 
 
 def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> list[Path]:
     """一个个认，出错的跳过，每局只打一行；最后出一张汇总。随时可以按 Ctrl+C 停下，下次接着认。"""
     from tft_helper.vod import digest as D
 
-    snap, found = session.snap("zh"), []
+    snap, found, files = session.snap("zh"), [], []
     failed: list[str] = []
     out: list[Path] = []
     ready = [p for p in paths if saved_of(p, args).is_file()] if args.summary else paths
     waiting = len(paths) - len(ready)
-    for tape in tapes(session, ready, args, failed):
+    for tape in tapes(session, ready, args, names_of(paths), failed):
         path = tape.path
-        folder, stem = args.out or path.parent, stem_of(path)
+        folder = args.out or path.parent
         try:
             games, digests = games_of(session, tape)
             if not args.summary:
-                write_games(session, games, digests, tape.meta, folder, stem)
+                write_games(session, tape, games, digests, folder)
                 if args.sheet and not any(p.name.endswith(READINGS) for p in tape.paths):
                     out += write_sheets(session, tape, args, games, digests, folder)
         except Exception as exc:  # noqa: BLE001 — 一个录像坏了不耽误别的
@@ -433,6 +448,7 @@ def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> 
             print(f"{tape.mark} {path.name}：没认成，{exc}", flush=True)
             continue
         found += digests
+        files += [path.name] * len(digests)
         for d in digests:
             print(f"{tape.mark} {D.line(d, snap)}", flush=True)
         if not games:
@@ -448,7 +464,8 @@ def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> 
     everything = folder / f"{SUMMARY}.txt"
     everything.write_text(report + "\n\n" + "\n\n".join(D.text(d, snap) for d in found) + "\n", encoding="utf-8")
     data = folder / f"{SUMMARY}.json"
-    data.write_text(json.dumps([D.to_dict(d, snap) for d in found], ensure_ascii=False, indent=1), encoding="utf-8")
+    data.write_text(json.dumps([{"video": file, **D.to_dict(d, snap)} for file, d in zip(files, found)], ensure_ascii=False, indent=1),
+                    encoding="utf-8")
     return [everything, data, *out]
 
 
@@ -469,7 +486,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise VideoError(f"这个文件夹里没有录像：{args.video[0]}")
         if args.out:
             args.out.mkdir(parents=True, exist_ok=True)
-        if args.round:
+        if args.round or args.game:
             stories(session, paths, args)
             return 0
         if args.check:
