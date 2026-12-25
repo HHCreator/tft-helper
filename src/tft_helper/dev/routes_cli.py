@@ -17,7 +17,7 @@ from statistics import correlation, mean
 
 from tft_helper.advisor import unlock_text
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.follow import FACTORS, OPEN, follow, headline, pointers
+from tft_helper.dev.follow import FACTORS, OPEN, follow, headline, held, pointers
 from tft_helper.dev.routes import (
     COPIES,
     DOUBT,
@@ -151,9 +151,9 @@ def _keys(planner: Planner, r: Route) -> str:
 def follow_line(planner: Planner, hand: Hand, r: Route, *, picked: bool) -> str:
     """新选路的一条：手里的什么指着它。"""
     name, clue = planner.snap.name, dict(zip(FACTORS, r.clues))
-    stay = [name(u) for u in r.comp.units if u in hand.on]
-    why = [f"场上 {len(stay)} 个留到最后（{'、'.join(stay)}）"] if stay else []
-    why += [f"过渡 {clue['过渡']:+.1f}"] if hand.on else []
+    stay = [name(u) for u in r.comp.units if u in held(hand)]
+    why = [f"过渡 {clue['过渡']:+.1f}"] if held(hand) else []
+    why += [f"手里 {len(stay)} 个留到最后（{'、'.join(stay)}）"] if stay else []
     why += ["装备 " + "、".join(name(i) for i, _ in r.items)] if r.items else []
     why += [f"海克斯、纹章指着它 {clue['海克斯和纹章']:.0f} 样"] if clue["海克斯和纹章"] else []
     return (f"{'→' if picked else ' '} {r.score:.1f} 分 {r.comp.name}（{round_text(OPEN[r.level][0])} 起{'，到了' if r.ready else ''}）平时 {r.comp.avg:.2f}，"

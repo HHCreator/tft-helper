@@ -62,7 +62,7 @@ class Point:
     asked: bool = False                              # 和选路比过没有
     leads: tuple[Lead, ...] = ()                     # 不管强弱，只看手里的一样东西，他最后走的排第几
     choice: Choice | None = None                     # 所有的路按几样东西各打几分，第一条是他最后走的
-    guided: int | None = None                        # 他最后走的在新选路里排第几，前几条里没有是 0；没比过是 None
+    guided: int | None = None                        # 他最后走的在不在新选路里：1 就是首选，2 是列出来的别的，0 没列；没比过是 None
     kept: tuple[int, int] = (0, 0)                   # 这回合场上有几个留到了最后、一共几个
 
 
@@ -377,7 +377,8 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
             locked = tuple(u for u in planner.locked(advice.pick.comp) if u in sealed) if advice.pick else ()
             point = replace(judge(point, advice, comp), locked=locked, sealed=tuple(c.id for c in advice.sealed))
             if comp is not None:
-                point = replace(point, guided=next((i for i, x in enumerate(follow(planner, hand).routes, 1) if same_line(x.comp, comp)), 0))
+                newer = follow(planner, hand)
+                point = replace(point, guided=0 if not any(same_line(x.comp, comp) for x in newer.routes) else 1 if same_line(newer.pick.comp, comp) else 2)
         (points if r.stage in POINTS else early).append(point)
     seen = [r.board for r in game.rounds if r.board and r.board.seen]
     settled = settled_at(rounds, {*comp.units, *on_board}) if comp else ""            # 加上他自己最后的棋盘：阵容榜隔几小时更新一次，光看榜上的会跟着变

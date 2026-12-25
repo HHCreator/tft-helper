@@ -3,8 +3,9 @@
 原来的选路先拿装备筛，再按预计名次排。拿高手的直播回放一比，他们最后走的那条多半早被筛掉了（见 docs/ROUTES.md 的“新选路”）。
 这里一样都不拿来筛，每条路按这几样东西（FACTORS）打分，照 WEIGHTS 加起来，高的排前面：
 
-1. 场上的人：最后的阵容里用得上几个。
-2. 过渡：走这条路的人，这个等级时场上是不是也这几个。四费的路前期全靠打工的人，光看最后用不用得上看不出来。
+1. 过渡：走这条路的人，这个等级时场上是不是也是手里这几个（场上的加上备战席上的）。四费的路前期全靠打工的人，
+   光看最后用不用得上看不出来。
+2. 手里的人：最后的阵容里用得上几个。
 3. 装备用得上几件，关键牌凑齐几成，海克斯和纹章指着它几样，主要英雄解锁了没有。
 
 强度只看一眼：太差的、两家网站数据对不上的不列；分数差不多的几条里，挑预计名次（只算同行，不算手里几张牌）好的先走。
@@ -22,20 +23,21 @@ from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, round_text
 
-FACTORS = ("装备", "关键牌", "场上的人", "过渡", "海克斯和纹章", "解锁了")
+FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了")
 SHOWN = 3                     # 列几条路
-# 从哪一回合起 → 每多一件装备、每多留得下一个人……各加几分。2026-12-25 照头 57 局录像定的：
+# 从哪一回合起 → 每多一件装备、每多用得上一个人……各加几分。2026-12-25 照头 57 局录像定死：
 # 以后的新录像只拿来给它打分，打过分的不能再拿来改它
 WEIGHTS: tuple[tuple[Round, dict[str, float]], ...] = (
-    ((1, 1), {"装备": 0.8, "场上的人": 0.5, "过渡": 0.25, "海克斯和纹章": 0.8, "解锁了": 0.5}),
-    ((3, 5), {"装备": 0.8, "场上的人": 0.7, "过渡": 0.25, "海克斯和纹章": 0.8, "解锁了": 1.0}),
-    ((4, 2), {"装备": 0.8, "场上的人": 0.7, "过渡": 0.25, "海克斯和纹章": 0.5, "解锁了": 2.0, "关键牌": 2.0}),
+    ((1, 1), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.3}),
+    ((3, 5), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.5, "关键牌": 3.0}),
+    ((4, 2), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 0.5, "解锁了": 2.0, "关键牌": 3.0}),
 )
 # 在几级大搜 → 从哪一回合起就照它搭、最晚哪一回合。追二费的高手 3-1 以前全定了；四费的三阶段就把架子搭好一半，名次好得多
 OPEN: dict[int, tuple[Round, Round]] = {6: ((2, 1), (3, 1)), 7: ((3, 5), (4, 1)), 8: ((3, 5), (5, 1)), 9: ((5, 1), (9, 9))}
-JOINED, LEAST = 0.5, 3        # 场上有一半以上、至少 3 个是它的人，就是已经在走这条路了：过了最晚的回合也列
+JOINED, LEAST = 0.5, 3        # 手里有一半以上、至少 3 个是它的人，就是已经在走这条路了：过了最晚的回合也列
 CLOSE = 0.5                   # 分数差这么多以内算差不多，挑预计名次好的
 RARE = 0.05                   # 过渡阵容里没见过的英雄，当有这么多人上过
+LEVELS: tuple[tuple[Round, int], ...] = (((5, 1), 8), ((4, 2), 7), ((3, 5), 6), ((2, 5), 5))     # 没写场上有谁时，这回合大概几级
 SAME_LINE = 0.65              # 主 C 一样、英雄重合到这个程度的两个阵容算同一条路
 
 
@@ -77,15 +79,20 @@ def lines(planner: Planner, hand: Hand, comps: Iterable[Comp] | None = None) -> 
 
 def _scores(planner: Planner, hand: Hand, comp: Comp, usual: dict[str, float]) -> tuple[float, ...]:
     """按 FACTORS 的顺序，越高越好。"""
-    keys, mine = planner.keys(comp), _seen(planner, comp, _level(hand))
+    keys, mine, seen = planner.keys(comp), held(hand), _seen(planner, comp, _level(hand))
     return (
         sum(min(1.0, rate) for _, rate in planner.items(comp, hand)),
         sum(k.weight * min(1.0, (hand.copies or {}).get(k.unit, 0) / k.need) for k in keys) / (sum(k.weight for k in keys) or 1),
-        float(len(hand.on & set(comp.units))),
-        sum(math.log((mine.get(u, 0.0) + RARE) / (usual.get(u, 0.0) + RARE)) for u in sorted(hand.on)),
+        float(len(mine & set(comp.units))),
+        sum(math.log((seen.get(u, 0.0) + RARE) / (usual.get(u, 0.0) + RARE)) for u in sorted(mine)),
         float(len(hand.toward & _named(comp)) + len(hand.augments & {a.id for a in comp.augments})),
         float(not any(u in hand.sealed for u in planner.main(comp))),
     )
+
+
+def held(hand: Hand) -> frozenset[str]:
+    """手里有谁：场上的，加上写了有几张的（备战席上的也说明想走哪条路）。"""
+    return hand.on | {u for u, n in (hand.copies or {}).items() if n}
 
 
 def _named(comp: Comp) -> set[str]:
@@ -94,7 +101,7 @@ def _named(comp: Comp) -> set[str]:
 
 def _level(hand: Hand) -> int:
     """按几级的过渡阵容比：场上几个人就是几级。MetaTFT 只有 4 到 7 级的，再往上就和最后的阵容比。"""
-    return max(4, len(hand.on))
+    return max(4, len(hand.on) or next((level for since, level in LEVELS if hand.now >= since), 4))
 
 
 def _seen(planner: Planner, comp: Comp, level: int) -> dict[str, float]:
@@ -116,7 +123,7 @@ def _usual(planner: Planner, level: int) -> dict[str, float]:
 def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None) -> Advice:
     """手里的东西最指着哪几条路，最合的在前。found 是算好的 lines（省得再算一遍）。"""
     found = lines(planner, hand) if found is None else found
-    if not found or not (hand.on or hand.toward or hand.augments or hand.copies or not hand.empty):
+    if not found or not (held(hand) or hand.toward or hand.augments or not hand.empty):
         return Advice((), None, ())
     known, weights = {c.id for c in planner.comps}, next(w for since, w in reversed(WEIGHTS) if hand.now >= since)
 
@@ -165,13 +172,14 @@ def headline(advice: Advice) -> str:
 
 
 def joined(hand: Hand, comp: Comp) -> bool:
-    """场上一半以上、至少 3 个是它的人：已经在走这条路了。"""
-    return len(hand.on & set(comp.units)) >= max(LEAST, JOINED * len(hand.on))
+    """手里一半以上、至少 3 个是它的人：已经在走这条路了。"""
+    mine = held(hand)
+    return len(mine & set(comp.units)) >= max(LEAST, JOINED * len(mine))
 
 
 def _in_time(planner: Planner, hand: Hand, comp: Comp) -> bool:
-    """还来不来得及走：过了最晚的回合，只有已经在走的还算。没写场上有谁的，看主 C 有没有几张。"""
-    return hand.now <= OPEN[planner.level(comp)][1] or (joined(hand, comp) if hand.on else planner.started(comp, hand))
+    """还来不来得及走：过了最晚的回合，只有已经在走的、主 C 已经有好几张的还算。"""
+    return hand.now <= OPEN[planner.level(comp)][1] or joined(hand, comp) or planner.started(comp, hand)
 
 
 # ---- 海克斯和纹章指着谁 ----------------------------------------------------------

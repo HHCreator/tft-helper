@@ -116,8 +116,9 @@ def snap() -> Snapshot:
 THRESH, ASHE, QIYANA, DRAVEN = "431004", "431000", "431010", "431022"
 
 
-def made_up(chased: dict[str, tuple[int, float, float, float]], rolls: dict[int, float], items: dict[str, float], clash: dict[str, float]) -> dict:
-    """编一份 comp_details。chased：英雄 → (要几星, 做到的比例, 做到时的平均名次, 没做到时的)。"""
+def made_up(chased: dict[str, tuple[int, float, float, float]], rolls: dict[int, float], items: dict[str, float], clash: dict[str, float],
+            early: str) -> dict:
+    """编一份 comp_details。chased：英雄 → (要几星, 做到的比例, 做到时的平均名次, 没做到时的)。early：过渡时依次上谁，几级就是前几个。"""
     return {"results": {
         "unit_stats": [{"unit": u, "count": 900, "avg": 4.3, "pcnt": 0.95, "tiers": [
             {"tier": star, "pcnt": share, "avg": hit}, {"tier": star - 1, "pcnt": 1 - share, "avg": miss},
@@ -126,6 +127,7 @@ def made_up(chased: dict[str, tuple[int, float, float, float]], rolls: dict[int,
         "itemNames": [{"itemNames": i, "pcnt": v, "count": 100, "avg": 4.2} for i, v in items.items()],
         "counters": [{"against": k, "place_change": v} for k, v in clash.items()],
         "players": {"0": 700, "1": 250, "2": 50},
+        "early_options": {str(n): [{"unit_list": "&".join(f"DA_{u}19" for u in early.split()[:n]), "count": 100}] for n in range(4, 8)},
     }}
 
 
@@ -136,8 +138,9 @@ def details() -> dict[str, dict]:
     return {
         THRESH: load("comp_details_431004"), ASHE: load("comp_details_431000"),
         QIYANA: made_up({"DA_Qiyana19": (3, .7, 3.9, 6.2)}, {6: 40, 7: 4}, {"DA_HandOfJustice": 1.6, "DA_EdgeOfNight": 1.0, edge: .3, whisper: .2},
-                        {QIYANA: .8, DRAVEN: 0.}),
-        DRAVEN: made_up({"DA_Draven19": (3, .6, 3.4, 5.8)}, {7: 40, 8: 6}, {edge: 1.0, whisper: .9}, {DRAVEN: .6, QIYANA: 0.}),
+                        {QIYANA: .8, DRAVEN: 0.}, "Qiyana Evelynn Kennen Gragas Ekko KSante Graves"),
+        DRAVEN: made_up({"DA_Draven19": (3, .6, 3.4, 5.8)}, {7: 40, 8: 6}, {edge: 1.0, whisper: .9}, {DRAVEN: .6, QIYANA: 0.},
+                        "Draven Braum Olaf Illaoi Kaisa Vayne Swain"),
     }
 
 

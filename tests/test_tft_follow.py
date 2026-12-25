@@ -1,7 +1,7 @@
 """新选路（开发者功能）：手里的东西指着哪条路就先照哪条走，不拿装备筛路。
 
-阵容用 tests/fixtures/metatft 里的四个：古典乐锤石（8 级找四费）和主宰艾希（6 级追二费）的详情是真实数据，带过渡阵容；
-非主流奇亚娜（6 级追二费）、花式射手德莱文（7 级追三费）是编的，没有过渡阵容。
+阵容用 tests/fixtures/metatft 里的四个，详情见 tft_fake.py 的 details：古典乐锤石（8 级找四费）前期靠打工的人，
+主宰艾希、非主流奇亚娜（6 级追二费）、花式射手德莱文（7 级追三费）前期上的就是最后那几个。
 """
 
 from __future__ import annotations
@@ -34,16 +34,18 @@ def test_the_stand_ins_point_at_their_route(planner, snap):
     """四费的路前期靠打工的人：最后用不用得上看不出来，和走这条路的人这时候的场上比就看得出来。"""
     assert planner.stats[THRESH].early[5]["DA_Nasus19"] == 1 and planner.stats[THRESH].early[4]["DA_Kennen19"] < 0.5
     got = scores(planner, Hand(on=team(JAZZ_EARLY)))
-    assert got[THRESH]["场上的人"] == len(team(JAZZ_EARLY) & set(snap.comp(THRESH).units)) == 2
+    assert got[THRESH]["手里的人"] == len(team(JAZZ_EARLY) & set(snap.comp(THRESH).units)) == 2
     assert got[THRESH]["过渡"] > 1 > 0 > got[ASHE]["过渡"] and got[QIYANA]["过渡"] < got[THRESH]["过渡"]
+    bench = scores(planner, Hand(copies=dict.fromkeys(team(JAZZ_EARLY), 1) | {"DA_Ashe19": 0}, now=(2, 5)))
+    assert bench == got                                                         # 备战席上的也算，没写场上有谁就按这回合一般几级
     big = frozenset(snap.comp(THRESH).units)                                    # 8 个人以上没有过渡阵容可比，和最后的比
     assert scores(planner, Hand(on=big))[THRESH]["过渡"] == max(x["过渡"] for x in scores(planner, Hand(on=big)).values())
 
 
 def test_items_add_to_a_route_but_never_shut_one(planner):
-    """装备接不上奇亚娜，原来的选路早把她筛掉了；场上都是她的人，就得列出来。"""
+    """装备接不上奇亚娜，原来的选路早把她筛掉了；场上都是她的人，她就排第一。"""
     bare = Hand(built={EDGE: 1, WHISPER: 1}, now=(2, 5))
-    hand = replace(bare, on=frozenset(planner.snap.comp(QIYANA).units[:6]))
+    hand = replace(bare, on=team("Qiyana Evelynn Kennen Gragas Ekko"))
     assert QIYANA not in [r.comp.id for r in planner.advise(hand).routes]
     advice, without = F.follow(planner, hand), F.follow(planner, bare)
     assert ids(advice)[0] == QIYANA and QIYANA not in ids(without) and len(advice.routes) == len(without.routes) == F.SHOWN
@@ -51,13 +53,13 @@ def test_items_add_to_a_route_but_never_shut_one(planner):
 
 
 def test_a_reroll_is_only_joined_early(planner):
-    """追二费的路 3-1 以前没开始走就不再列；场上已经有一半以上是它的人就照样列。没写场上有谁的，看主 C 有没有几张。"""
+    """追二费的路 3-1 以前没开始走就不再列；手里已经有一半以上是它的人、或者主 C 有好几张了，就照样列。"""
     bow = Hand(built={EDGE: 1}, copies={"DA_Ashe19": 2})
     assert ASHE in ids(F.follow(planner, replace(bow, now=(3, 1)))) and ASHE not in ids(F.follow(planner, replace(bow, now=(3, 2))))
     ashe = planner.snap.comp(ASHE)
     going = replace(bow, now=(4, 1), on=frozenset([*ashe.units[:3], *team("Kennen Nasus")]))
     assert F.joined(going, ashe) and ids(F.follow(planner, going))[0] == ASHE
-    assert not F.joined(replace(going, on=frozenset([*ashe.units[:2], *team("Kennen Nasus")])), ashe)
+    assert not F.joined(Hand(on=frozenset([*ashe.units[:2], *team("Kennen Nasus")])), ashe)
     assert ASHE in ids(F.follow(planner, replace(bow, now=(4, 1), copies={"DA_Ashe19": 5})))
 
 
