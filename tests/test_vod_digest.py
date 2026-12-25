@@ -21,6 +21,7 @@ from tft_helper.vod import cli
 from tft_helper.vod import digest as D
 from tft_helper.vod import hud as H
 from tft_helper.vod import summary as S
+from tft_helper.vod import truth
 from tft_helper.vod.detail import _before_roll, story
 from tft_helper.vod.game import Span, build, likely_comp, position, same_line, stage_at
 from tft_helper.vod.hud import Hud
@@ -244,6 +245,27 @@ def test_the_tool_checks_itself_with_the_damage_numbers(zh, table):
     assert "  自查 8 回合看到了伤害统计里的英雄，7 回合和羁绊栏对得上" in D.text(d, zh).splitlines()
     assert S.summary([d, d], zh).endswith("自查：16 回合看到了伤害统计里的英雄，和羁绊栏对得上 88%")
     assert D.to_dict(d, zh)["faces"] == [8, 7]
+
+
+def test_games_with_a_record_are_checked_against_it(zh, table):
+    """旁边有 MetaTFT 的记录：名次、等级、最后的棋盘自动核对，不对的写清楚。文件里带着下一局开头的，比打得久的那局。"""
+    rows, end = played(zh, table)
+    after = Log(zh, table)(end + 60, stage="1-1", bar=True, level=1, health=[100, 1])(end + 90, stage="1-2")
+    games = build([*rows, *after.rows], zh, table, end + 120)
+    games[0].final_items = (EDGE, SWORD)
+    thresh, mel, jhin, galio, ksante, nasus = units(JAZZ)
+    ziggs = units("Ziggs")[0]
+    real = {"place": 2, "level": 9, "last_round": "5-1", "augments": None, "units": [
+        {"id": thresh, "stars": 1, "items": [f"{EDGE}Radiant"]}, {"id": mel, "stars": 1}, {"id": jhin, "stars": 2, "items": ["DA_GiantSlayer"]},
+        {"id": galio}, {"id": nasus, "stars": games[0].rounds[-1].stars[nasus]}, {"id": ziggs, "stars": 1}, {"id": "DA_训练假人", "stars": 1}]}
+    k, checks = truth.compare(games, real, zh)
+    assert len(games) == 2 and k == 0
+    assert truth.text(checks) == (
+        "名次 1/1 等级 0/1 最后一回合 1/1 英雄 5/6 星级 3/4 装备 1/2｜等级 认成 8，其实是 9；英雄 漏 吉格斯，多 奎桑提；星级 烬 认成 1 星，其实 2 星；"
+        f"装备 漏 {zh.name('DA_GiantSlayer')}，多 {zh.name(SWORD)}")
+    d = replace(D.digest(games[0], zh), checks=checks)
+    assert "  和 MetaTFT 的记录比 名次 1/1 " in D.text(d, zh) and D.to_dict(d, zh)["checks"][1]["wrong"] == "认成 8，其实是 9"
+    assert "和 MetaTFT 的记录比了 2 局：名次 2/2，等级 0/2，最后一回合 2/2，英雄 10/12，星级 6/8，装备 2/4" in S.summary([d, d], zh)
 
 
 def test_without_route_data_the_digest_still_works(game, zh):
@@ -515,6 +537,15 @@ def test_a_folder_is_done_once_and_summed_up(folder, capsys):
     assert cli.main([str(place)]) == 0
     assert asked == [] and "2 局" in capsys.readouterr().out
     assert cli.main([str(place / "a.mp4"), "--again"]) == 0 and asked == ["a.mp4"]
+
+
+def test_the_record_next_to_a_video_is_used(folder, capsys):
+    place, _ = folder
+    (place / "a.metatft.json").write_text(json.dumps({"place": 4, "last_round": "5-1", "units": None}), encoding="utf-8")
+    (place / "c.metatft.json").write_text("写坏了", encoding="utf-8")
+    assert cli.main([str(place)]) == 0
+    assert "和 MetaTFT 的记录比了 1 局：名次 0/1，最后一回合 1/1\n" in capsys.readouterr().out
+    assert "  和 MetaTFT 的记录比 名次 0/1 最后一回合 1/1｜名次 认成 1，其实是 4\n" in (place / "汇总.txt").read_text(encoding="utf-8")
 
 
 def test_summary_only_uses_what_is_already_there(folder, capsys):

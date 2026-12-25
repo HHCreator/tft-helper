@@ -358,6 +358,7 @@ def tapes(session: Session, paths: Sequence[Path], args: argparse.Namespace, nam
 
 def games_of(session: Session, tape: Tape) -> tuple[list[Any], list[Any]]:
     """读数拼成一局一局，再各压成几行。返回 (每局, 每局的摘要)。"""
+    from tft_helper.vod import truth
     from tft_helper.vod.board import TraitTable
     from tft_helper.vod.digest import digest
     from tft_helper.vod.game import build
@@ -368,8 +369,12 @@ def games_of(session: Session, tape: Tape) -> tuple[list[Any], list[Any]]:
     games = build(tape.readings, snap, TraitTable.from_snapshot(snap), tape.end)
     day = recorded(tape.path)
     old = day if day and day < session.patch_day() else ""
-    return games, [replace(digest(game, snap, session.planner(), name, old), player=who(tape.path))
-                   for game, name in zip(games, tape.titles(len(games)))]
+    digests = [replace(digest(game, snap, session.planner(), name, old), player=who(tape.path))
+               for game, name in zip(games, tape.titles(len(games)))]
+    if games and (real := truth.load(tape.path)):
+        k, checks = truth.compare(games, real, snap)
+        digests[k] = replace(digests[k], checks=checks)
+    return games, digests
 
 
 def write_games(session: Session, tape: Tape, games: Sequence[Any], digests: Sequence[Any], folder: Path) -> list[Path]:

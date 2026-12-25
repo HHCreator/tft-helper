@@ -20,6 +20,8 @@ from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import LOCK, TIE, Advice, Hand, Planner, round_text, strong_comps
 from tft_helper.vod.game import MIN_TURN, Game, Round, likely_comp, position, same_line, stage_key
 from tft_helper.vod.stock import Stock, stocks
+from tft_helper.vod.truth import Check
+from tft_helper.vod.truth import text as check_text
 
 POINTS = tuple(round_text(start) for start, _ in LOCK.values())    # 3-2、3-5、4-2、5-1
 SHOWN_ROUTES = 3
@@ -318,6 +320,7 @@ class Digest:
     rank: int | None = None             # 玩家列表里最后一眼排第几：没看到最后第几名时写出来，不当成名次
     player: str = ""                    # 谁的录像
     carry: tuple[str, int, int] | None = None     # (主 C, 定下来那回合开始时手里几张, 打完时几张)
+    checks: tuple[Check, ...] = ()      # 有 MetaTFT 的记录时，和它比对上几个
 
     @property
     def turns(self) -> tuple[Turn, ...]:
@@ -574,6 +577,8 @@ def text(d: Digest, snap: Snapshot) -> str:
         lines.append("  疑点 " + "；".join(d.doubts))
     if d.unsure:
         lines.append("  棋盘没把握的回合 " + "、".join(d.unsure))
+    if d.checks:
+        lines.append("  和 MetaTFT 的记录比 " + check_text(d.checks))
     if d.faces[0]:
         lines.append(f"  自查 {d.faces[0]} 回合看到了伤害统计里的英雄，{d.faces[1]} 回合和羁绊栏对得上")
     return "\n".join(lines)
@@ -593,6 +598,7 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
             "reasons": list(t.reasons),
         } for t in d.turns],
         "doubts": list(d.doubts), "unsure": list(d.unsure), "rounds": d.rounds, "faces": list(d.faces),
+        "checks": [asdict(c) for c in d.checks],
         "cards": [{"name": snap.name(c.unit), "seen": c.seen, "since": c.since, "bought": c.bought, "first": c.first} for c in d.cards],
         "levels": dict(d.tempo.levels), "rolls": [asdict(r) for r in d.tempo.rolls], "richest": list(d.tempo.richest or ()),
         "landed": why_text(d.landed, snap) if d.landed else "",

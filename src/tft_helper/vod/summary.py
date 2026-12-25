@@ -14,6 +14,7 @@ from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import LOCK, START, Planner, round_text
 from tft_helper.vod.digest import PICKS, POINTS, SHOWN_ROUTES, Digest, Lead, hand_text
 from tft_helper.vod.game import position, stage_at, stage_key
+from tft_helper.vod.truth import total
 
 TIERS = "SABCD"               # 海克斯、装备的档位，从高到低
 ANYTIME = ("升级", "刚选完海克斯", "刚得到装备")     # 没换人的回合也会有的事：变阵的回合比平时多见得多，才像是它引起的
@@ -78,6 +79,8 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
     seen, agreed = (sum(d.faces[k] for d in digests) for k in (0, 1))
     if seen:
         lines.append(f"自查：{seen} 回合看到了伤害统计里的英雄，和羁绊栏对得上 {agreed / seen:.0%}")
+    if known := [d.checks for d in digests if d.checks]:
+        lines.append(f"和 MetaTFT 的记录比了 {len(known)} 局：{total(known)}")
     bad = [d for d in digests if d.shaky]
     if bad:
         lines.append(f"没看清的地方多、先别拿来下结论的 {len(bad)} 局：" + "、".join(
