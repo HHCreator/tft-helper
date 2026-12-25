@@ -24,8 +24,9 @@ T = TypeVar("T")
 
 
 def normalize_name(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text or "")
-    return "".join(ch for ch in text if ch not in _DROP).lower()
+    # 带重音的英文字母 OCR 只认得出不带的：Piñata → pinata
+    text = "".join(ch for ch in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(ch))
+    return "".join(ch for ch in unicodedata.normalize("NFKC", text) if ch not in _DROP).lower()
 
 
 class NameTable(Generic[T]):

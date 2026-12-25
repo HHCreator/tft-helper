@@ -82,8 +82,7 @@ class Ruler:
                 if off:
                     self._items += 1
                     self._add("装备栏", BENCH_X, y, *off)
-        right = hud.team_dx(frame) if self.faces else None
-        if right is not None:
+        for right in hud.team_dxs(frame)[:1] if self.faces else []:
             for k in range(TEAM_ROWS):
                 y = TEAM_Y0 + k * TEAM_PITCH
                 off = self.faces.find(hud, frame, TEAM_X + right, y, REACH)

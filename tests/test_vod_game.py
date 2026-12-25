@@ -21,6 +21,7 @@ from tft_helper.vod.game import (
     item_events,
     levels,
     likely_comp,
+    match_items,
     match_picks,
     shop_events,
     spans,
@@ -348,12 +349,12 @@ def test_a_choice_closed_to_look_at_the_board_is_still_the_same_one():
 
 
 def test_the_item_taken_is_the_one_that_appears_on_the_bench(zh, table):
-    """选装备选了哪件：选完以后装备栏里多出来的、面板上有的那件。接着又开了一个的，各认各的；没多出来的写没看清。"""
+    """选装备选了哪件：面板关上以后装备栏里多出来的、面板上有的那件。接着又开了一个的，各认各的；没多出来的写没看清。"""
     sword, vest, gloves, cloak = (item(i) for i in ("BFSword", "ChainVest", "SparringGloves", "NegatronCloak"))
     show = lambda t, *cards: log(t, bar=False)(t, choice={"kind": "item", "cards": list(cards)})  # noqa: E731
     log = Log(zh, table)(0, stage="3-1", bar=True, level=6)(1, items=bench("BFSword"))
     show(10, sword, vest, gloves)(13, choice=None)
-    show(14, vest, cloak)(17, choice=None, bar=True)(18, items=bench("BFSword ChainVest NegatronCloak"))
+    show(14, vest, cloak)(14.5, items=bench("BFSword ChainVest"))(17, choice=None, bar=True)(18, items=bench("BFSword ChainVest NegatronCloak"))
     show(30, sword, gloves)(33, choice=None, bar=True)(60, items=bench("BFSword ChainVest NegatronCloak SparringGloves"))
     show(62, "DA_InfinityEdgeRadiant", "DA_BlueBuffRadiant")(65, choice=None, bar=True)                  # 光明版在装备栏里认成了普通的
     log(66, items=[*bench("BFSword ChainVest NegatronCloak SparringGloves"), "DA_InfinityEdge"])
@@ -361,6 +362,41 @@ def test_the_item_taken_is_the_one_that_appears_on_the_bench(zh, table):
     assert [(p.kind, p.stage, p.picked) for p in game.picks] == [
         ("item", "3-1", vest), ("item", "3-1", cloak), ("item", "3-1", None), ("item", "3-1", "DA_InfinityEdgeRadiant")]
     assert "选装备：" in text(game, zh) and "，选了 锁子甲" in text(game, zh) and "选装备" in story(game, "3-1", log.rows, zh)
+
+
+@pytest.mark.parametrize(("rows", "picked"), [
+    # 面板开着时重铸出来的那件，面板上也有
+    ({"0": "NeedlesslyLargeRod", "8": "GiantsBelt", "12.4": "GiantsBelt TearOfTheGoddess"}, "TearOfTheGoddess"),
+    # 面板开着时用掉了一把，关上又来一把：前后件数一样
+    ({"0": "BFSword", "7": "", "12": "BFSword"}, "BFSword"),
+    # 一拿到就拖给英雄：只看到一眼，还没把握
+    ({"0": "RecurveBow", "12.2": "RecurveBow ?BFSword", "13": "RecurveBow"}, "BFSword"),
+    # 关上时鼠标盖着一格，后来看清了：不是刚拿的
+    ({"0": "BFSword", "10": "-", "13": "BFSword"}, None),
+    # 一下多了两件，面板上都有：不猜
+    ({"0": "", "12.4": "BFSword GiantsBelt"}, None),
+    # 隔了很久才多出来的是别的
+    ({"0": "", "40": "BFSword"}, None),
+])
+def test_which_item_was_taken_is_judged_by_the_bench_as_the_panel_closes(rows, picked):
+    ids = lambda names: [("?" if n[0] == "?" else "") + item(n.lstrip("?")) if n != "-" else "" for n in names.split()]  # noqa: E731
+    log = Log()(5, choice={"kind": "item", "cards": [item(i) for i in ("BFSword", "GiantsBelt", "TearOfTheGoddess")]})(12, choice=None)
+    for t, names in rows.items():
+        log(float(t), items=ids(names))
+    (pick,) = picks = choices(log.rows, 60)
+    match_items(picks, log.rows)
+    assert pick.picked == (item(picked) if picked else None)
+
+
+def test_a_plus_sign_missed_for_a_moment_is_not_a_reroll():
+    """同一格里只差“+”“II”的是同一张，后面的记号来回认错：不算换牌，留看得最久的那种。"""
+    names = {"A": "弈子配送+", "a": "弈子配送", "B2": "纵深 II", "B3": "纵深 III", "C": "羁绊树", "D": "投资策略"}
+    show = lambda t, *cards: log(t, choice={"kind": "augment", "cards": list(cards)})  # noqa: E731
+    log = Log()
+    show(10, "a", "B3", "C"), show(10.6, "A", "B2", "C"), show(12, "A", "B3", "D"), show(15, "a", "B3"), show(15.6, "A", "B3", "D")
+    log(16, choice=None)
+    (pick,) = choices(log.rows, 60, names.get)
+    assert pick.last == ("A", "B3", "D") and pick.rerolls == 1 and pick.offered[2] == ("C", "D")
 
 
 def test_an_augment_seen_in_the_grass_is_not_owned():
@@ -413,6 +449,9 @@ def test_health_covered_by_a_champion_panel():
     log = Log()(0, health=[100, 4])(20, health=[11, 2])(24, health=[1, 3])(40, health=[100, 5])(60, health=[88, 5])(90, health=[88, 6])
     assert [(s.t0, s.t1, s.value) for s in healths(log.rows, 100)] == [
         (0, 40, [100, 4]), (40, 60, [100, 5]), (60, 90, [88, 5]), (90, 100, [88, 6])]
+    # 盖住的时候正好掉了血：回来是比原来少一点的数，中间的 1 也不算。有的海克斯会回一两点血，那是真的
+    assert [(s.t0, s.value[0]) for s in healths(Log()(0, health=[88, 3])(30, health=[1, 3])(38, health=[83, 3]).rows, 90)] == [(0, 88), (38, 83)]
+    assert [s.value[0] for s in healths(Log()(0, health=[31, 3])(30, health=[14, 3])(60, health=[16, 3]).rows, 90)] == [31, 14, 16]
     # 一直没变回去的是真的掉血了
     assert [s.value[0] for s in healths(Log()(0, health=[40, 4])(50, health=[11, 4])(100, health=[3, 7]).rows, 150)] == [40, 11, 3]
 
@@ -447,6 +486,12 @@ def test_top_two_go_straight_back_to_the_lobby(zh, table):
     assert not looking.over
     # 排在第二以后，没等大字出来就走了
     assert top_two(12, 3) is None and top_two(-4, 5) is None and top_two(-4, None) is None
+
+
+def test_a_level_can_jump(zh, table):
+    """“时间跳跃”三回合不能买牌，然后一次给 32 经验：从 3 级直接升到 6 级，后面的也照样认。"""
+    log = Log(zh, table)(0, stage="2-3", bar=True, level=3)(40, stage="2-5", level=6)(80, stage="2-6")(120, stage="2-7", level=7)
+    assert [r.level for r in build(log.rows, zh, table, 160.0)[0].rounds] == [3, 6, 6, 7]
 
 
 def test_board_size_counts_the_extra_slots(zh, table):

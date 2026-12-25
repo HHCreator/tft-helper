@@ -75,6 +75,7 @@ def test_the_next_game_stays_in_its_own_file(whole, zh, table):
     ({"augments": [["DA_BeltSmith1"], ["DA_TheTraitTree"]]}, False),          # 海克斯一个都对不上
     ({"augments": [["DA_ClearMind", "DA_X"], ["DA_TheTraitTree"]]}, True),    # 后来又选了一个
     ({"augments": None}, True),                                               # 没看清海克斯：等级、血量接得上
+    ({"augments": None, "level": 10}, True),                                  # “时间跳跃”一次能升好几级
     ({"augments": None, "health": [99, 1]}, False),                           # 血量不会变多
     ({"augments": None, "level": 5}, False),
     ({"stage": "2-1"}, False), ({"stage": "6-1"}, False),                     # 倒退了、差得太多

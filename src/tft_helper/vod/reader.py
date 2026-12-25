@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Generator, Iterable, Iterator, Sequence
+from typing import Any, Callable, Generator, Iterable, Iterator, Mapping, Sequence
 
 import numpy as np
 
@@ -52,6 +52,7 @@ from tft_helper.vod.hud import (
     RESULT_STAR_DY,
     RESULT_STAR_PITCH,
     RESULT_TITLE,
+    RESULT_TOP,
     RESULT_X0,
     RESULT_Y0,
     SHOP_NAME,
@@ -87,8 +88,11 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 8                   # 认法变了就加一：以前认过的录像可以用 --again 重认
-ONLY = {7: ("team",), 8: ("choice",)}       # 这一版只改了这几种读数的认法：旧读数只重看用得着的那几段，不用全部重认
+VERSION = 9                   # 认法变了就加一：以前认过的录像可以用 --again 重认
+# 这一版只改了哪些的认法：旧读数只重看用得着的那几段，不用全部重认。
+# team 是伤害统计里几星，照存下来的时间重看那几帧；away 是底部那一条看不见时看的那些（AWAY_KINDS），重看那几段
+ONLY = {7: ("team",), 8: ("away",), 9: ("away",)}
+AWAY_KINDS = ("choice", "items", "health", "result")
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 MAX_EXTRA_UNITS = 4           # 人口最多比等级多几个（海克斯、金铲铲冠冕给的）
 OWN_HEALTH_HEIGHT = 14        # 自己的血量字比别人的大：1080p 上 16~17 像素，别人的最多 11
@@ -198,17 +202,17 @@ class HudReader:
 
     def team(self, frame: Frame) -> list[list[Any]]:
         """伤害统计里自己上场的英雄，从上到下，每个是 [id, 几星]。没在显示伤害统计时是空的。"""
-        dx = self.hud.team_dx(frame) if self.fighters else None
-        if dx is None:
-            return []
-        rows: list[list[Any]] = []
-        for k in range(TEAM_ROWS):
-            unit = self.fighters.match(self.hud, frame, TEAM_X + dx, TEAM_Y0 + k * TEAM_PITCH)
-            edge, below = (self.hud.crop(frame, box.moved(dx, k * TEAM_PITCH)) for box in (TEAM_FRAME, TEAM_STARS))
-            rows.append([unit, frame_stars(edge, below)] if unit else ["", None])
-        while rows and not rows[-1][0]:       # 英雄从第一行往下连着排：后面的是真没有
-            rows.pop()
-        return rows
+        for dx in self.hud.team_dxs(frame) if self.fighters else []:
+            rows: list[list[Any]] = []
+            for k in range(TEAM_ROWS):
+                unit = self.fighters.match(self.hud, frame, TEAM_X + dx, TEAM_Y0 + k * TEAM_PITCH)
+                edge, below = (self.hud.crop(frame, box.moved(dx, k * TEAM_PITCH)) for box in (TEAM_FRAME, TEAM_STARS))
+                rows.append([unit, frame_stars(edge, below)] if unit else ["", None])
+            while rows and not rows[-1][0]:       # 英雄从第一行往下连着排：后面的是真没有
+                rows.pop()
+            if rows:
+                return rows
+        return []
 
     def again(self, kind: str, frame: Frame, before: Any) -> Any:
         """照着以前的读数重看一帧（见 ONLY）。取到的帧差了一点，看到的不是同一样东西时是 None。"""
@@ -221,11 +225,12 @@ class HudReader:
 
     def result(self, frame: Frame) -> dict[str, Any] | None:
         """出局画面、结算页上写的第几名；结算页上还有最后场上的英雄。"""
-        middle, corner = (place_of(text) for text, _ in self.text.texts(
-            [self.hud.crop(frame, PLACE), self.hud.crop(frame, RESULT_TITLE)]))
-        if corner is None:
+        title = next((line for line in self.text.lines(self.hud.crop(frame, RESULT_TOP)) if place_of(line.text)), None)
+        if title is None:
+            middle = place_of(self._text(frame, PLACE))
             return {"place": middle} if middle else None
-        if self.units is None:
+        corner, x, y = place_of(title.text), RESULT_TOP.x0 + title.cx, RESULT_TOP.y0 + title.cy
+        if self.units is None or not (RESULT_TITLE.x0 <= x - title.w / 2 and RESULT_TITLE.y0 <= y <= RESULT_TITLE.y1):
             return {"place": corner}
         dy = (corner - 1) * RESULT_ROW
         found = [self.units.match(self.hud, frame, RESULT_X0 + k * RESULT_PITCH, RESULT_Y0 + dy) for k in range(RESULT_SLOTS)]
@@ -567,10 +572,7 @@ class Scanner:
             self._team(frame)                         # 选装备时底部那一条看不见，伤害统计还在
         if self._over or not visible:                 # 出局以后看的都是别人的棋盘，不用认
             self._put(t, "bar", False)
-            self._result(frame)
-            if not self._over:
-                self._choice(frame)
-            return AWAY
+            return self._away(frame)
         self._put(t, "bar", True)
         if self._last.get("choice"):
             self._put(t, "choice", None)
@@ -594,8 +596,7 @@ class Scanner:
             changed = bool(traits) and self._put(t, "traits", traits)
             self._calm = 0 if changed else min(self._calm + 1, CALM_TRAITS)
             self._due["traits"] = t + EVERY["traits"] * max(1, self._calm)
-        if reader.items and self._is_due("items", t):
-            self._put(t, "items", list(reader.items.read(reader.hud, frame)))
+        self._items(frame)
         if reader.augments and self._is_due("augments", t):
             augments = reader.augments.read(reader.hud, frame)
             if augments:
@@ -603,6 +604,22 @@ class Scanner:
         if self._is_due("health", t):
             self._health(frame)
         return FAST if t < self._busy_until else NORMAL
+
+    def _away(self, frame: Frame) -> float:
+        """底部那一条看不见：在选东西、看别人的棋盘，或者打完了。"""
+        self._result(frame)
+        if not self._over:
+            self._choice(frame)
+        return AWAY
+
+    def away_again(self, before: Mapping[str, Any]) -> Callable[[Frame], float]:
+        """重看底部那一条看不见的一段（见 look_away_again）。before 是这一段开始时每样东西是什么。"""
+        self._last = dict(before)
+        return self._away
+
+    def _items(self, frame: Frame) -> None:
+        if self.reader.items and self._is_due("items", frame.t):
+            self._put(frame.t, "items", list(self.reader.items.read(self.reader.hud, frame)))
 
     def _team(self, frame: Frame) -> None:
         if not self._is_due("team", frame.t):
@@ -621,8 +638,9 @@ class Scanner:
             self._put(frame.t, "health", [value, rank or before[1]])     # 看不出排第几时，还是刚才那个
 
     def _result(self, frame: Frame) -> None:
-        if not self._over and self._last.get("stage") and self._is_due("health", frame.t):
-            self._health(frame)           # 最后一下扣血时，底部那一条已经没了
+        # 最后一下扣血时，底部那一条已经没了。没有回合数的是回了大厅，那时右边的数字不是血量
+        if not self._over and self._is_due("health", frame.t) and self.reader.stage(frame):
+            self._health(frame)
         if not self._is_due("result", frame.t):
             return
         found = self.reader.result(frame)
@@ -645,11 +663,8 @@ class Scanner:
         choice = self.reader.choice(frame, kind)
         if choice:
             self._put(frame.t, "choice", {"kind": choice.kind, "cards": list(choice.cards)})
-
-    def only_choices(self, frame: Frame) -> float:
-        """底部那一条看不见的时候，只看在不在选东西（见 choose_again）。"""
-        self._choice(frame)
-        return AWAY
+        if kind == "item":
+            self._items(frame)                # 面板只盖住商店。先记下来，关上以后才看得出多了哪件
 
     def _read_shop(self, frame: Frame) -> None:
         hud = self.reader.hud
@@ -714,12 +729,24 @@ def hidden(readings: Iterable[Reading], end: float) -> list[tuple[float, float]]
     return out if since is None else [*out, (since, end)]
 
 
-def choose_again(readings: Sequence[Reading], reader: HudReader, end: float,
-                 frames: Callable[[float, float], Generator[Frame, float, None]]) -> list[Reading]:
-    """选海克斯、选装备的认法改过：只重看可能在选的那几段，别的读数不动。frames(从, 到) 给出那一段的画面。"""
-    out = [r for r in readings if r.kind != "choice"]
-    for t0, t1 in hidden(readings, end):
+def look_away_again(readings: Sequence[Reading], reader: HudReader, end: float,
+                    frames: Callable[[float, float], Generator[Frame, float, None]]) -> list[Reading]:
+    """选了什么、第几名这些的认法改过：只重看底部那一条看不见的那几段，别的读数不动。frames(从, 到) 给出那一段的画面。"""
+    gaps = hidden(readings, end)
+    out = [r for r in readings if r.kind != "choice" and not (r.kind in AWAY_KINDS and any(t0 <= r.t < t1 for t0, t1 in gaps))]
+    for t0, t1 in gaps:
         found: list[Reading] = []
-        _watch(frames(t0, t1), Scanner(reader, found.append).only_choices)
-        out += [*found, Reading(t1, "choice", None)] if found and found[-1].value else found
+        before = {**{r.kind: r.value for r in readings if r.kind in AWAY_KINDS and r.t < t0}, "choice": None}
+        _watch(frames(t0, t1), Scanner(reader, found.append).away_again(before))
+        found = [r for r in found if r.t < t1]
+        out += found
+        now = {**before, **{r.kind: r.value for r in found}}
+        if now["choice"]:
+            out.append(Reading(t1, "choice", None))
+        if t1 >= end:
+            continue
+        # 读数只记变了的。这一段结束时和原来看到的不一样，原来后面又没再记过，就补一条，不然会一直当成这次最后看到的
+        was = {**before, **{r.kind: r.value for r in readings if t0 <= r.t <= t1}}
+        soon = {r.kind for r in readings if t1 < r.t <= t1 + EVERY.get(r.kind, 0.0)}
+        out += [Reading(t1, kind, was[kind]) for kind in ("health", "items") if kind in was and was[kind] != now.get(kind) and kind not in soon]
     return sorted(out, key=lambda r: r.t)

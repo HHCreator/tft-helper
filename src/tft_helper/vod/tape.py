@@ -126,7 +126,7 @@ class _Edge:
             if same in (0, len(self.augments)):
                 return same > 0
         return (None not in (self.level, after.level, self.health, after.health)
-                and self.level <= after.level <= self.level + 2 and after.health <= self.health)
+                and self.level <= after.level and after.health <= self.health)
 
 
 def _edge(readings: Sequence[Reading], end: float, *, first: bool) -> tuple[_Edge | None, float]:

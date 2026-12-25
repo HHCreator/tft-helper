@@ -133,7 +133,7 @@ class Screen:
     health: tuple[int, int] = (100, 1)
     items: tuple[str, ...] = ()                    # "" 是空格：刚拖走一件，下面的还没补上来
     augments: tuple[str, ...] = ()
-    away: str = ""                                 # "" 看自己；other 看别人；choice 三选一；out 出局画面；result 结算页
+    away: str = ""                                 # "" 看自己；other 看别人；choice 三选一；out 出局画面；result 结算页；lobby 回到大厅
     cards: tuple[str, ...] = ()                    # 三选一的三张海克斯，或者面板上的几件装备（id）
     damage: tuple[int, ...] = ()                   # 每回合打完那几秒，右边换成伤害统计
     team: tuple[str, ...] = ()                     # 伤害统计里从上到下是哪些英雄
@@ -169,13 +169,17 @@ def put(image: np.ndarray, place: Place) -> np.ndarray:
 
 
 class Painter:
-    def __init__(self, snap: Snapshot, bar_dx: int = 0, width: int = W, place: Place = STRAIGHT, stats_dx: int = 0) -> None:
-        """stats_dx：伤害统计的面板窄一些，里面的头像往右挪了几个像素。"""
+    def __init__(self, snap: Snapshot, bar_dx: int = 0, width: int = W, place: Place = STRAIGHT, stats_dx: int = 0,
+                 two_columns: bool = False, small_result: bool = False) -> None:
+        """stats_dx：伤害统计的面板窄一些，里面的头像往右挪了几个像素；two_columns：它展开成了左右两栏。
+        small_result：结算页的字小一些，更靠左上角。"""
         self.snap = snap
         self.bar_dx = bar_dx
         self.width = width
         self.place = place
         self.stats_dx = stats_dx
+        self.two_columns = two_columns
+        self.small_result = small_result
         self.extra = width - W
         rng = np.random.default_rng(7)
         small = rng.integers(50, 95, (68, 120, 3), dtype=np.uint8)
@@ -211,6 +215,8 @@ class Painter:
         self._text(d, (stage.x0 + stage.x1) / 2, 17, s.stage, 22)
         if s.away == "result":
             return self._result(s)
+        if s.away == "lobby":
+            return self._lobby(s)
         self._players(d, s)
         self._damage(image, d, s)
         if s.away == "out":
@@ -220,21 +226,16 @@ class Painter:
         self._traits(d, s.panel if s.away != "other" else TraitPanel(()))
         if s.away:
             if s.away == "choice":
-                if s.cards and s.cards[0] in self.snap.items:      # 选装备：从屏幕底部滑上来的面板，盖住商店
-                    return np.asarray(panel([self.snap.name(card) for card in s.cards], size=(self.width, HEIGHT), image=image, fill=(16, 40, 60)))
+                if s.cards and s.cards[0] in self.snap.items:      # 选装备：从屏幕底部滑上来的面板，盖住商店，装备栏还看得见
+                    self._bench(image, d, s)
+                    return np.asarray(panel([self.snap.name(card) for card in s.cards], size=(self.width, HEIGHT), image=image, fill=(14, 20, 22)))
                 self._text(d, 960, 203, "Choose One", 38)
                 for k, card in enumerate(s.cards):
                     x = 960 + (k - (len(s.cards) - 1) / 2) * 406
                     d.rectangle([self._x(x - 180, "center"), 300, self._x(x + 180, "center"), 780], fill=(24, 30, 48))
                     self._text(d, x, 572, self.snap.name(card), 26)
             return np.asarray(image)
-        for k in range(H.BENCH_SLOTS):
-            y = H.BENCH_Y0 + k * H.BENCH_PITCH
-            if k < len(s.items) and s.items[k]:
-                icon = Image.fromarray(pattern(s.items[k])[..., :3]).resize((38, 38), Image.LANCZOS)
-                paste(image, icon, H.BENCH_X - 19, y - 19)
-            else:
-                d.rectangle([H.BENCH_X - 22, y - 22, H.BENCH_X + 22, y + 22], fill=(16, 20, 26))
+        self._bench(image, d, s)
         for k, ident in enumerate(s.augments):
             shape = np.asarray(Image.fromarray(pattern(ident, True)[..., 0]).resize((43, 43), Image.LANCZOS))
             tint = (shape[..., None] / 255 * np.array([230, 190, 90])).astype(np.uint8)
@@ -246,6 +247,15 @@ class Painter:
         if s.dim:
             return (np.asarray(image) * 0.4 + 11.5).astype(np.uint8)
         return np.asarray(image)
+
+    def _bench(self, image: Image.Image, d: ImageDraw.ImageDraw, s: Screen) -> None:
+        for k in range(H.BENCH_SLOTS):
+            y = H.BENCH_Y0 + k * H.BENCH_PITCH
+            if k < len(s.items) and s.items[k]:
+                icon = Image.fromarray(pattern(s.items[k])[..., :3]).resize((38, 38), Image.LANCZOS)
+                paste(image, icon, H.BENCH_X - 19, y - 19)
+            else:
+                d.rectangle([H.BENCH_X - 22, y - 22, H.BENCH_X + 22, y + 22], fill=(16, 20, 26))
 
     def _players(self, d: ImageDraw.ImageDraw, s: Screen) -> None:
         """右边的玩家列表：自己的血量字大；别人的血量在更右边，框里只有名字的几个字母。或者几秒伤害统计。"""
@@ -267,6 +277,10 @@ class Painter:
         """伤害统计：每个英雄一行，头像（边框的颜色说明几星，下沿压着星星）和伤害。"""
         if s.team or s.damage:
             d.rectangle([self._x(1705 + 2 * self.stats_dx, "right"), 326, self._x(1919, "right"), 764], fill=H.TEAM_COLOR)
+            if self.two_columns:           # 展开成左右两栏：头像左边隔着一条竖线，还有一条更宽的底色
+                d.rectangle([self._x(1690, "right"), 326, self._x(1760, "right"), 764], fill=H.TEAM_COLOR)
+                x = H.TEAM_EDGE + self.stats_dx - 14
+                d.rectangle([self._x(x - 10, "right"), 326, self._x(x, "right"), 764], fill=(70, 80, 78))
         for k in range(max(len(s.team), len(s.damage))):
             x, y = self._x(H.TEAM_X + self.stats_dx, "right"), H.TEAM_Y0 + k * H.TEAM_PITCH
             if k < len(s.team):
@@ -296,11 +310,18 @@ class Painter:
             self._text(d, x + w / 2, 272, c, size, fill=fill)
             x += w + space
 
+    def _lobby(self, s: Screen) -> np.ndarray:
+        """回到大厅：没有回合数。右边碰巧有个数字，像自己的血量。"""
+        image = self.arena.copy()
+        self._digits(ImageDraw.Draw(image), 1808, (H.HEALTH.y0 + H.HEALTH.y1) / 2 + (s.health[1] - 1) * H.HEALTH_PITCH, s.health[0], 16, "right")
+        return np.asarray(image)
+
     def _result(self, s: Screen) -> np.ndarray:
         """结算页：每人一行，自己那行底色不一样；最多显示 8 个头像，更多时第 8 格写“+几”。"""
         image = Image.new("RGB", (self.width, HEIGHT), (17, 24, 28))
         d = ImageDraw.Draw(image)
-        self._text(d, 334, 28, f"{ordinal(s.place)} PLACE", 28, fill=(187, 155, 72))
+        x, y, size = (215, 17, 18) if self.small_result else (334, 28, 28)
+        self._text(d, x, y, f"{ordinal(s.place)} PLACE", size, fill=(187, 155, 72))
         for k in range(H.PLAYERS):
             y = H.RESULT_Y0 + k * H.RESULT_ROW
             own = k == s.place - 1

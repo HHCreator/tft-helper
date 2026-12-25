@@ -281,7 +281,7 @@ class Pick:
 @dataclass(frozen=True)
 class Digest:
     label: str
-    place: int | None                   # 最后第几
+    place: int | None                   # 最后第几，没看到是 None
     comp: str                           # 最后的阵容（MetaTFT 的 id）
     hits: int                           # 最后场上几个英雄是它的
     size: int
@@ -302,6 +302,7 @@ class Digest:
     over: bool = True                   # 看到打完了
     old: str = ""                       # 录像是哪天的，早于现在的版本才写：阵容强弱变了，不和选路比
     picks: tuple[Pick, ...] = ()        # 每次选海克斯、选装备
+    rank: int | None = None             # 玩家列表里最后一眼排第几：没看到最后第几名时写出来，不当成名次
 
     @property
     def turns(self) -> tuple[Turn, ...]:
@@ -372,7 +373,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
     seen = [r.board for r in game.rounds if r.board and r.board.seen]
     settled = settled_at(game.rounds, comp.units) if comp else ""
     return Digest(
-        label, game.place or game.last_rank, comp_id, hits, size, settled, game.rounds[-1].stage,
+        label, game.place, comp_id, hits, size, settled, game.rounds[-1].stage,
         game.augments, tuple(points), moves(game, held, snap), tuple(doubts(game)),
         tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
         (len(seen), sum(b.agrees for b in seen)),
@@ -380,7 +381,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         planner is not None and not old and comp is not None and any(same_line(c, comp) for c in ladder(planner)),
         key_cards(game, [c for c in (comp, *(snap.comp(p.pick) for p in points if p.pick)) if c], planner) if planner else (),
         game.rounds[0].stage, game.over, old,
-        tuple(Pick(p.stage, p.last, p.picked or "", p.rerolls, p.kind) for p in game.picks),
+        tuple(Pick(p.stage, p.last, p.picked or "", p.rerolls, p.kind) for p in game.picks), game.last_rank,
     )
 
 
@@ -453,7 +454,8 @@ def point_text(p: Point, final: str, snap: Snapshot) -> str:
 def line(d: Digest, snap: Snapshot) -> str:
     """一局一行。"""
     comp = snap.comp(d.comp) if d.comp else None
-    head = f"{d.label}：{f'第 {d.place}' if d.place else '没看到名次'}，到 {d.last}"
+    place = f"第 {d.place}" if d.place else "没看到名次" + (f"（最后一眼排第 {d.rank}）" if d.rank else "")
+    head = f"{d.label}：{place}，到 {d.last}"
     if comp:
         head += f"，最后是 {comp.name}（{d.size} 个里对上 {d.hits} 个）" + (f"，{d.settled} 起就在走" if d.settled else "")
     if d.half:
@@ -558,7 +560,8 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
         return "\n".join(["还没有认过完整的局。", *cut]) if cut else "还没有认过的局。"
     comp = lambda i: snap.comp(i).name if i and snap.comp(i) else "没对上阵容"  # noqa: E731
     places = [d.place for d in digests if d.place]
-    lines = [f"{len(digests)} 局" + (f"，平均第 {mean(places):.2f}" if places else "")]
+    unknown = f"（{len(digests) - len(places)} 局没看到名次，不算）" if len(places) < len(digests) else ""
+    lines = [f"{len(digests)} 局" + (f"，平均第 {mean(places):.2f}{unknown}" if places else "")]
 
     if old := [d for d in digests if d.old]:
         lines.append(f"  {len(old)} 局是 {snap.patch} 以前录的，阵容强弱变了，没和选路比")

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -33,7 +34,21 @@ from tft_helper.vod.debug import GREEN, annotate, describe, values
 from tft_helper.vod.game import build
 from tft_helper.vod.hud import STRAIGHT, Frame, Hud, Place, find_bar, settle_bar
 from tft_helper.vod.icons import RESULT_FACE, TEAM_FACE, WORN_ITEM, AugmentIcons, IconFiles, ItemIcons, UnitIcons, bench_name, item_order
-from tft_helper.vod.reader import VERSION, Choice, HudReader, Names, Reading, _count, calibrate, hidden, level_of, place_of, scan, stale
+from tft_helper.vod.reader import (
+    VERSION,
+    Choice,
+    HudReader,
+    Names,
+    Reading,
+    _count,
+    calibrate,
+    hidden,
+    level_of,
+    look_away_again,
+    place_of,
+    scan,
+    stale,
+)
 from tft_helper.vod.text import NameIndex, TextReader
 from tft_helper.vod.video import Video, VideoError
 
@@ -254,7 +269,10 @@ def test_own_team_is_read_from_the_damage_numbers(en, reader, screen):
     assert [u for u, _ in reader.team(wide)] == list(team[:3])
     for dx in (8, -6):                          # 面板宽窄每个录像不一样，头像跟着左右挪
         narrow = Frame(Painter(en, stats_dx=dx)(replace(screen, team=team[:3], stars=(1, 2, 3))))
-        assert reader.hud.team_dx(narrow) == dx and reader.team(narrow) == [[u, s] for u, s in zip(team, (1, 2, 3))]
+        assert reader.hud.team_dxs(narrow) == [dx] and reader.team(narrow) == [[u, s] for u, s in zip(team, (1, 2, 3))]
+    # 展开成左右两栏：头像左边隔着一条竖线还有一条底色，更宽，但不是头像旁边那条
+    both = Frame(Painter(en, stats_dx=12, two_columns=True)(replace(screen, team=team[:3], stars=(1, 2, 3))))
+    assert reader.hud.team_dxs(both) == [12, -12] and reader.team(both) == [[u, s] for u, s in zip(team, (1, 2, 3))]
     assert HudReader(reader.names, reader.text, reader.hud).team(wide) == []         # 图标没下载到
 
 
@@ -313,6 +331,9 @@ def test_final_place_and_final_board(en, reader, screen, place):
     few = reader.result(Frame(paint(replace(screen, away="result", place=place, final=board[:5]))))
     assert few == {"place": place, "units": list(board[:5]), "more": 0, "stars": [1] * 5, "items": [[]] * 5}
     assert reader.result(Frame(paint(screen))) is None
+    # 有的录像里结算页小一些：第几名照样认，头像不在平时的位置，不去认
+    small = Painter(en, small_result=True)
+    assert reader.result(Frame(small(replace(screen, away="result", place=place, final=board)))) == {"place": place}
 
 
 def test_place_is_read_in_both_languages():
@@ -516,6 +537,34 @@ def test_the_end_of_a_game_and_the_start_of_the_next(en, zh, table, text, icons)
     assert second.rounds[0].gold_start == 3 and second.rounds[0].health == 100 and second.rounds[0].level == 3
 
 
+def test_a_number_in_the_lobby_is_not_health(en, zh, table, text, icons):
+    """打赢以后很快回了大厅：没有回合数了，右边碰巧像血量的数字不去认。结算页上的字小一些、靠左一些，名次照样认得出。"""
+    g = Script(en, table, stage="6-2", level=8, xp=(2, 68), gold=20, health=(38, 1), shop=units("Senna Draven Yone Taric Sett"))
+    g.board("Thresh Jhin Mel Galio", 4).wait(2, away="other", health=(31, 2))
+    leave = FakeVideo([*g.steps, (12, replace(g.now, away="lobby", health=(0, 5)))], Painter(en))
+    reader = HudReader(Names(en), text, Hud(), *icons)
+    assert [r.value for r in scan(leave, reader) if r.kind == "health"] == [[38, 1], [31, 2]]
+
+    stay = FakeVideo([*g.steps, (3, replace(g.now, away="result", place=1)), (9, replace(g.now, away="lobby", health=(0, 5)))],
+                     Painter(en, small_result=True))
+    readings = scan(stay, reader)
+    assert [r.value for r in readings if r.kind == "result"] == [{"place": 1}]
+    (game,) = build(readings, zh, table, stay.duration)
+    assert (game.place, game.last_rank, game.over) == (1, 2, True)
+
+
+def test_the_bench_is_read_while_the_item_panel_is_open(en, zh, table, text, icons):
+    """选装备的面板只盖住商店：开着时重铸出来的那件，关上以后不会当成选的。"""
+    cards = tuple(item(i) for i in ("BFSword", "GiantsBelt", "ChainVest"))
+    g = Script(en, table, stage="5-1", level=8, xp=(2, 68), gold=20, health=(38, 1), shop=units("Senna Draven Yone Taric Sett"),
+               items=(item("SparringGloves"),))
+    g.board("Thresh Jhin Mel Galio", 4).wait(2, away="choice", cards=cards).wait(3, items=(item("GiantsBelt"),))
+    g.wait(4, away="", items=(item("GiantsBelt"), item("ChainVest")))
+    video = FakeVideo(g.steps, Painter(en))
+    (game,) = build(scan(video, HudReader(Names(en), text, Hud(), *icons)), zh, table, video.duration)
+    assert [(p.kind, p.last, p.picked) for p in game.picks] == [("item", cards, item("ChainVest"))]
+
+
 # ---- 视频文件和命令行 --------------------------------------------------------
 
 
@@ -625,7 +674,7 @@ def test_only_the_frames_that_changed_are_read_again(offline, en, screen, tmp_pa
     assert cli.main([str(path)]) == 0 and "用存下来的读数\n" in capsys.readouterr().err       # 已经是新的了
 
     # 再旧的什么都改了；录像不在了的也没法重看
-    assert stale(VERSION) == () and stale(7) == ("choice",) and stale(6) == ("team", "choice") and stale(5) is None
+    assert stale(VERSION) == () and stale(8) == stale(7) == ("away",) and stale(6) == ("team", "away") and stale(5) is None
     cli.save_readings(saved, wrong, {**meta, "version": 5})
     assert cli.main([str(path)]) == 0 and "要重认加 --again" in capsys.readouterr().err
     path.unlink()
@@ -633,27 +682,54 @@ def test_only_the_frames_that_changed_are_read_again(offline, en, screen, tmp_pa
     assert cli.main([str(saved)]) == 0 and "要重认加 --again" in capsys.readouterr().err
 
 
-def test_choices_are_looked_for_again_while_the_bar_is_gone(offline, en, screen, tmp_path, capsys):
-    """以前没认出选装备的面板：旧读数只重看底部那一条不见了的那几段，别的读数不动。"""
-    things = ("DA_InfinityEdge", "DA_GiantSlayer", "DA_Bloodthirster")
+def test_what_is_seen_while_the_bar_is_gone_is_looked_at_again(offline, en, screen, tmp_path, capsys):
+    """选装备、装备栏、第几名的认法改过：旧读数只重看底部那一条看不见的那几段，别的读数不动。"""
+    things, forged = ("DA_InfinityEdge", "DA_GiantSlayer", "DA_Bloodthirster"), (*screen.items, item("ChainVest"))
     path = film(tmp_path / "选装备.avi", Painter(en, 67),
-                [screen, replace(screen, away="choice", cards=things), replace(screen, items=(*screen.items, "DA_GiantSlayer"))], 35)
+                [screen, replace(screen, away="choice", cards=things, items=forged), replace(screen, items=(*forged, "DA_GiantSlayer")),
+                 replace(screen, away="other", health=(-3, 6)), replace(screen, away="out", health=(-3, 6), place=6)], 35)
     assert cli.main([str(path)]) == 0
     saved = tmp_path / "选装备.readings.jsonl"
     readings, meta = cli.load_readings(saved)
-    chosen = [r for r in readings if r.kind == "choice"]
-    assert [r.value for r in chosen] == [{"kind": "item", "cards": list(things)}, None]
+    values = lambda rows, kind: [r.value for r in rows if r.kind == kind]  # noqa: E731
+    seen = [{"kind": "item", "cards": list(things)}, None], [list(screen.items), list(forged), [*forged, "DA_GiantSlayer"]], [{"place": 6}]
+    assert tuple(values(readings, kind) for kind in ("choice", "items", "result")) == seen
 
-    cli.save_readings(saved, [replace(r, value=99) if r.kind == "gold" else r for r in readings if r.kind != "choice"], {**meta, "version": 7})
+    # 旧版没认出选了什么、第几名，面板开着时没看装备栏，回了大厅还把别的数字当成血量
+    old = [replace(r, value=99) if r.kind == "gold" else r for r in readings
+           if r.kind not in ("choice", "result") and not (r.kind == "items" and r.value == list(forged))]
+    cli.save_readings(saved, sorted([*old, Reading(16.0, "health", [0, 5])], key=lambda r: r.t), {**meta, "version": 7})
     capsys.readouterr()
     assert cli.main([str(path)]) == 0
-    assert re.search("选装备：.*，选了 ", (said := capsys.readouterr()).out) and "只重看用得着的那几段" in said.err
+    said = capsys.readouterr()
+    assert "选装备：" in said.out and "，选了 " in said.out and "最后第 6 名" in said.out and "只重看用得着的那几段" in said.err
     again, meta = cli.load_readings(saved)
-    assert [r.value for r in again if r.kind == "choice"] == [r.value for r in chosen] and meta["version"] == VERSION
-    assert {r.value for r in again if r.kind == "gold"} == {99}
+    assert tuple(values(again, kind) for kind in ("choice", "items", "result")) == seen and meta["version"] == VERSION
+    assert values(again, "health") == [[62, 3], [-3, 6]] and set(values(again, "gold")) == {99}
 
     rows = [Reading(t, "bar", on) for t, on in ((0, True), (10, False), (20, True), (30, False), (50, True), (60, False), (62, False))]
     assert hidden([*rows[:4], Reading(35, "result", {"place": 6}), *rows[4:]], 70) == [(10, 20), (30, 35), (60, 70)]      # 出局以后不用看
+
+
+def test_what_was_true_after_the_gap_is_still_true():
+    """重看的那几段里最后看到的和原来的不一样：后面没变就没有再记过，补上原来的，不然会一直当成重看时看到的。"""
+    rows = [Reading(0, "bar", True), Reading(0, "items", ["A"]), Reading(0, "health", [50, 3]), Reading(10, "bar", False),
+            Reading(12, "health", [44, 4]), Reading(20, "bar", True), Reading(40, "items", ["C"])]
+
+    def again(items, health):
+        def frames(t0, t1):
+            while t0 < t1:
+                t0 += yield Frame(np.zeros((9, 16, 3), np.uint8), t0)
+
+        fake = SimpleNamespace(hud=None, stage=lambda f: "3-1", health=lambda f: health, result=lambda f: None, choosing=lambda f: "item",
+                               choice=lambda f, kind: Choice(kind, ("X", "Y")), items=SimpleNamespace(read=lambda hud, f: items))
+        seen = [(r.kind, r.t >= 20, r.value) for r in look_away_again(rows, fake, 60, frames) if r.t > 0 and r.kind != "bar"]
+        return [row for row in seen if row[0] != "choice"], [row for row in seen if row[0] == "choice"]
+
+    kept, chosen = again(["A", "B"], (44, 4))         # 开着时多了一件，关上时已经用掉了
+    assert kept == [("health", False, [44, 4]), ("items", False, ["A", "B"]), ("items", True, ["A"]), ("items", True, ["C"])]
+    assert chosen == [("choice", False, {"kind": "item", "cards": ["X", "Y"]}), ("choice", True, None)]
+    assert again(["A"], None)[0] == [("health", True, [44, 4]), ("items", True, ["C"])]                       # 这次没看清血量
 
 
 def test_command_line_puts_a_moved_picture_right(offline, en, screen, tmp_path, capsys):

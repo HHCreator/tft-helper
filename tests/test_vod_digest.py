@@ -55,6 +55,15 @@ def game(zh, table):
     return build(rows, zh, table, end)[0]
 
 
+def test_the_last_rank_seen_is_not_the_final_place(game, zh, table):
+    """打完了没看到第几名：写最后一眼排第几，不算进平均名次。"""
+    rows, end = played(zh, table)
+    (blind,) = build([r for r in rows if r.kind != "result"], zh, table, end + 90)
+    seen, unseen = D.digest(game, zh, label="甲"), D.digest(blind, zh, label="乙")
+    assert blind.over and D.line(seen, zh).startswith("甲：第 2，") and D.line(unseen, zh).startswith("乙：没看到名次（最后一眼排第 3），")
+    assert D.summary([seen, unseen], zh).startswith("2 局，平均第 2.00（1 局没看到名次，不算）")
+
+
 # ---- 手里有什么 ----------------------------------------------------------------
 
 

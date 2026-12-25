@@ -42,7 +42,7 @@ from tft_helper.vod.icons import (
     http_fetch,
     item_order,
 )
-from tft_helper.vod.reader import VERSION, HudReader, Names, Reading, calibrate, choose_again, scan, stale
+from tft_helper.vod.reader import VERSION, HudReader, Names, Reading, calibrate, look_away_again, scan, stale
 from tft_helper.vod.tape import READINGS, Tape, join, recorded, short_names, stem_of
 from tft_helper.vod.text import TextReader
 from tft_helper.vod.video import Video, VideoError
@@ -253,12 +253,12 @@ def recognize(session: Session, path: Path, args: argparse.Namespace) -> tuple[l
 
 
 def relook(session: Session, path: Path, readings: Sequence[Reading], meta: Mapping[str, Any], kinds: Sequence[str]) -> list[Reading]:
-    """后来只改了 kinds 这几种读数的认法：选东西的重看底部那一条不见了的那几段，别的照存下来的时间重看那几帧。"""
+    """后来只改了 kinds 这几样的认法（见 reader.ONLY）：重看底部那一条看不见的那几段，或者照存下来的时间重看那几帧。"""
     video, out = Video(path), list(readings)
     reader = session.reader(video, meta["lang"], float(meta["bar"]), Place(*meta.get("place", ())))
-    if "choice" in kinds:
-        out = choose_again(out, reader, float(meta["end"]), lambda t0, t1: Video(path, t0, t1).frames())
-    left = [k for k, r in enumerate(out) if r.kind in kinds and r.kind != "choice"]
+    if "away" in kinds:
+        out = look_away_again(out, reader, float(meta["end"]), lambda t0, t1: Video(path, t0, t1).frames())
+    left = [k for k, r in enumerate(out) if r.kind in kinds]
     for later in (0.0, NEXT_LOOK):              # 照时间取的帧可能差一点，正好还没弹出来
         wanted = {out[k].t + later: k for k in left}
         for frame in video.at(wanted):

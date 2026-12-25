@@ -22,6 +22,7 @@ from tft_helper.vod.reader import Reading
 
 BLIP = 1.6                    # 秒：只出现这么一会儿、前后又一样的读数当成认错
 COVERED = 60.0                # 秒：血量被英雄的说明盖住，最多这么久
+HEALED = 10                   # 有的海克斯会回几点血：一下多出来的比这还多，是刚才认错了
 QUIET = 60.0                  # 秒：自己的商店不见了、这么久没再出现，就是打完了。看别人、选秀没这么久，再排一局至少要两三分钟
 AFTERMATH = 15.0              # 秒：打完以后玩家列表还看得到这么久（真实录像里十几秒后离开对局）
 FAR_STAGE = 3                 # 一下跳过这么多回合以上时，要停留 LONG_ENOUGH 秒才信
@@ -34,6 +35,7 @@ COINS = 2                     # 捡钱是一枚一枚捡的：一眼里多的比
 SAME_MOMENT = 0.3             # 秒：商店变和金币变隔这么短，就是同一次买牌、搜牌
 PEEK = 60.0                   # 秒：三选一收起来看棋盘，看不了这么久；隔得更久又打开的是另一次
 TAKEN = 10.0                  # 秒：选好的装备这么久以内会出现在装备栏里
+GRADE = re.compile(r"\s*(?:I{1,3}|IV|V)?\s*\+*$")     # 海克斯名字最后说明强弱的记号：“纵深 III”“弈子配送+”
 PLANNING = 30.0               # 备战时间大约这么长
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
 SURE_AFTER = 2.0              # 秒：装备栏里没把握的图标，连着看到这么久才算
@@ -278,13 +280,14 @@ def longest(found: Sequence[Span], t0: float, t1: float) -> Any:
 
 
 def healths(readings: Sequence[Reading], end: float) -> list[Span]:
-    """血量的时间线。点开英雄看说明时，自己的血量会被盖住，说明上的两颗星还会认成 11：
-    过一会儿又变回原来那个数的，中间那几段不算。"""
+    """血量的时间线。点开英雄看说明时，自己的血量会被盖住，说明上的两颗星还会认成 11：过一会儿又变回原来那个数的，
+    中间那几段不算。盖住的时候正好掉了血，回来是比原来少一点的数：血不会一下多回来那么多，中间的也不算。"""
     out: list[Span] = []
     found = spans(readings, "health", end)
     for i, span in enumerate(found):
-        now = out[-1].value[0] if out else span.value[0]
-        if span.value[0] != now and any(s.value[0] == now for s in found[i + 1:] if s.t0 <= span.t0 + COVERED):
+        value, now = span.value[0], out[-1].value[0] if out else span.value[0]
+        soon = [s.value[0] for s in found[i + 1:] if s.t0 <= span.t0 + COVERED]
+        if value != now and any(back == now or value + HEALED < back < now for back in soon):
             out[-1] = Span(out[-1].t0, span.t1, out[-1].value)
         else:
             out.append(span)
@@ -618,10 +621,16 @@ def _goes_on(pick: AugmentPick, kind: str, cards: Sequence[str], t: float) -> bo
     return same >= (1 if kind == "augment" else min(len(pick.last), len(cards)))
 
 
-def choices(readings: Sequence[Reading], end: float) -> list[AugmentPick]:
+def choices(readings: Sequence[Reading], end: float, name: Callable[[str], str] = str) -> list[AugmentPick]:
+    """每一次三选一、选装备。
+
+    name 是 id → 名字。同一格里只差“+”“II”这些记号的是同一张，后面的记号来回认错：换牌换不出同一张的加强版。留看得最久的那种。"""
+    def same(one: Counter[str], card: str) -> bool:
+        return GRADE.sub("", name(card)) in {GRADE.sub("", name(c)) for c in one}
+
     out: list[AugmentPick] = []
     shut = True
-    slots: list[list[str]] = []
+    slots: list[list[Counter[str]]] = []          # 每一格依次是哪张：每张的几种读法各看到多久
     found = [Span(r.t, 0, r.value) for r in readings if r.kind == "choice"]
     for i, span in enumerate(found):
         t1 = found[i + 1].t0 if i + 1 < len(found) else end
@@ -629,26 +638,27 @@ def choices(readings: Sequence[Reading], end: float) -> list[AugmentPick]:
         if not value:
             shut = True
             continue
-        cards = value["cards"]
+        cards, lasts = value["cards"], t1 - span.t0
         if not out or out[-1].kind != value["kind"] or shut and not _goes_on(out[-1], value["kind"], cards, span.t0):
             slots = [[] for _ in range(max(3, len(cards)))]
             out.append(AugmentPick(value["kind"], span.t0, t1, ()))
         current, shut = out[-1], False
         if current.kind == "item":              # 装备不能换：正拖在手里的、没认出来的那件，别的时候看到过就补上
             most, less = sorted((cards, current.last), key=len, reverse=True)
-            slots = [[card] for card in dict.fromkeys([*most, *less])]
+            slots = [[Counter({card: lasts})] for card in dict.fromkeys([*most, *less])]
         elif len(cards) == len(slots):
             for slot, card in zip(slots, cards):
-                if not slot or slot[-1] != card:
-                    slot.append(card)
+                if not slot or not same(slot[-1], card):
+                    slot.append(Counter())
+                slot[-1][card] += lasts
         else:   # 有一张没认出来：能对上位置的照样更新
             for card in cards:
-                if not any(card in slot for slot in slots):
+                if not any(same(one, card) for slot in slots for one in slot):
                     empty = next((s for s in slots if not s), None)
                     if empty is not None:
-                        empty.append(card)
+                        empty.append(Counter({card: lasts}))
         current.t1 = t1
-        current.offered = tuple(tuple(s) for s in slots if s)
+        current.offered = tuple(tuple(one.most_common(1)[0][0] for one in slot) for slot in slots if slot)
     return out
 
 
@@ -675,22 +685,22 @@ def match_picks(picks: list[AugmentPick], readings: Sequence[Reading], end: floa
     return tuple(i for i in (i or next(spare, "") for i in seen) if i)
 
 
-def match_items(picks: Iterable[AugmentPick], events: Iterable[ItemEvent]) -> None:
-    """选装备选了哪件：选完以后装备栏里多出来的、面板上又有的那件。接连开了几个的，先认只有一种可能的。
+def match_items(picks: Iterable[AugmentPick], readings: Iterable[Reading]) -> None:
+    """选装备选了哪件：面板关上以后，装备栏里多出来的、面板上又有的那件。有两种可能的不猜。
 
-    光明装备在装备栏里和普通的只差一圈金边，认成普通的也算。"""
-    got, waiting = [e for e in events if e.kind == "gain"], [p for p in picks if p.kind == "item"]
-    while True:
-        for pick in waiting:
-            named = {plain: card for card in pick.last for plain in (card, re.sub(r"_?Radiant$", "", card))}
-            mine = [e for e in got if e.item in named and pick.t1 - 1 <= e.t <= pick.t1 + TAKEN]
-            if len({e.item for e in mine}) == 1:
-                pick.picked = named[mine[0].item]
-                got.remove(mine[0])
-                waiting.remove(pick)
-                break
-        else:
-            return
+    面板开着时装备栏也看得到，拿快关上时的那一眼来比：开着的时候用掉的、重铸出来的都不会弄混。只看到一眼、没把握的也算：
+    有人一拿到就拖给英雄。光明装备在装备栏里和普通的只差一圈金边，认成普通的也算。"""
+    seen = [(r.t, [i.removeprefix(UNSURE) for i in r.value]) for r in readings if r.kind == "items"]
+    mine = [p for p in picks if p.kind == "item"]
+    for pick, then in zip(mine, [*mine[1:], None]):
+        shut = pick.t1 - 1                      # 装备飞过来比面板收下去快一点
+        until = min(shut + TAKEN, then.t1 - 1 if then else math.inf)
+        before = next((items for t, items in reversed(seen) if t <= shut), [])
+        cards = {plain: card for card in pick.last for plain in (card, re.sub(r"_?Radiant$", "", card))}
+        new = {cards[i] for t, items in seen if shut < t <= until and ("" not in before or len(items) > len(before))
+               for i in Counter(items) - Counter(before) if i in cards}
+        if len(new) == 1:
+            pick.picked = new.pop()
 
 
 # ---- 拼起来 ------------------------------------------------------------------
@@ -871,7 +881,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         r = Round(span.value, t0, t1, fought=fought[k])
         current = longest(level, t0, t1)
         if current is not None:
-            before, top_level = top_level, max(top_level, current) if current <= top_level + 2 or not top_level else top_level
+            before, top_level = top_level, max(top_level, current)       # “时间跳跃”一次能升三四级
             began = at(level, t0 + STAGE_LAG)
             r.level_start = began if began is not None and before <= began <= top_level else before
         r.level = top_level or None
@@ -944,12 +954,12 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     _settle_stars(rounds)
 
     game = Game(rounds, gold=gold)
-    game.picks = choices(readings, end)
+    game.picks = choices(readings, end, snap.name)
     for pick in game.picks:      # 回合号一秒才看一次，取选到一半的时候
         middle = (pick.t0 + pick.t1) / 2
         pick.stage = next((r.stage for r in reversed(rounds) if r.t0 <= middle), rounds[0].stage)
     game.augments = match_picks(game.picks, readings, end)
-    match_items(game.picks, used)
+    match_items(game.picks, readings)
     game.copies = dict(Counter(e.unit for r in rounds for e in r.bought))
     # 血量没了以后，自己那一行还会往上跳：排第几照刚没的那一眼
     left, rank = next((s.value for s in health if s.value[0] <= 0), health[-1].value) if health else (None, None)

@@ -76,7 +76,8 @@ TEAM_STARS = Box(TEAM_X - 19, TEAM_Y0 + 9, TEAM_X + 19, TEAM_Y0 + 21, "right")  
 
 # ---- 打完了 ----
 PLACE = Box(760, 304, 1160, 356)                 # 出局时画面中间的大字“6TH PLACE”
-RESULT_TITLE = Box(240, 8, 440, 48)              # 结算页左上角的“6TH PLACE”
+RESULT_TOP = Box(140, 0, 480, 56)                # 结算页左上角：“6TH PLACE”在这里面
+RESULT_TITLE = Box(240, 8, 440, 48)              # 它平时的位置。有的录像里更小、更靠左，那时下面的头像也不在下面说的位置
 # 结算页每人一行，第几名就是第几行：头像从左往右，超过 8 个时只显示 7 个，后面写“+3”
 RESULT_X0, RESULT_PITCH, RESULT_SLOTS = 709.0, 86.3, 8
 RESULT_Y0, RESULT_ROW = 130.5, 100.7
@@ -200,14 +201,15 @@ class Hud:
             return False
         return sum(c[1] - c[0] for c in colors) >= BAR_GREEN * sum(w[1] - w[0] for w in wanted)
 
-    def team_dx(self, frame: Frame) -> float | None:
-        """右边正在显示伤害统计的话，头像那一列比 TEAM_X 往右多少；没在显示是 None。"""
+    def team_dxs(self, frame: Frame) -> list[float]:
+        """右边正在显示伤害统计的话，头像那一列比 TEAM_X 往右多少：找到几条底色就有几种可能，靠右的在前；没在显示是空的。
+
+        伤害统计展开成左右两栏时，头像左边隔着别的东西还有一条，更宽，但不是头像旁边那条。"""
         side = self.crop(frame, TEAM_SIDE).astype(np.float32)
         far = np.linalg.norm(np.median(side, axis=0) - np.asarray(TEAM_COLOR, np.float32), axis=1)
         flat = (side.std(axis=0).max(axis=1) <= TEAM_FLAT) & (far <= TEAM_CLOSE)
         ends = np.flatnonzero(np.diff(np.concatenate([[False], flat, [False]]).astype(int))).reshape(-1, 2)      # 每一段从哪列到哪列
-        start, end = max(ends.tolist(), key=lambda e: e[1] - e[0], default=(0, 0))
-        return TEAM_SIDE.x0 + end - TEAM_EDGE if TEAM_STRIPE <= end - start and end < len(flat) else None
+        return [TEAM_SIDE.x0 + end - TEAM_EDGE for start, end in reversed(ends.tolist()) if end - start >= TEAM_STRIPE and end < len(flat)]
 
     def shop_costs(self, frame: Frame) -> tuple[int | None, ...]:
         """五张卡各是几费（0 = 空格，None = 颜色对不上，比如正在翻牌）。"""

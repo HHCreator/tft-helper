@@ -75,6 +75,8 @@ def test_names_match_exactly_after_normalizing(index):
     assert index.match("珠光莲花Ⅱ").augment.id == "DA_Lotus2"
     assert index.match("珠光莲花").augment.id == "DA_Lotus"
     assert index.match("作弊码！").augment.id == "DA_Cheat"
+    # 英文名里带重音的字母，OCR 认成不带的
+    assert normalize_name("Piñata") == normalize_name("Pinata") == "pinata" and normalize_name("强袭者的链枷") == "强袭者的链枷"
     # “+”不能去掉：认知税和认知税+是两张卡
     assert index.match("认知税+").augment.id == "DA_TaxPlus"
     assert index.match("认知税").augment.id == "DA_Tax"
