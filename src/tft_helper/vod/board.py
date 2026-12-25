@@ -48,6 +48,7 @@ BOUGHT_ON_BOARD, NOT_BOUGHT_ON_BOARD = 1.7, -0.1     # 场上有的更常继续�
 LEAVE_EASIER = (0.0, -0.5, 0.0, 1.0, 3.3, 6.3, 9.3)  # 一回合换下几个：大搜之后常常一次换掉四五个，不算稀奇
 TOO_FEW, TOO_MANY = -1.5, -6.0                       # 不重复的英雄比人数少一个（带了两个同名的）；比人数还多一个
 KNOWN_EMBLEM, GUESSED_EMBLEM = -0.3, -6.5            # 新戴上一个见过的纹章；新戴上一个没见过的
+SAME_EMBLEMS = 3                                        # 同一样纹章最多几枚，再多就是羁绊栏的数字读错了
 DROP_EMBLEM = -1.5                                   # 戴着的纹章没了（英雄换下去了）
 MISSING_SURE = -12.0                                 # 看到了在场的英雄，组合里却没有：每少一个；一个不少都看到了，组合里还多出来的：每多一个
 MISREAD = -4.0                                       # 看到的英雄和羁绊栏对不上，要假设有一行读错了
@@ -338,6 +339,11 @@ def _candidates(panel: TraitPanel, table: TraitTable, size: int, owned: Collecti
         return any((len(c.units) == size if spare is None else len(c.units - sure) == spare) and (not owned_only or c.units <= owned)
                    for c in found.values())
 
+    if spare == 0 and not misread and (over := _over(panel, table, sure)) is not None:       # 都看到了，多出来的就是纹章，几枚都行
+        attempt(over, 0)
+        if exact := [c for c in found.values() if c.units == sure]:
+            return exact
+
     # 先只用买过的英雄；不行再放一个、两个没见他买过的（野怪掉的、选秀拿的、海克斯给的）
     for strangers in (0, 1, 2, 9):
         for n in range(len(worn) + 1):
@@ -356,7 +362,28 @@ def _candidates(panel: TraitPanel, table: TraitTable, size: int, owned: Collecti
     if all(spare is not None and len(c.units - sure) > spare for c in found.values()):       # 一种也没有，或者都比看到的多出人来
         for pair in combinations_with_replacement(traits, 2):
             attempt(Counter(pair), 1)
+    if spare is not None and not fits(owned_only=True):       # 只差一两个没看到时，三枚都没见过也数得出来
+        for three in combinations_with_replacement(traits, 3):
+            attempt(Counter(three), 0)
     return list(found.values())
+
+
+def _over(panel: TraitPanel, table: TraitTable, units: Collection[str]) -> Counter[str] | None:
+    """场上正好是这些英雄时，羁绊栏比他们自带的多出来几个：只能是纹章、海克斯给的。
+    多出来的是一个人独有的羁绊，或者同一样多出太多（数字读错了），说不通，是 None。"""
+    own, out = Counter(t for u in units for t in table.units[u]), Counter()
+    for row in panel.rows:
+        trait = table.alias.get(row.trait, row.trait)
+        if trait in table.loose:
+            continue
+        shown = row.count or (table.first.get(trait, 1) if row.active else 1)
+        if trait in table.starred:                                  # 数的是星级：一个人都没有时才看得出多了
+            shown = 0 if own[trait] else -(-shown // STARS)
+        if shown > own[trait]:
+            if sum(trait in x for x in table.units.values()) < 2 or shown - own[trait] > SAME_EMBLEMS:
+                return None
+            out[trait] = shown - own[trait]
+    return out
 
 
 # ---- 第二步：整局前后对照 ------------------------------------------------------

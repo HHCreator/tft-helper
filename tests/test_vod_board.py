@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 
@@ -10,9 +11,9 @@ from vod_fake import en, table, trait_panel, unit, units, zh  # noqa: F401 — z
 from tft_helper.vod.board import Clue, TraitCount, TraitPanel, TraitTable, candidates, solve_game
 
 
-def clue(board, snap, table, *, bought=(), size=None, emblems=(), known=None, stars=None, maybe=(), sure=()):
+def clue(board, snap, table, *, bought=(), size=None, emblems=(), known=None, stars=None, maybe=(), sure=(), spare=None):
     panel = trait_panel(board, snap, table, emblems=emblems, stars=stars)
-    return Clue(((panel, 1.0),), size or len(board), Counter(bought), tuple(emblems if known is None else known), tuple(maybe), tuple(sure))
+    return Clue(((panel, 1.0),), size or len(board), Counter(bought), tuple(emblems if known is None else known), tuple(maybe), tuple(sure), spare)
 
 
 def test_table_knows_the_special_traits(zh, table):
@@ -211,3 +212,36 @@ def test_a_seen_face_helps_the_rounds_around_it(zh, table):
     rest = [u for u in board if u != unit("Zac")]
     out = solve_game([clue(board, zh, table, bought=rest), clue(board, zh, table, sure=units("Zac")), clue(board, zh, table)], table)
     assert all(unit("Zac") in guess.units and unit("Taric") not in guess.units for guess in out)
+
+
+def test_three_emblems_when_everyone_was_seen(zh, table):
+    """伤害统计里一个不少都看到了：羁绊栏里多出来的三样都是没见过的纹章，不添人，也不算和羁绊栏对不上。"""
+    board, extra = units("Olaf Taric Nasus Sett"), []
+    for trait in sorted({t for x in table.units.values() for t in x} - {t for u in board for t in table.units[u]} - table.loose - table.starred):
+        if sum(trait in x for x in table.units.values()) > 1 and len(extra) < 3:
+            shown = {row.trait for row in trait_panel(board, zh, table, emblems=[*extra, trait]).rows}
+            extra += [trait] if shown >= {*extra, trait} else []                              # 一页只有 9 行，挑看得见的
+    extra = tuple(extra)
+    whole = clue(board, zh, table, emblems=extra, known=(), sure=board, spare=0)
+    later = clue(board, zh, table, emblems=extra, known=())                                   # 后面一回合没看到伤害统计
+    for out in solve_game([whole, later, whole], table):
+        assert out.units == tuple(sorted(board, key=lambda u: (-table.cost[u], u))) and len(extra) == 3 and out.emblems == extra and out.agrees
+    parts = [clue(board, zh, table, bought=board, emblems=extra, known=(), sure=[u for u in board if u != gone], spare=1) for gone in board]     # 每回合漏看一个
+    assert all(set(out.units) == set(board) and out.agrees for out in solve_game(parts, table))
+
+
+def test_a_trait_only_one_champion_has_is_not_an_emblem(zh, table):
+    """羁绊栏里有一个英雄独有的羁绊，伤害统计却没有他：说不通，照看到的写，标成对不上。"""
+    alone = next(u for u, traits in sorted(table.units.items()) if any(sum(t in x for x in table.units.values()) == 1 for t in traits) and table.cost[u] < 5)
+    board = [u for u in units("Olaf Taric Nasus Sett Kennen") if u != alone]
+    out = solve_game([clue([*board, alone], zh, table, sure=board, size=len(board), spare=0)], table)[0]
+    assert set(out.units) == set(board) and not out.agrees
+
+
+def test_a_misread_number_is_not_ten_emblems(zh, table):
+    """羁绊栏的 3 读成了 13：不是多了十枚纹章，照看到的英雄写，标成对不上。"""
+    board = units("Olaf Taric Nasus Sett Kennen")
+    panel = trait_panel(board, zh, table)
+    wrong = replace(panel, rows=tuple(replace(row, count=13) if row.trait == "DA_Juggernaut19" else row for row in panel.rows))
+    out = solve_game([Clue(((wrong, 1.0),), len(board), sure=tuple(board), spare=0)], table)[0]
+    assert set(out.units) == set(board) and not out.emblems and not out.agrees
