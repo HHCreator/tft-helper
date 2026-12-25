@@ -63,6 +63,18 @@ def test_learning_finds_what_the_choices_follow():
     assert first.startswith("  3-5（40 局）只看装备 ") and first.endswith("，选路 50%，随便猜 10%") and second.startswith("    合起来时的分量：")
 
 
+def test_the_drafted_weights_are_scored_on_every_route():
+    """定死的分量：场上的人、装备都指着他走的那条就算猜中，都指着别的几条就没猜中；热门、平时名次不算分。"""
+    def one(on: float, items: float, hot: float) -> C.Choice:
+        mine = tuple({"场上的人": on, "装备": items, "热门": hot}.get(name, 0.0) for name in C.FACTORS)
+        other = tuple({"场上的人": 2.0, "装备": 1.0, "热门": -3.0}.get(name, 0.0) for name in C.FACTORS)
+        return C.Choice((mine, *[other] * 4, *[(0.0,) * len(C.FACTORS)] * 5))
+
+    for stage in C.DRAFT:
+        assert C.drafted(stage, one(5, 2, -9)) == 1 and C.drafted(stage, one(1, 0, 0)) == 0
+        assert C.drafted(stage, one(2, 1, -3)) == pytest.approx(3 / 5) and set(C.DRAFT[stage]) <= set(C.FACTORS)
+
+
 def test_the_summary_compares_each_clue_with_the_planner(zh, table, planner):
     """只算现在这个版本的、定下来以前的；场上的人用上回合的，海克斯是这回合开头就选了的。"""
     rows, end = played(zh, table)
@@ -71,4 +83,4 @@ def test_the_summary_compares_each_clue_with_the_planner(zh, table, planner):
     assert d.settled == "4-2" and at["4-2"]["场上的人"] == 1 and at["5-1"]["场上的人"] == 6      # 4-2 那回合才换上来的，开始时还是原来那几个
     said = S._guessed([d] * 10 + [replace(d, old="2026-12-10")])
     assert said[0].startswith("他最后走的那条，早早就排得进前 3 吗") and [line[:9] for line in said[1::2]] == ["  3-2（10 ", "  3-5（10 ", "  4-2（10 "]
-    assert "选路 " in said[1] and S._guessed([d] * 5) == [] and said[1] in S.summary([d] * 10, zh, planner)
+    assert "，选路 " in said[1] and "，新选路 " in said[1] and S._guessed([d] * 5) == [] and said[1] in S.summary([d] * 10, zh, planner)

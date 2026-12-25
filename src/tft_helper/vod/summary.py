@@ -13,7 +13,7 @@ from typing import Callable, Iterable, Sequence
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import LOCK, START, Planner, round_text
-from tft_helper.vod.choice import SHOWN_ROUTES, Lead, said, study
+from tft_helper.vod.choice import DRAFT, SHOWN_ROUTES, Lead, drafted, said, study
 from tft_helper.vod.digest import PICKS, POINTS, Digest, hand_text
 from tft_helper.vod.game import position, same_line, stage_at, stage_key
 from tft_helper.vod.nudge import SORTS, followed, sorts
@@ -25,6 +25,8 @@ DOWN = 5                      # 一回合搜这么多次以上算大搜
 MIN_SPLIT = 8                 # 至少这么多局才按血量分成两半比名次；至少选过这么多次才看爱选哪一类海克斯
 MIDGAME = "4-2"               # 每位选手一行时，写到这回合手里有什么
 LEVELS = (6, 7, 8, 9)         # 每局一行的表里，写哪回合升到这几级
+FRAMES = (("3-1", "3-1 以前"), ("3-7", "3-2 到 3-7"))      # 定下来得早不早分三段，剩下的是 LATE
+LATE = "4-1 以后"
 
 
 def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None = None, *, most: int = 30) -> str:
@@ -67,7 +69,7 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
             lines.append(f"  还有 {len(other) - most} 局没列")
 
     lines += _players(digests, snap) + _usual(digests) + _spent(digests) + _health(digests)
-    lines += _timing(digests, snap, planner) + _carried(digests, snap) + _leads(digests) + _guessed(digests) + followed(digests, snap) + _worn(digests)
+    lines += _timing(digests, snap, planner) + _framed(digests, snap) + _carried(digests, snap) + _leads(digests) + _guessed(digests) + followed(digests, snap) + _worn(digests)
     groups: dict[str, list[Digest]] = {}
     for d in digests:
         groups.setdefault(d.comp, []).append(d)
@@ -219,6 +221,20 @@ def _carried(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
     return [f"定下来那回合，主 C 手里（中位数）：{said}"] if said else []
 
 
+def _framed(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
+    """主 C 几费、哪回合定下来，最后各平均第几：四费的早早搭好架子，是不是真的比到了 4-1 才换好。"""
+    seen: dict[int, dict[str, list[int]]] = {}
+    for d in digests:
+        if d.settled and d.carry and d.place:
+            now = position(d.settled)
+            when = next((word for last, word in FRAMES if now <= position(last)), LATE)
+            seen.setdefault(snap.unit_cost(d.carry[0]), {}).setdefault(when, []).append(d.place)
+    order = [word for _, word in FRAMES] + [LATE]
+    said = "；".join(f"{cost} 费 " + "、".join(f"{word} {len(got[word])} 局第 {mean(got[word]):.2f}" for word in order if word in got)
+                    for cost, got in sorted(seen.items()))
+    return [f"主 C 几费、哪回合定下来，最后平均第几：{said}"] if said else []
+
+
 def _leads(digests: Sequence[Digest]) -> list[str]:
     """定下来以前，只看装备、只看关键牌，最后走的那条有多大机会排进前几条：比碰运气大得多的，才像是跟着它定的。"""
     seen: dict[str, dict[str, list[Lead]]] = {}
@@ -242,8 +258,10 @@ def _guessed(digests: Sequence[Digest]) -> list[str]:
         found = [(d.player, p) for d in digests if not d.old and d.settled and position(stage) <= position(d.settled) for p in d.points if p.stage == stage and p.choice]
         report = study([p.choice for _, p in found], [player for player, _ in found])
         if report:
-            out += said(stage, report, 选路=mean(p.listed for _, p in found))
-    return [f"他最后走的那条，早早就排得进前 {SHOWN_ROUTES} 吗（定下来以前；合起来的那个每次拿别的选手学、猜这一位）：", *out] if out else []
+            new = {"新选路": mean(drafted(stage, p.choice) for _, p in found)} if stage in DRAFT else {}
+            out += said(stage, report, 选路=mean(p.listed for _, p in found), **new)
+    return [f"他最后走的那条，早早就排得进前 {SHOWN_ROUTES} 吗（定下来以前；合起来的那个每次拿别的选手学、猜这一位；"
+            "新选路的分量是照 2026-12-25 以前认的 57 局定的，只有拿以后的录像比才算数）：", *out] if out else []
 
 
 def _worn(digests: Sequence[Digest]) -> list[str]:

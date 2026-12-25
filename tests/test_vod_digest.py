@@ -205,6 +205,7 @@ def test_summary_compares_health_and_timing_with_the_place(zh, table, planner):
     assert "定下来的回合和选路里这类阵容该定的回合比：早 4 局（平均第 1.50）、正好 4 局（平均第 5.50）" in said
     assert d.carry == (units("Jhin")[0], 0, 1) and "，4-2 起就在走（那回合 烬 从 0 张到 1 张）" in D.line(d, zh)     # 要追两星的是烬
     assert "定下来那回合，主 C 手里（中位数）：4 费 0 张到 1 张（8 局）" in said and D.to_dict(d, zh)["carry"] == ["烬", 0, 1]
+    assert "主 C 几费、哪回合定下来，最后平均第几：4 费 3-2 到 3-7 4 局第 1.50、4-1 以后 4 局第 5.50" in said
     assert "血量和名次" not in S.summary(healthy, zh, planner) and "该定的回合" not in S.summary(hurt, zh)
 
 

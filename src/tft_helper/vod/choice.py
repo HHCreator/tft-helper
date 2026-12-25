@@ -25,6 +25,11 @@ SHOWN_ROUTES = 3              # 前几条里有它就算猜中；和选路列几
 EVEN = 0.1                    # 装备用得上几件、关键牌凑齐几成，差这么点的算一样
 FACTORS = ("装备", "关键牌", "场上的人", "海克斯和纹章", "解锁了", "平时名次", "热门")
 ALONE = FACTORS[:4] + FACTORS[5:]     # 能单独拿来猜的：解锁了的一大堆，单看它猜不出来
+DRAFT = {                     # 新选路每样占多少分量，2026-12-25 照头 57 局定死：以后的新录像只拿来给它打分，打过分的不能再拿来改它
+    "3-2": {"装备": 0.6, "场上的人": 0.5, "海克斯和纹章": 0.3, "解锁了": 0.2},
+    "3-5": {"装备": 0.6, "场上的人": 0.8, "海克斯和纹章": 0.4, "解锁了": 0.4},
+    "4-2": {"装备": 0.6, "场上的人": 0.8, "海克斯和纹章": 0.2, "解锁了": 1.0, "关键牌": 0.4},
+}
 RIDGE = 1.0                   # 局数不多，分量往 0 收一点，免得把凑巧当规律
 MIN_GAMES = 10                # 至少这么多局才学分量
 
@@ -135,6 +140,13 @@ def spread(tables: Sequence[np.ndarray]) -> np.ndarray:
     """每列在一次选择里平均起伏多大（标准差）。大家都一样的列是 1。"""
     out = np.sqrt(np.mean([x.var(axis=0) for x in tables], axis=0))
     return np.where(out > 1e-9, out, 1.0)
+
+
+def drafted(stage: str, found: Choice) -> float:
+    """新选路猜中没有：每样先除以这一次所有路之间的起伏，再照 DRAFT 加起来，他最后走的那条排进前几条的机会。"""
+    x = np.array(found.rows)
+    scores = x / spread([x]) @ np.array([DRAFT[stage].get(name, 0.0) for name in FACTORS])
+    return _hit(*_place(scores.tolist(), float(scores[0]), 1e-9))
 
 
 @dataclass(frozen=True)
