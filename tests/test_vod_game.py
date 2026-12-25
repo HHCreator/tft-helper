@@ -474,6 +474,12 @@ def test_health_covered_by_a_champion_panel():
     for t, hp in [(0, 60), (50, 1), (60, 45), (110, 1), (118, 30), (170, 15), (230, 1), (300, 9), (302, 1)]:
         log(t, health=[hp, 4])
     assert [*dict.fromkeys(s.value[0] for s in healths(log.rows, 345))] == [60, 45, 30, 15, 1]
+    # 只剩 8 血，8 时不时认成 1，1 看到得还更久：都是 8，一掉到一位数就先认成 1 的那几秒也是
+    log = Log()
+    for t, hp in [(0, 40), (60, 15), (100, 1), (120, 8), (122, 1), (180, 8), (183, 1), (240, 0)]:
+        log(t, health=[hp, 3])
+    assert [(s.t0, s.value[0]) for s in healths(log.rows, 245) if s.value[0] != 8] == [(0, 40), (60, 15), (240, 0)]
+    assert next(s.t0 for s in healths(log.rows, 245) if s.value[0] == 8) == 100
     assert [s.value[0] for s in healths(Log()(0, health=[60, 5])(300, health=[40, 5])(500, health=[55, 5])(700, health=[50, 5]).rows, 900)] == [60, 40, 55, 50]     # 真的回了 15 点
 
 

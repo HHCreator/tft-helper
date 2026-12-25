@@ -295,7 +295,7 @@ def healths(readings: Sequence[Reading], end: float) -> list[Span]:
     """血量的时间线。点开英雄看说明时，自己的血量会被盖住，说明上的两颗星还会认成 11：过一会儿又变回原来那个数的，
     中间那几段不算。盖住的时候正好掉了血，回来是比原来少一点的数：血不会一下多回来那么多，中间的也不算。"""
     out: list[Span] = []
-    found = spans(readings, "health", end)
+    found = _last_digit(spans(readings, "health", end))
     real = _downhill(found)
     for i, span in enumerate(found):
         value, now = span.value[0], out[-1].value[0] if out else span.value[0]
@@ -305,6 +305,18 @@ def healths(readings: Sequence[Reading], end: float) -> list[Span]:
         elif out:
             out[-1] = Span(out[-1].t0, span.t1, out[-1].value)
     return out
+
+
+def _last_digit(found: Sequence[Span]) -> list[Span]:
+    """只剩一位数的血时，那个数时不时会认成 1。这时候再输一次就出局了，不会真的又掉到 1：
+    最后一次看到两位数以后，2 到 9 里有哪个看到过两次以上，或者比 1 看到得久，那些 1 就都是它。"""
+    start = max((i + 1 for i, s in enumerate(found) if s.value[0] > max(STROKES)), default=0)
+    times: Counter[int] = Counter(s.value[0] for s in found[start:] if 0 < s.value[0] < 10)
+    long = {hp: sum(s.seconds for s in found[start:] if s.value[0] == hp) for hp in times}
+    digit = max((hp for hp in times if hp > 1), key=lambda hp: (times[hp], long[hp]), default=None)
+    if digit is None or 1 not in times or (times[digit] < 2 and long[digit] <= long[1]):
+        return list(found)
+    return [Span(s.t0, s.t1, [digit, *s.value[1:]]) if i >= start and s.value[0] == 1 else s for i, s in enumerate(found)]
 
 
 def _downhill(found: Sequence[Span]) -> set[int]:
