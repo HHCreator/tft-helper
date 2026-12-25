@@ -371,6 +371,20 @@ def test_the_size_is_measured_again_when_the_page_has_settled(en, reader, screen
     assert seen(0.8, 0.668) == list(board) and abs(fresh._size - 0.668) < 0.002
 
 
+def test_a_page_measured_a_little_off_is_measured_again(en, reader, screen):
+    """大小只偏一点，头像都认得出，越往下的几行星星和装备却对不上：每看一眼都再量准一点。"""
+    fresh = HudReader(reader.names, reader.text, reader.hud, units=reader.units, worn=reader.worn)
+    board, worn = units("Thresh Jhin Mel Galio KSante Nasus Lucian Olaf"), (("DA_InfinityEdge", "DA_LastWhisper", "DA_Deathblade"), ("DA_SunfireCape",))
+    frame = Frame(Painter(en, page=0.75)(replace(screen, away="result", place=7, final=board, worn=worn, stars=(2,) * 8)), 1)
+    fresh._size, fresh._paged = 0.7535, 0.5
+    blurred = fresh.hud.zoomed(fresh._size)
+    y = H.RESULT_Y0 + 6 * H.RESULT_ROW
+    assert [fresh.units.match(blurred, frame, x, y) for x in R.RESULT_XS[:8]] == list(board)       # 头像都认得出，所以以前不再量了
+    seen = fresh.result(frame)
+    assert abs(fresh._size - 0.75) < 0.001 and (seen["units"], seen["stars"]) == (list(board), [2] * 8)
+    assert seen["items"][:2] == [list(w) for w in worn]
+
+
 def test_an_empty_slot_is_not_a_champion(en, reader, screen):
     """空格子透出后面的草地，颜色起伏很小，也会凑巧像某个英雄：起伏太小的不认。"""
     board = units("Thresh Jhin Mel Galio")

@@ -568,6 +568,24 @@ def test_a_team_of_someone_else_is_not_mine(zh, table):
     assert unit("Jhin") in third.fought and not third.board.agrees                    # 多半是自己的，只有一个对不上：留着，标出来
 
 
+def test_the_second_page_of_traits_is_not_the_board(zh, table):
+    """羁绊多于 9 个时可以翻到第二页，只剩最后几行：不拿来推棋盘，也不拿来判断伤害统计是谁的。"""
+    board = "Jhin Mel Galio Nasus Lucian Olaf Taric Zac Annie"
+    first, second = (trait_panel(units(board), zh, table, page=page) for page in (1, 2))
+    assert first.hidden and 0 < len(second.rows) <= 9 and not {r.trait for r in first.rows} & {r.trait for r in second.rows}
+    turned = {"rows": [[r.trait, r.count, r.active] for r in second.rows], "hidden": 0, "missing": 0}
+    log = Log(zh, table)(0, stage="5-1", bar=True, level=9).board(5, board).team(37, board)
+    log(40, stage="5-2", units=[9, 9])(45, traits=turned).team(77, board)                                   # 翻了一整回合，看到了伤害统计
+    log(80, stage="5-3", units=[9, 9])                                                                      # 又一回合，没看到
+    log(120, stage="5-5", units=[9, 9]).board(150, board)(156, traits=turned)(160, stage="5-6", units=[9, 9])
+    (game,) = build(log.rows, zh, table, 200.0)
+    assert [set(r.board.units) if r.board else None for r in game.rounds] == [set(units(board))] * 2 + [None, set(units(board)), None]
+    assert set(game.rounds[1].fought) == set(units(board)) and not any(r.turn or r.entered for r in game.rounds)
+    few = {"rows": [[r.trait, r.count, r.active] for r in trait_panel(units("Olaf"), zh, table).rows], "hidden": 0, "missing": 0}
+    (early,) = build(Log(zh, table)(0, stage="1-2", bar=True, level=3, units=[1, 3], traits=few)(20, stage="1-3").rows, zh, table, 40.0)
+    assert early.rounds[0].board.units == units("Olaf")                                                     # 人少的时候本来就没几行
+
+
 def test_stars_are_read_when_seen_and_guessed_otherwise(zh, table):
     """打的时候看到几星就是几星；没看到的回合，按以前看到的和买过几张估，取大的。"""
     log = Log(zh, table)(0, stage="3-1", bar=True, level=5).shop(1, "Nasus Nasus Nasus Olaf Sett", 40).board(3, "Olaf Taric Nasus Sett Kennen")
@@ -732,11 +750,11 @@ def test_trait_numbers_that_flicker_are_put_together(zh, table):
     before, after = "Olaf Taric Nasus Sett", "Olaf Taric Nasus Galio"
     found = [Span(0, 10, value(before))]
     found += [Span(t, t + 2, value(after, unread=t // 2 % 2)) for t in range(10, 30, 2)]
-    (late, share), = _panels(found, 0, 30)
+    (late, share), = _panels(found, 0, 30, 4, table)
     assert late == trait_panel(units(after), zh, table) and share > 0.9
 
     found = [Span(0, 20, value(before)), Span(20, 30, value(after))]
-    assert [panel for panel, _ in _panels(found, 0, 30)] == [trait_panel(units(n), zh, table) for n in (after, before)]
+    assert [panel for panel, _ in _panels(found, 0, 30, 4, table)] == [trait_panel(units(n), zh, table) for n in (after, before)]
 
 
 def test_unreadable_rounds_are_kept_but_marked(zh, table):

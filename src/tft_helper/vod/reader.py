@@ -88,11 +88,11 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 11                  # 认法变了就加一：以前认过的录像可以用 --again 重认
+VERSION = 12                  # 认法变了就加一：以前认过的录像可以用 --again 重认
 # 这一版只改了哪些的认法：旧读数只重看用得着的那几段，不用全部重认。
 # team 是伤害统计里几星，照存下来的时间重看那几帧；away 是底部那一条看不见时看的那些（AWAY_KINDS），重看那几段；
 # result 是结算页上的头像，重看每一局打完以后的那一段
-ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",), 11: ("result",)}
+ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",), 11: ("result",), 12: ("result",)}
 AWAY_KINDS = ("choice", "items", "health", "result")
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 RESULT_XS = tuple(RESULT_X0 + k * RESULT_PITCH for k in range(RESULT_SLOTS))      # 结算页上一行头像的中心
@@ -281,6 +281,9 @@ class HudReader:
                 self._size, known = size, True
             else:
                 self._try_at, self._wait = frame.t + self._wait, 2 * self._wait
+        elif known:
+            # 页面滑进来的时候量的，偏得少时头像照样认得出，下面几行的星星和装备却对不上了：每看一眼都再量准一点
+            self._size = self._exact(frame, self._size, spots)
         return self.hud.zoomed(self._size) if known else None
 
     def _exact(self, frame: Frame, size: float, spots: Sequence[tuple[float, float]]) -> float:

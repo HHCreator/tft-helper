@@ -76,8 +76,8 @@ def item(name: str) -> str:
 
 
 def trait_panel(board: Sequence[str], snap: Snapshot, table: TraitTable, *, emblems: Sequence[str] = (),
-                stars: dict[str, int] | None = None) -> TraitPanel:
-    """这套棋盘在游戏里会显示成什么羁绊栏：激活的在前（档位高的先），没激活的按差多少排，最多 9 行。"""
+                stars: dict[str, int] | None = None, page: int = 1) -> TraitPanel:
+    """这套棋盘在游戏里会显示成什么羁绊栏：激活的在前（档位高的先），没激活的按差多少排，一页最多 9 行。"""
     count = Counter(t for u in set(board) for t in table.units[u])
     count.update(emblems)
     rows = []
@@ -90,7 +90,7 @@ def trait_panel(board: Sequence[str], snap: Snapshot, table: TraitTable, *, embl
         order = (0, -level) if active else (1, -n / points[0])
         rows.append((order, snap.name(trait), TraitCount(trait, n, active)))
     rows.sort(key=lambda r: r[:2])
-    return TraitPanel(tuple(r[2] for r in rows[:H.TRAIT_ROWS]), max(0, len(rows) - H.TRAIT_ROWS))
+    return TraitPanel(tuple(r[2] for r in rows[(page - 1) * H.TRAIT_ROWS:page * H.TRAIT_ROWS]), max(0, len(rows) - H.TRAIT_ROWS) if page == 1 else 0)
 
 
 # ---- 图标 --------------------------------------------------------------------

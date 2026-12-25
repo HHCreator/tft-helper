@@ -17,6 +17,7 @@ from typing import Any, Callable, Collection, Iterable, Sequence
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod.board import BoardGuess, Clue, TraitCount, TraitPanel, TraitTable, solve_game
+from tft_helper.vod.hud import TEAM_ROWS
 from tft_helper.vod.icons import UNSURE
 from tft_helper.vod.reader import Reading, clearness
 
@@ -44,6 +45,7 @@ WON = 1.0                     # 秒：伤害统计弹出来的前后这么久里
 MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就不拿来推棋盘
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
 MIN_FOREIGN = 4               # 伤害统计里至少认出这么多个英雄，才看是不是别人的
+MIN_PAGED = 5                 # 场上至少这么多人，羁绊才可能多到要翻页
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
 COMP_LIKENESS = 0.5
 CARRY_COUNTS = 0.3            # 装备、伤害都在它的主 C、主坦身上时，像的程度多算这么多
@@ -721,10 +723,20 @@ def _panel(value: dict[str, Any]) -> TraitPanel:
     return TraitPanel(tuple(TraitCount(t, c, bool(a)) for t, c, a in value["rows"]), int(value["hidden"]), int(value["missing"]))
 
 
-def _panels(found: Sequence[Span], t0: float, t1: float) -> tuple[tuple[TraitPanel, float], ...]:
-    """这回合最像“打的时候那一套”的羁绊栏：越靠后、停留越久的越可信，最多给两份。有完整的就不用缺行的。"""
+def _second_page(value: dict[str, Any], crew: int, table: TraitTable) -> bool:
+    """羁绊超过 9 个时可以翻到第二页，只看得到最后那几行：人数加起来还没有场上的人（crew 个）多。
+
+    拿 19.2b 的阵容凑了两万套：第一页加起来都比场上的人多，第二页 99.9% 不比场上的人多。"""
+    if crew < MIN_PAGED or value["hidden"]:
+        return False
+    return 2 * value["missing"] + sum(n or (table.first.get(trait, 1) if active else 1) for trait, n, active in value["rows"]) <= crew
+
+
+def _panels(found: Sequence[Span], t0: float, t1: float, crew: int, table: TraitTable) -> tuple[tuple[TraitPanel, float], ...]:
+    """这回合最像“打的时候那一套”的羁绊栏：越靠后、停留越久的越可信，最多给两份。有完整的就不用缺行的，翻到第二页的不用。"""
     total: dict[TraitPanel, float] = {}
     middle = t0 + 0.4 * (t1 - t0)
+    found = [s for s in found if s.t0 < t1 and s.t1 > t0 and not _second_page(s.value, crew, table)]
     for whole_only in (True, False):
         for span in found:
             if span.value["missing"] > (0 if whole_only else MAX_MISSING):
@@ -898,10 +910,11 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     top_level = extra = 0          # extra：人口比等级多几个（海克斯、金铲铲冠冕给的）
     for k, span in enumerate(timeline):
         t0, t1 = span.t0, timeline[k + 1].t0 if k + 1 < len(timeline) else end
-        panels = () if carousel(span.value) else _panels(traits, t0, t1)            # 选秀那回合不打，棋盘没动过
+        current, shown = longest(level, t0, t1), head_count(readings, t0, t1)
+        # 选秀那回合不打，棋盘没动过
+        panels = () if carousel(span.value) else _panels(traits, t0, t1, shown[0] if shown else current or 0, table)
         own = [x for x in after_fight[k] if not panels or any(is_mine(x, panel, table) for panel, _ in panels)]
         r = Round(span.value, t0, t1, fought=fighters(own, table.units), panel=panels[0][0] if panels else None)
-        current = longest(level, t0, t1)
         if current is not None:
             before, top_level = top_level, max(top_level, current)       # “时间跳跃”一次能升三四级
             began = at(level, t0 + STAGE_LAG)
@@ -933,7 +946,6 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
             if item in emblems and not worn[emblems[item]]:
                 worn[emblems[item]] += 1
 
-        shown = head_count(readings, t0, t1)
         count = 0              # 没看到就当满员
         if shown:
             count, cap, when = shown
@@ -957,7 +969,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
 
     previous: BoardGuess | None = None
     for r, guess, count in zip(rounds, solve_game(clues, table), counted):
-        if guess is None and r.fought and len(r.fought) >= (r.size or 0):       # 没有羁绊栏，但是打完时一个不少都看到了
+        if guess is None and r.fought and len(r.fought) >= min(r.size or 0, TEAM_ROWS):       # 没有羁绊栏，但是打完时能显示的都看到了
             seen_all = tuple(sorted(r.fought, key=lambda u: -table.cost[u]))
             guess = BoardGuess(seen_all, dict.fromkeys(seen_all, 1.0), seen=seen_all)
         r.board = guess
