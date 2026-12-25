@@ -279,7 +279,7 @@ def test_what_the_result_page_did_not_show_comes_from_the_record(zh, table):
     assert truth.text(checks).startswith("名次 0/1 英雄 2/2 ") and "名次 没看到，其实是 4" in truth.text(checks) and "装备" not in truth.text(checks)
     truth.fill(game, real, zh)
     assert (game.place, game.over, game.final, game.carriers) == (4, True, (jhin, mel), (jhin,))
-    assert game.final_items == (EDGE, SWORD, SWORD) and game.final_stars == {mel: 1, jhin: 2}
+    assert game.final_board == ((jhin, 2, (f"{EDGE}Radiant", SWORD, SWORD)), (jhin, 1, ()), (mel, 1, ())) and game.final_items == (EDGE, SWORD, SWORD)
     said = D.text(replace(D.digest(game, zh), checks=checks), zh)
     assert "没看到最后第几名" not in said and f"  记录里最后的棋盘 烬 2 星（{zh.name(f'{EDGE}Radiant')}、" in said
 
@@ -366,6 +366,59 @@ def test_big_changes_are_compared_with_ordinary_rounds(game, zh):
     assert "  和没有大变阵的 4 回合比：升级 100% 比 25%，刚选完海克斯 0% 比 0%，刚得到装备 50% 比 50%" in said
     assert "定下来的那回合（1 局）：升级 1 局" in said
     assert D.to_dict(d, zh)["calm"] == [["升级"], ["刚得到装备"], ["刚得到装备"], []]
+
+
+def test_playing_around_after_winning_is_not_a_change(zh, table):
+    """赢定以后把棋盘拆了乱摆：最后的阵容、从哪回合定下来照乱摆以前的算，乱摆的几回合不算变阵。"""
+    rows, end = played(zh, table)
+    joke = Log(zh, table)
+    for i, stage in enumerate(("5-2", "5-3")):
+        joke(end + 40 * i, bar=True, stage=stage, health=[40, 1]).board(end + 40 * i + 5, "Olaf Taric Nasus Sett Kennen")
+    joke(end + 77, bar=False)(end + 79, result={"place": 1})
+    (game,) = build([r for r in rows if r.kind != "result" and r.t < end - 4] + joke.rows, zh, table, end + 80)
+    d = D.digest(game, zh)
+    assert (d.comp, d.settled, d.until, d.last, d.size) == (THRESH, "4-2", "5-1", "5-3", 6)
+    assert [t.stage for t in d.turns] == ["4-2"] and d.fields[-1][0] == "5-1" and game.rounds[-2].turn
+    assert D.line(d, zh).startswith("：第 1，到 5-3，最后是 古典乐 锤石（5-1 的棋盘，后面的什么阵容都不像，6 个里对上 6 个），4-2 起就在走")
+
+
+def test_big_changes_say_what_they_turned_into(zh, table):
+    """换成别的路、还是原来那条路、还没成型各几次；换完就是最后那条路的有几次。"""
+    move = lambda before, after, on, stayed: D.Turn(  # noqa: E731
+        "3-2", 6, 10, 80, before, after, tuple(units(on)), (), None, (), (), (), stayed=stayed)
+    rows, end = played(zh, table)
+    d = replace(D.digest(build(rows, zh, table, end)[0], zh), comp=THRESH, moves=(
+        move("", ASHE, "Ashe Annie Lulu", 2), move(ASHE, THRESH, "Thresh Jhin Nasus Galio", 3), move(THRESH, THRESH, "Mel Galio Lulu", 5)))
+    assert S._changed([d], zh) == ("  换成别的路 1 次，还是原来那条路 1 次，换之前或者换完还没成型 1 次；换完就是最后那条路的 2 次。中位上 3 个、留下 3 个")
+    assert D.to_dict(d, zh)["turns"][1]["stayed"] == 3
+    turn = next(t for t in D.digest(build(rows, zh, table, end)[0], zh).moves if t.stage == "4-2")
+    assert (len(turn.entered), turn.stayed) == (5, 1)                      # 上了五个，只留下内瑟斯
+
+
+def test_how_strong_the_final_comps_are_compared_with_everyone(game, zh, planner):
+    """最后的阵容在榜单上是哪一档、几级大搜的，和所有人比；旧版本的录像不算。"""
+    comps = [replace(c, tier=tier, share=share) for c, tier, share in zip(zh.comps, "ASSAD", (0.1, 0.1, 0.2, 0.4, 0.2))]
+    snap = replace(zh, comps=comps)
+    d = D.digest(game, zh, planner)
+    assert d.comp == THRESH == comps[0].id
+    found = [d, replace(d, comp=comps[1].id, place=5), replace(d, comp=comps[3].id, place=None), replace(d, comp=comps[2].id, old="2026-12-10")]
+    tiers, levels = S._strength(found, snap, planner)
+    assert tiers == "最后的阵容在榜单上是哪一档（3 局）：S 1 局（33%，所有人里 30%；平均第 5.00）、A 2 局（67%，所有人里 50%；平均第 2.00）"
+    assert levels.startswith("  几级大搜：") and "8 级 1 局（33%" in levels
+    assert S._strength(found[3:], snap, planner) == [] and len(S._strength(found, snap, None)) == 1
+
+
+def test_early_items_end_up_on_the_carry_or_not(game, zh, planner):
+    """定阵点上已经合好的装备，最后在主 C 身上的、在别人身上的各几成；和最后场上所有的装备比。"""
+    d = D.digest(game, zh, planner)
+    carry, nasus = d.carry[0], units("Nasus")[0]
+    at = {p.stage: p for p in d.points}
+    points = tuple(replace(p, stock=replace(p.stock, built=built)) for p, built in (
+        (at["3-2"], (EDGE, VEST)), (at["4-2"], (EDGE, EDGE, VEST, SWORD))))
+    d = replace(d, points=points, final=((carry, 2, (EDGE, GLOVES)), (nasus, 2, (VEST, EDGE))))
+    assert S._worn([d]) == ["已经合好的装备最后在谁身上（1 局）：3-2 的 2 件里主 C 50%、别人 50%；4-2 的 4 件里主 C 25%、别人 50%；"
+                            "最后场上所有的装备有 50% 在主 C 身上"]
+    assert S._worn([replace(d, final=((nasus, 2, (VEST,)),))]) == [] == S._worn([replace(d, carry=None)])      # 没看到主 C 带了什么
 
 
 def test_a_change_made_to_unlock_someone(zh, table, planner):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import re
 from types import SimpleNamespace
@@ -28,6 +29,7 @@ from vod_fake import (  # noqa: F401 — zh / en / table 是 fixture
 from tft_helper.vision.ocr import OcrUnavailable
 from tft_helper.vod import cli
 from tft_helper.vod import hud as H
+from tft_helper.vod import reader as R
 from tft_helper.vod.align import Ruler
 from tft_helper.vod.board import TraitPanel
 from tft_helper.vod.debug import GREEN, annotate, describe, values
@@ -355,9 +357,33 @@ def test_a_page_without_faces_is_not_searched_again_and_again(en, reader, screen
     tries, score = [], fresh.units.score
     monkeypatch.setattr(fresh.units, "score", lambda hud, frame, spots: tries.append(frame.t) or score(hud, frame, spots))
     page = lambda t, image=blank: fresh.result(Frame(image, t))  # noqa: E731
-    assert [page(t) for t in (0, 1, 2, 3, 5, 6, 13, 14)] == [{"place": 8}] * 8 and sorted(set(tries)) == [0, 2, 6, 14]
-    assert page(15, full)["units"] == list(units("Thresh Jhin Mel Galio"))         # 大小和上次一样的，随时都认得出
+    assert [page(t) for t in (0, 0.4, 0.8, 1.6, 2, 3, 5, 8)] == [{"place": 8}] * 8 and sorted(set(tries)) == [0, 0.8, 2, 5]
+    assert page(8.4, full)["units"] == list(units("Thresh Jhin Mel Galio"))        # 大小和上次一样的，随时都认得出
     assert page(400) == {"place": 8} and max(tries) == 400                        # 另一局的，重新算
+
+
+def test_the_size_is_measured_again_when_the_page_has_settled(en, reader, screen):
+    """第一眼是页面滑进来的时候看的，大小量偏了一点，右边几格认不出来：停稳以后有头像却认不出来的，就在附近再试一遍。"""
+    fresh = HudReader(reader.names, reader.text, reader.hud, units=reader.units)
+    board = units("Thresh Jhin Mel Galio KSante Nasus Lucian Olaf")
+    seen = lambda t, size: fresh.result(Frame(Painter(en, page=size)(replace(screen, away="result", place=3, final=board)), t))["units"]  # noqa: E731
+    assert seen(0, 0.673) == list(board) and abs(fresh._size - 0.673) < 0.002
+    assert seen(0.8, 0.668) == list(board) and abs(fresh._size - 0.668) < 0.002
+
+
+def test_an_empty_slot_is_not_a_champion(en, reader, screen):
+    """空格子透出后面的草地，颜色起伏很小，也会凑巧像某个英雄：起伏太小的不认。"""
+    board = units("Thresh Jhin Mel Galio")
+    image = Painter(en)(replace(screen, away="result", place=1, final=board)).copy()
+    x, y = (round(v) for v in (R.RESULT_XS[4], H.RESULT_Y0))
+    thresh = image[y - 31:y + 31, round(R.RESULT_XS[0]) - 31:round(R.RESULT_XS[0]) + 31].astype(np.float32)
+    image[y - 31:y + 31, x - 31:x + 31] = (60 + (thresh - thresh.mean()) * 0.2).astype(np.uint8)       # 淡淡的一张锤石
+    frame = Frame(image)
+    assert reader.units.match(reader.hud, frame, R.RESULT_XS[0], H.RESULT_Y0) == board[0] and not reader.units.drawn(reader.hud, frame, x, y)
+    loose = copy.copy(reader.units)
+    loose.face = replace(RESULT_FACE, rough=0.0)
+    assert loose.match(reader.hud, frame, x, y) == board[0]                                            # 光看分数是像的
+    assert reader.result(frame)["units"] == list(board)
 
 
 def test_a_dim_recording(en, reader, screen):
@@ -597,7 +623,7 @@ def test_the_last_page_fading_out_does_not_count(en, zh, table, text, icons):
     readings = scan(video, HudReader(Names(en), text, Hud(), *icons))
     assert [(r.value["place"], r.value.get("stars")) for r in readings if r.kind == "result"] == [(6, None), (6, [2, 2, 3, 1, 1])]
     (game,) = build(readings, zh, table, video.duration)
-    assert game.final_stars == dict(zip(board, (2, 2, 3, 1, 1))) and [game.final_worn[u] for u in board[:2]] == list(worn)
+    assert game.final_board == tuple(zip(board, (2, 2, 3, 1, 1), (*worn, (), (), ())))
     assert game.carriers == (unit("Thresh"),)
 
 
@@ -779,12 +805,12 @@ def test_faces_on_the_last_page_are_looked_for_again(offline, en, screen, tmp_pa
     assert results(again) == results(readings) and {r.value for r in again if r.kind == "gold"} == {99} and meta["version"] == VERSION
 
 
-def test_only_games_without_faces_are_looked_at_again():
-    """头像认出来过的那局不用再看；没认出来的看到结算页关掉为止，留看得最清楚的。"""
+def test_every_finished_game_is_looked_at_again():
+    """每局打完以后的那一段都再看一遍，看到结算页关掉为止，留看得最清楚的；原来认出来的头像换掉，名次不动。"""
     page = lambda n, items=(): {"place": 3, "units": list("ABCDEFGH"[:n]), "stars": [1] * n, "items": [list(items)] * n, "more": 0}  # noqa: E731
     rows = [Reading(0, "bar", True), Reading(90, "bar", False), Reading(100, "result", {"place": 6}), Reading(105, "result", page(7)),
             Reading(300, "bar", True), Reading(990, "bar", False), Reading(1000, "result", {"place": 3})]
-    assert finished(rows, 1500) == [(1000, 1500)] and finished(rows[:4], 280) == [] and finished(rows[:3], 280) == [(100, 280)]
+    assert finished(rows, 1500) == [(100, 300), (1000, 1500)] and finished(rows[:3], 280) == [(100, 280)] and finished(rows[:2], 280) == []
     asked, looked = [], []
 
     def frames(t0, t1):
@@ -793,10 +819,17 @@ def test_only_games_without_faces_are_looked_at_again():
             looked.append(t0)
             t0 = round(t0 + (yield Frame(np.zeros((9, 16, 3), np.uint8), t0)), 2)
 
-    shown = lambda t: {"place": 3} if t < 1010 else page(6) if t < 1012 else page(7, "X") if t < 1015 else page(7) if t < 1016 else None  # noqa: E731
+    def shown(t):
+        if t < 1010:
+            return {"place": 6 if t < 300 else 3}
+        return page(6) if t < 1012 else page(7, "X") if t < 1015 else page(7) if t < 1016 else None
+
     again = look_at_results_again(rows, SimpleNamespace(result=lambda frame: shown(frame.t)), 1500, frames)
-    assert [r for r in again if r in rows] == rows and [len(r.value["units"]) for r in again if r not in rows] == [6, 7]
-    assert asked == [(1000, 1500)] and 1020 < looked[-1] < 1023
+    assert [r for r in again if r in rows] == [r for r in rows if r.t != 105]
+    assert [(r.t > 1000, len(r.value["units"])) for r in again if r not in rows] == [(True, 6), (True, 7)]
+    assert asked == [(100, 300), (1000, 1500)] and 1020 < looked[-1] < 1023
+    first = look_at_results_again([replace(rows[2], value=page(3))], SimpleNamespace(result=lambda frame: None), 200, frames)
+    assert [r.value for r in first] == [{"place": 3}]                       # 头一眼就认出头像的，名次要留着
 
 
 def test_what_was_true_after_the_gap_is_still_true():

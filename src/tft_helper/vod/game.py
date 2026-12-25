@@ -166,17 +166,20 @@ class Game:
     copies: dict[str, int] = field(default_factory=dict)   # 整局一共买了几张
     last_rank: int | None = None                 # 玩家列表里最后一次看到排第几
     place: int | None = None                     # 最后第几：出局画面、结算页上写的
-    final: tuple[str, ...] = ()                  # 结算页上看到的最后棋盘（最多显示 8 个）
-    final_stars: dict[str, int] = field(default_factory=dict)
-    final_worn: dict[str, tuple[str, ...]] = field(default_factory=dict)      # 他们各带着什么
+    final_board: tuple[tuple[str, int, tuple[str, ...]], ...] = ()            # 结算页上看到的最后棋盘：(英雄, 几星, 带着什么)，最多显示 8 个，同一个英雄可以有几个
     final_items: tuple[str, ...] = ()            # 结算页上看到的全部装备，头像没认出来的也算
     over: bool = False                           # 看到打完了：血量没了，或者写着第几名
     gold: list[Span] = field(default_factory=list)                            # 金币的时间线
 
     @property
+    def final(self) -> tuple[str, ...]:
+        """结算页上看到了哪几个英雄。"""
+        return tuple(dict.fromkeys(u for u, _, _ in self.final_board))
+
+    @property
     def carriers(self) -> tuple[str, ...]:
         """最后装备给了谁：结算页上带两件以上的。没看到结算页时，算最后一次伤害最高的那个。"""
-        loaded = tuple(u for u in self.final if len(self.final_worn.get(u, ())) >= 2)
+        loaded = tuple(dict.fromkeys(u for u, _, worn in self.final_board if len(worn) >= 2))
         return loaded or next((tuple(r.fought)[:1] for r in reversed(self.rounds) if r.fought), ())
 
     @property
@@ -983,11 +986,11 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     game.last_rank = rank
     game.place = results[-1]["place"] if results else top_two(left, rank) if over and health else None
     game.over = over
-    game.final = final
-    shown = list(zip(last.get("units", ()), last.get("stars", ()), last.get("items", ())))
-    game.final_stars = {u: stars for u, stars, _ in shown if u in final}
-    game.final_worn = {u: tuple(items) for u, _, items in shown if u in final}
-    game.final_items = tuple(i for _, _, items in shown for i in items)
+    faces = last.get("units", ())
+    shown = [(u, stars, tuple(worn)) for u, stars, worn in zip(       # 早先的读数里没有星级和装备
+        faces, last.get("stars", [1] * len(faces)), last.get("items", [()] * len(faces)))]
+    game.final_board = tuple(x for x in shown if x[0] in final)
+    game.final_items = tuple(i for _, _, worn in shown for i in worn)
     return game
 
 
@@ -1056,8 +1059,7 @@ def to_dict(game: Game, snap: Snapshot) -> dict[str, Any]:
         })
     return {
         "t0": round(game.t0, 1), "t1": round(game.t1, 1), "last_rank": game.last_rank, "place": game.place,
-        "final": [{"id": u, "name": name(u), "stars": game.final_stars.get(u), "items": named(game.final_worn.get(u, ()))}
-                  for u in game.final],
+        "final": [{"id": u, "name": name(u), "stars": stars, "items": named(worn)} for u, stars, worn in game.final_board],
         "augments": named(game.augments),
         "picks": [{"stage": p.stage, "kind": p.kind, "t0": p.t0, "seconds": round(p.t1 - p.t0, 1),
                    "offered": [named(slot) for slot in p.offered], "rerolls": p.rerolls,

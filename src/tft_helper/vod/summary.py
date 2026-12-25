@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from collections import Counter
 from statistics import mean, median, median_low
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
+from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import LOCK, START, Planner, round_text
 from tft_helper.vod.digest import PICKS, POINTS, SHOWN_ROUTES, Digest, Lead, hand_text
-from tft_helper.vod.game import position, stage_at, stage_key
+from tft_helper.vod.game import position, same_line, stage_at, stage_key
+from tft_helper.vod.nudge import followed
 from tft_helper.vod.truth import total
 
 TIERS = "SABCD"               # 海克斯、装备的档位，从高到低
@@ -64,7 +66,7 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
             lines.append(f"  还有 {len(other) - most} 局没列")
 
     lines += _players(digests, snap) + _usual(digests) + _spent(digests) + _health(digests)
-    lines += _timing(digests, snap, planner) + _carried(digests, snap) + _leads(digests)
+    lines += _timing(digests, snap, planner) + _carried(digests, snap) + _leads(digests) + followed(digests, snap) + _worn(digests)
     groups: dict[str, list[Digest]] = {}
     for d in digests:
         groups.setdefault(d.comp, []).append(d)
@@ -75,7 +77,7 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
         lines.append(f"  {comp(comp_id)}：{len(group)} 局" + (f"，平均第 {mean(got):.2f}" if got else "")
                      + (f"，{'、'.join(f'{s} 起 {n} 局' if n > 1 else f'{s} 起' for s, n in since.most_common(3))}" if since else "")
                      + _pace(group, snap, planner))
-    lines += _starts(digests, snap, planner) + _picked(digests, snap) + _reasons(digests)
+    lines += _strength(digests, snap, planner) + _starts(digests, snap, planner) + _picked(digests, snap) + _reasons(digests, snap)
     seen, agreed = (sum(d.faces[k] for d in digests) for k in (0, 1))
     if seen:
         lines.append(f"自查：{seen} 回合看到了伤害统计里的英雄，和羁绊栏对得上 {agreed / seen:.0%}")
@@ -229,6 +231,24 @@ def _leads(digests: Sequence[Digest]) -> list[str]:
     return [f"定下来以前，不管强弱，他最后走的能排进前 {SHOWN_ROUTES} 的机会：{said}；碰运气是 {luck:.0%}"]
 
 
+def _worn(digests: Sequence[Digest]) -> list[str]:
+    """定阵点上已经合好的装备，最后在不在主 C 身上：看得出早合的装备是给主 C 留的，还是先打着再说。"""
+    out, all_worn, on_carry = [], 0, 0
+    found = [(d, Counter(i for u, _, worn in d.final if u == d.carry[0] for i in worn), Counter(i for u, _, worn in d.final if u != d.carry[0] for i in worn))
+             for d in digests if d.carry and any(u == d.carry[0] and worn for u, _, worn in d.final)]
+    for stage in POINTS:
+        built, his, other = 0, 0, 0
+        for d, carry, rest in found:
+            for item, n in Counter(i for p in d.points if p.stage == stage for i in p.stock.built).items():
+                mine = min(n, carry[item])
+                built, his, other = built + n, his + mine, other + min(n - mine, rest[item])
+        if built:
+            out.append(f"{stage} 的 {built} 件里主 C {his / built:.0%}、别人 {other / built:.0%}")
+    for _, carry, rest in found:
+        all_worn, on_carry = all_worn + carry.total() + rest.total(), on_carry + carry.total()
+    return [f"已经合好的装备最后在谁身上（{len(found)} 局）：{'；'.join(out)}；最后场上所有的装备有 {on_carry / all_worn:.0%} 在主 C 身上"] if out else []
+
+
 def _picked(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
     """选海克斯、选装备照不照网站的档位：选了几张里最高档的有几次，随便选大约会有几次。"""
     return [f"{word}里档位有高有低的 {count} 次，选了最高档的 {hits} 次（随便选大约 {luck:.0f} 次；档位是 MetaTFT 现在的）"
@@ -247,8 +267,8 @@ def _best(digests: Sequence[Digest], snap: Snapshot, kind: str) -> tuple[int, in
     return count, hits, luck
 
 
-def _reasons(digests: Sequence[Digest]) -> list[str]:
-    """大变阵、定下来都在什么时候，换之前刚发生了什么。一次可以有好几样。"""
+def _reasons(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
+    """大变阵、定下来都在什么时候，换之前刚发生了什么，换成了什么。一次可以有好几样起因。"""
     count = lambda found, word: "，".join(  # noqa: E731
         [f"{name} {n} {word}" for name, n in Counter(name for t in found for name in t.reasons).most_common()]
         + ([f"都没看到 {none} {word}"] if (none := sum(not t.reasons for t in found)) else []))
@@ -261,10 +281,24 @@ def _reasons(digests: Sequence[Digest]) -> list[str]:
     if turns and calm:
         share = lambda found, name: f"{mean(name in t.reasons for t in found):.0%}"  # noqa: E731
         out.append(f"  和没有大变阵的 {len(calm)} 回合比：" + "，".join(f"{name} {share(turns, name)} 比 {share(calm, name)}" for name in ANYTIME))
+    if turns:
+        out.append(_changed(digests, snap))
     landed = [d.landed for d in digests if d.landed]
     if landed:
         out.append(f"定下来的那回合（{len(landed)} 局）：{count(landed, '局')}")
     return out
+
+
+def _changed(digests: Sequence[Digest], snap: Snapshot) -> str:
+    """大变阵换完以后是不是还走原来那条路，是不是就换成了最后的阵容。"""
+    count: Counter[str] = Counter()
+    turns = [(d, t) for d in digests for t in d.turns]
+    for d, t in turns:
+        before, after, final = (snap.comp(i) if i else None for i in (t.before, t.after, d.comp))
+        count["没成型" if before is None or after is None else "原来" if same_line(before, after) else "别的"] += 1
+        count["最后"] += after is not None and final is not None and same_line(after, final)
+    return (f"  换成别的路 {count['别的']} 次，还是原来那条路 {count['原来']} 次，换之前或者换完还没成型 {count['没成型']} 次；换完就是最后那条路的 {count['最后']} 次。"
+            f"中位上 {_middle(len(t.entered) for _, t in turns)} 个、留下 {_middle(t.stayed for _, t in turns)} 个")
 
 
 def _pace(group: Sequence[Digest], snap: Snapshot, planner: Planner | None) -> str:
@@ -276,6 +310,32 @@ def _pace(group: Sequence[Digest], snap: Snapshot, planner: Planner | None) -> s
     when = [position(stage) for d in group if (stage := d.tempo.reached(level))]
     out = f"，{'中位 ' if len(when) > 1 else ''}{stage_at(median_low(when))} 升 {level}" if when else ""
     return out + f"，一局搜 {median(d.tempo.rolled for d in group):g} 次"
+
+
+def _strength(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None) -> list[str]:
+    """最后的阵容在榜单上是哪一档、是几级大搜的，和榜单上所有人比：看得出他们是不是只挑强的走、偏爱哪种打法。旧版本的不算。"""
+    found = [(d, comp) for d in digests if not d.old and d.comp and (comp := snap.comp(d.comp))]
+    if not found:
+        return []
+
+    def split(kind: Callable[[Comp], str]) -> str:
+        groups: dict[str, list[Digest]] = {}
+        for d, comp in found:
+            groups.setdefault(kind(comp), []).append(d)
+        everyone: Counter[str] = Counter()
+        for comp in snap.visible_comps():
+            everyone[kind(comp)] += comp.share
+        said = []
+        for key in sorted(groups, key=lambda key: (TIERS.find(key), key)):
+            places = [d.place for d in groups[key] if d.place]
+            said.append(f"{key} {len(groups[key])} 局（{len(groups[key]) / len(found):.0%}，所有人里 {everyone[key] / everyone.total():.0%}"
+                        + (f"；平均第 {mean(places):.2f}" if places else "") + "）")
+        return "、".join(said)
+
+    out = [f"最后的阵容在榜单上是哪一档（{len(found)} 局）：{split(lambda comp: comp.tier)}"]
+    if planner is not None:
+        out.append(f"  几级大搜：{split(lambda comp: f'{planner.level(comp)} 级' if comp.id in planner.stats else '没有数据')}")
+    return out
 
 
 def _starts(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None) -> list[str]:

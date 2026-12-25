@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Generator, Iterable, Iterator, Mapping, Sequence
 
 import numpy as np
@@ -88,11 +88,11 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 10                  # 认法变了就加一：以前认过的录像可以用 --again 重认
+VERSION = 11                  # 认法变了就加一：以前认过的录像可以用 --again 重认
 # 这一版只改了哪些的认法：旧读数只重看用得着的那几段，不用全部重认。
 # team 是伤害统计里几星，照存下来的时间重看那几帧；away 是底部那一条看不见时看的那些（AWAY_KINDS），重看那几段；
-# result 是打完以后结算页上的头像，只重看打完了却没认出头像的那几局
-ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",)}
+# result 是结算页上的头像，重看每一局打完以后的那一段
+ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",), 11: ("result",)}
 AWAY_KINDS = ("choice", "items", "health", "result")
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 RESULT_XS = tuple(RESULT_X0 + k * RESULT_PITCH for k in range(RESULT_SLOTS))      # 结算页上一行头像的中心
@@ -105,8 +105,9 @@ STAGE_SCORE = 0.3             # 回合数至少要认得这么有把握：框里
 RANKS = "一二三四五六七八"
 PAGE_SIZES = (0.6, 1.04, 0.005)       # 结算页可能缩到几倍：从多小到多大、隔多少试一次。隔这么多，前几个头像最多差 3 个像素
 PAGE_FIRST, PAGE_REACH = 4, 6         # 一个个试的时候只看前几个头像；找到以后，每个头像在周围这么多个像素里找准确的位置
+PAGE_NEAR = 0.02                      # 页面滑进来的时候量的大小会偏一点：有头像认不出来时，在这么大的范围里再试一遍
 PAGE_LEAST = 3                        # 至少认出这么多个不同的英雄，才算找对了大小
-PAGE_RETRY = 2.0                      # 秒：试遍了也没找到（还在淡入、切到了别的页），过这么久再试，一次比一次久一倍
+PAGE_RETRY = 0.5                      # 秒：试遍了也没找到（还在淡入、切到了别的页），过这么久再试，一次比一次久一倍。有人不到两秒就关掉
 PAGE_GONE, PAGE_CLOSED = 60.0, 5.0    # 秒：这么久没见过结算页，再见到的就是另一局的了；认出来以后这么久没再见到，就是关掉了
 GOLD_FRAME = 125              # 边框偏红、又有这么亮的一定是金色（三星）
 GOLD_STARS = 35               # 头像下沿有这么多黄点的是三星。实测 696 个头像：三星都在 50 个以上，别的都不到 20 个
@@ -259,23 +260,28 @@ class HudReader:
             return None
         spots = [(x, y) for x in RESULT_XS]
 
-        def fits(size: float) -> bool:
-            return len({self.units.match(self.hud.zoomed(size), frame, *spot) for spot in spots} - {None}) >= PAGE_LEAST
+        def seen(size: float) -> tuple[int, int]:
+            """(认出几个不同的英雄, 几格)"""
+            found = [unit for spot in spots if (unit := self.units.match(self.hud.zoomed(size), frame, *spot))]
+            return len(set(found)), len(found)
 
         if frame.t - self._paged > PAGE_GONE:
             self._wait, self._try_at = PAGE_RETRY, frame.t
         self._paged = frame.t
-        if fits(self._size):
-            return self.hud.zoomed(self._size)
-        if frame.t < self._try_at:
-            return None
-        size = max(np.arange(*PAGE_SIZES).tolist(), key=lambda size: self.units.score(self.hud.zoomed(size), frame, spots[:PAGE_FIRST]))
-        size = self._exact(frame, size, spots)
-        if not fits(size):
-            self._try_at, self._wait = frame.t + self._wait, 2 * self._wait
-            return None
-        self._size = size
-        return self.hud.zoomed(size)
+        now = seen(self._size)
+        known = now[0] >= PAGE_LEAST
+        missed = known and now[1] < sum(self.units.drawn(self.hud.zoomed(self._size), frame, *spot) for spot in spots)
+        if (missed or not known) and frame.t >= self._try_at:
+            # 认出来几个、还有几格认不出来的，多半是第一眼看的时候页面正滑进来，量偏了一点，越往右偏得越多：只在附近试
+            near = np.arange(self._size - PAGE_NEAR, self._size + PAGE_NEAR, PAGE_SIZES[2])
+            sizes, few = (near, spots) if known else (np.arange(*PAGE_SIZES), spots[:PAGE_FIRST])
+            size = self._exact(frame, max(sizes.tolist(), key=lambda size: self.units.score(self.hud.zoomed(size), frame, few)), spots)
+            found = seen(size)
+            if found > now and found[0] >= PAGE_LEAST:
+                self._size, known = size, True
+            else:
+                self._try_at, self._wait = frame.t + self._wait, 2 * self._wait
+        return self.hud.zoomed(self._size) if known else None
 
     def _exact(self, frame: Frame, size: float, spots: Sequence[tuple[float, float]]) -> float:
         """大小差不多对了以后，照每个头像还偏多少，算出准确的大小。"""
@@ -795,23 +801,25 @@ def look_away_again(readings: Sequence[Reading], reader: HudReader, end: float,
 
 
 def finished(readings: Iterable[Reading], end: float) -> list[tuple[float, float]]:
-    """打完了却没认出结算页上的头像的那几局：从看到第几名，到下一局自己的商店又出来。"""
+    """每一局打完以后的那一段：从看到第几名，到下一局自己的商店又出来。"""
     out: list[tuple[float, float]] = []
-    since, faces = None, False
+    since = None
     for r in [*readings, Reading(end, "bar", True)]:
-        if r.kind == "result":
-            since, faces = r.t if since is None else since, faces or clearness(r.value)[0] >= PAGE_LEAST
+        if r.kind == "result" and since is None:
+            since = r.t
         elif r.kind == "bar" and r.value and since is not None:
-            out += [] if faces else [(since, r.t)]
-            since, faces = None, False
+            out.append((since, r.t))
+            since = None
     return out
 
 
 def look_at_results_again(readings: Sequence[Reading], reader: HudReader, end: float,
                           frames: Callable[[float, float], Generator[Frame, float, None]]) -> list[Reading]:
-    """结算页上的头像原来没认出来：打完以后的那几段再看一遍，认出来了就补上，别的读数不动。"""
-    out = list(readings)
-    for t0, t1 in finished(readings, end):
+    """结算页上头像的认法改过：每一局打完以后的那一段再看一遍，用这次认出来的，别的读数不动。"""
+    spans = finished(readings, end)
+    old = lambda r: r.kind == "result" and "units" in r.value and any(t0 <= r.t < t1 for t0, t1 in spans)  # noqa: E731
+    out = [replace(r, value={"place": r.value["place"]}) if old(r) else r for r in readings if not old(r) or r.t in {t0 for t0, _ in spans}]
+    for t0, t1 in spans:
         seen: list[Reading] = []
         last = math.inf                        # 最后一眼看到认得出头像的结算页是什么时候
 

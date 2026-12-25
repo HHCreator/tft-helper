@@ -19,6 +19,7 @@ from tft_helper.data.models import Comp, Unit
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import LOCK, TIE, Advice, Hand, Planner, round_text, strong_comps
 from tft_helper.vod.game import MIN_TURN, Game, Round, carousel, likely_comp, position, same_line, stage_key
+from tft_helper.vod.nudge import Nudge, fields, nudge_text, nudges, used_from
 from tft_helper.vod.stock import Stock, stocks
 from tft_helper.vod.truth import Check
 from tft_helper.vod.truth import text as check_text
@@ -201,6 +202,7 @@ class Turn:
     toward: tuple[tuple[str, tuple[str, ...]], ...] = ()     # 随后解锁了谁 → 新上场的里面谁凑了它的条件
     big: bool = True                    # 是不是大变阵
     early: bool = False                 # 上一个棋盘人太少，换得再多也不算大变阵
+    stayed: int = 0                     # 留下几个原来的人
 
     @property
     def reasons(self) -> tuple[str, ...]:
@@ -231,7 +233,7 @@ def moves(game: Game, held: Sequence[Stock], snap: Snapshot) -> tuple[Turn, ...]
             ready=tuple(u for u in r.entered if r.stars.get(u, 1) >= 2),
             unlocked=tuple(u for u in r.entered if k - 1 <= opened.get(u, -9) <= k),
             toward=tuple((u, who) for u, who in helpers if who),
-            big=r.turn, early=size < MIN_TURN,
+            big=r.turn, early=size < MIN_TURN, stayed=len(r.board.units) - len(r.entered),
         ))
         last, like, size = k, r.comp, len(r.board.units)
     return tuple(out)
@@ -321,6 +323,9 @@ class Digest:
     player: str = ""                    # 谁的录像
     carry: tuple[str, int, int] | None = None     # (主 C, 定下来那回合开始时手里几张, 打完时几张)
     checks: tuple[Check, ...] = ()      # 有 MetaTFT 的记录时，和它比对上几个
+    fields: tuple[tuple[str, frozenset[str]], ...] = ()          # 每个推出来了棋盘的回合：场上有谁、激活了哪些羁绊
+    nudges: tuple[Nudge, ...] = ()      # 拿到的指着一个羁绊、英雄的海克斯和纹章
+    until: str = ""                     # 最后的阵容是哪回合的棋盘：后面还有棋盘、可是什么阵容都不像时才写，那几回合不算变阵
 
     @property
     def turns(self) -> tuple[Turn, ...]:
@@ -343,17 +348,18 @@ class Digest:
         return len(self.doubts) >= MANY_DOUBTS or len(self.unsure) >= MANY_UNSURE * self.rounds
 
 
-def final_comp(game: Game, snap: Snapshot) -> tuple[str, int, int]:
-    """(最后的阵容, 对上几个, 场上几个)：从后往前找第一个像某个阵容的棋盘，看装备最后给了谁。
-    棋盘没推出来时，用结算页上看到的那几个。"""
-    boards = [r.board.units for r in reversed(game.rounds) if r.board]
+def final_comp(game: Game, snap: Snapshot) -> tuple[str, int, tuple[str, ...], int]:
+    """(最后的阵容, 对上几个, 场上有谁, 是第几个回合)：从后往前找第一个像某个阵容的棋盘，看装备最后给了谁。
+    棋盘没推出来时，用结算页上看到的那几个。都不像时阵容是空的，场上是最后那个棋盘。"""
+    boards = [(k, r.board.units) for k, r in enumerate(game.rounds) if r.board]
+    end = len(game.rounds) - 1
     if game.rounds[-1].board is None and game.final:
-        boards.insert(0, game.final)
-    for units in boards:
+        boards.append((end, game.final))
+    for k, units in reversed(boards):
         comp, hits = likely_comp(units, snap, game.carriers)
         if comp:
-            return comp, hits, len(units)
-    return "", 0, 0
+            return comp, hits, units, k
+    return "", 0, boards[-1][1] if boards else (), end
 
 
 def settled_at(rounds: Sequence[Round], units: Iterable[str]) -> str:
@@ -380,10 +386,11 @@ def _carried(game: Game, held: Sequence[Stock], comp: Comp, settled: str, planne
 
 
 def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: str = "", old: str = "") -> Digest:
-    comp_id, hits, size = final_comp(game, snap)
+    comp_id, hits, on_board, at = final_comp(game, snap)
     comp = snap.comp(comp_id) if comp_id else None
+    rounds, later = game.rounds[:at + 1], any(r.board for r in game.rounds[at + 1:])       # 赢定以后有人会乱摆着玩：后面的不算变阵
     points, held, top, since = [], stocks(game, snap), "", first_seen(game)
-    ended = set(next((r.board.units for r in reversed(game.rounds) if r.board), ())) | set(game.final)
+    ended = set(on_board) | (set() if later else set(game.final))
     for k, (r, stock) in enumerate(zip(game.rounds, held)):
         before, top = top, next(iter(r.fought), top)         # 选秀那回合不打，看再前一回合的
         if r.stage not in POINTS:
@@ -401,18 +408,19 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
             point = replace(judge(point, advice, comp), locked=locked, sealed=tuple(c.id for c in advice.sealed))
         points.append(point)
     seen = [r.board for r in game.rounds if r.board and r.board.seen]
-    settled = settled_at(game.rounds, comp.units) if comp else ""
+    settled = settled_at(rounds, comp.units) if comp else ""
     return Digest(
-        label, game.place, comp_id, hits, size, settled, game.rounds[-1].stage,
-        game.augments, tuple(points), moves(game, held, snap), tuple(doubts(game, snap)),
+        label, game.place, comp_id, hits, len(on_board) if comp else 0, settled, game.rounds[-1].stage,
+        game.augments, tuple(points), moves(game, held, snap)[:sum(r.board is not None for r in rounds)], tuple(doubts(game, snap)),
         tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
         (len(seen), sum(b.agrees for b in seen)),
-        tuple((u, game.final_stars.get(u, 1), game.final_worn.get(u, ())) for u in game.final),
+        game.final_board,
         planner is not None and not old and comp is not None and any(same_line(c, comp) for c in ladder(planner)),
         key_cards(game, [c for c in (comp, *(snap.comp(p.pick) for p in points if p.pick)) if c], planner) if planner else (),
         game.rounds[0].stage, game.over, old,
         tuple(Pick(p.stage, p.last, p.picked or "", p.rerolls, p.kind) for p in game.picks), game.last_rank,
         carry=_carried(game, held, comp, settled, planner) if planner and comp else None,
+        fields=fields(rounds, snap), nudges=nudges(game, held, snap), until=rounds[-1].stage if later else "",
     )
 
 
@@ -491,7 +499,8 @@ def line(d: Digest, snap: Snapshot) -> str:
     place = f"第 {d.place}" if d.place else "没看到名次" + (f"（最后一眼排第 {d.rank}）" if d.rank else "")
     head = f"{d.label}：{place}，到 {d.last}"
     if comp:
-        head += f"，最后是 {comp.name}（{d.size} 个里对上 {d.hits} 个）" + (f"，{d.settled} 起就在走" if d.settled else "")
+        head += f"，最后是 {comp.name}（{f'{d.until} 的棋盘，后面的什么阵容都不像，' if d.until else ''}{d.size} 个里对上 {d.hits} 个）"
+        head += f"，{d.settled} 起就在走" if d.settled else ""
     if d.landed and d.carry:
         head += "（那回合 {} 从 {} 张到 {} 张）".format(snap.short_name(d.carry[0]), *d.carry[1:])
     if d.half:
@@ -563,6 +572,8 @@ def text(d: Digest, snap: Snapshot) -> str:
     for kind, word in PICKS.items():
         found = [pick_text(p, snap) for p in d.picks if p.kind == kind]
         lines += [f"  {word} " + "；".join(found)] if found else []
+    if d.nudges:
+        lines.append("  指着一个羁绊、英雄的 " + nudge_text(d, snap))
     if tempo_text(d.tempo):
         lines.append("  节奏 " + tempo_text(d.tempo))
     lines += ["  " + point_text(p, d.comp, snap) for p in d.points]
@@ -593,11 +604,11 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
     comp = lambda i: {"id": i, "name": snap.comp(i).name} if i and snap.comp(i) else None  # noqa: E731
     return {
         "label": d.label, "place": d.place, "comp": comp(d.comp), "hits": d.hits, "size": d.size, "settled": d.settled,
-        "first": d.first, "last": d.last, "half": d.half, "old": d.old, "augments": [{"id": a, "name": snap.name(a)} for a in d.augments],
+        "first": d.first, "last": d.last, "until": d.until, "half": d.half, "old": d.old, "augments": [{"id": a, "name": snap.name(a)} for a in d.augments],
         "turns": [{
             "stage": t.stage, "level": t.level, "gold": t.gold, "health": t.health, "before": comp(t.before), "after": comp(t.after),
             "entered": [snap.name(u) for u in t.entered], "left": [snap.name(u) for u in t.left], "why": why_text(t, snap),
-            "reasons": list(t.reasons),
+            "reasons": list(t.reasons), "stayed": t.stayed,
         } for t in d.turns],
         "doubts": list(d.doubts), "unsure": list(d.unsure), "rounds": d.rounds, "faces": list(d.faces),
         "checks": [asdict(c) for c in d.checks],
@@ -608,6 +619,8 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
         "calm": [list(t.reasons) for t in d.moves if not t.big and not t.early],
         "picks": [{"stage": p.stage, "kind": p.kind, "cards": [snap.name(a) for a in p.cards],
                    "picked": snap.name(p.picked) if p.picked else "", "rerolls": p.rerolls} for p in d.picks],
+        "nudges": [{"stage": n.stage, "kind": n.kind, "source": snap.name(n.source), "toward": [snap.name(i) for i in n.toward],
+                    "used": used_from(d, n)} for n in d.nudges],
         "points": [{
             "stage": p.stage, "level": p.level, "gold": p.gold, "health": p.health,
             "built": [snap.name(i) for i in p.stock.built], "parts": [snap.name(i) for i in p.stock.parts],

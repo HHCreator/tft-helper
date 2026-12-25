@@ -130,10 +130,9 @@ class _Page:
 
     def final(self) -> str:
         """结算页上的最后棋盘：几星、带着什么。"""
-        game = self.game
         units = "".join(
-            f'<div class="worn">{self.unit(u, stars=game.final_stars.get(u, 1))}'
-            f'<p>{"".join(self.icon("items", i) for i in game.final_worn.get(u, ()))}</p></div>' for u in game.final)
+            f'<div class="worn">{self.unit(u, stars=stars)}<p>{"".join(self.icon("items", i) for i in worn)}</p></div>'
+            for u, stars, worn in self.game.final_board)
         return f'<div class="board">{units}</div>' if units else ""
 
     # ---- 三选一 ----

@@ -78,10 +78,12 @@ class Face:
     score: float
     lead: float
     anchor: str = "center"
+    rough: float = 0.0                  # 裁出来的一格三个颜色平均起伏（标准差）不到这么多，就是空的
 
 
-# 结算页：上沿有星星，下沿压着装备。实测对的 0.63~0.83，第二像的 0.29~0.57，两者至少差 0.23
-RESULT_FACE = Face(62, (6, 12, 56, 42), 3, 0.5, 0.1)
+# 结算页：上沿有星星，下沿压着装备。实测对的 0.63~0.94，领先第二像的 0.17~0.47。空格子没有框，透出后面的草地，
+# 看着平，也会凑出 0.71 分、领先 0.19，光看分数分不开；颜色的起伏分得开：头像最低 41，空格子最高 17
+RESULT_FACE = Face(62, (6, 12, 56, 42), 3, 0.5, 0.1, rough=30.0)
 # 每回合打完，右边伤害统计里的小头像：下沿压着星星。实测 2900 多格，对的最低 0.88、领先最少 0.40；光标压着时 0.43。
 # 没在显示统计时，平的画面偶尔有 0.81，但只领先 0.11。它在哪一列是照旁边的底色找的，可能差一两个像素
 TEAM_FACE = Face(28, (2, 3, 26, 22), 2, 0.75, 0.25, "right")
@@ -400,15 +402,23 @@ class UnitIcons:
         found = self._best(hud, frame, cx, cy, reach)
         return _peak(found[1], reach, hud.slip(frame, self._box(cx, cy, reach))) if found else None
 
+    def drawn(self, hud: Hud, frame: Frame, cx: float, cy: float) -> bool:
+        """这一格画着东西，不是空的。"""
+        return self._rough(hud.crop(frame, self._box(cx, cy, self.face.reach)))
+
+    def _rough(self, area: np.ndarray) -> bool:
+        return not self.face.rough or float(area.std(axis=(0, 1)).mean()) >= self.face.rough
+
     def _box(self, cx: float, cy: float, reach: int) -> Box:
         half = self.face.size / 2 + reach
         return Box(cx - half, cy - half, cx + half, cy + half, self.face.anchor)
 
     def _best(self, hud: Hud, frame: Frame, cx: float, cy: float, reach: int) -> tuple[int, np.ndarray] | None:
         """(最像第几个, 每挪一处的分数)。"""
-        if not self.ids:
+        area = hud.crop(frame, self._box(cx, cy, reach))
+        if not self.ids or not self._rough(area):
             return None
-        every = _slide(hud.crop(frame, self._box(cx, cy, reach)), self.face.core, reach) @ self._bank.T
+        every = _slide(area, self.face.core, reach) @ self._bank.T
         scores = every.max(axis=0)
         top = int(scores.argmax())
         others = scores[~self._same[top]]

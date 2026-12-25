@@ -601,8 +601,7 @@ def test_the_last_page_says_who_wears_what(zh, table):
     log(74, result={"place": 3, "units": ["DA_Jhin19", "", "DA_Thresh19"], "stars": [1, 1, 1], "more": 0, "items": [[], [], []]})     # 正在淡出
     (game,) = build(log.rows, zh, table, 90.0)
     jhin, thresh = units("Jhin Thresh")
-    assert game.final == (jhin, thresh) and game.final_stars == {jhin: 2, thresh: 1}
-    assert game.final_worn == {jhin: ("DA_InfinityEdge", "DA_LastWhisper"), thresh: ()}
+    assert game.final == (jhin, thresh) and game.final_board == ((jhin, 2, ("DA_InfinityEdge", "DA_LastWhisper")), (thresh, 1, ()))
     assert game.final_items == ("DA_InfinityEdge", "DA_LastWhisper", "DA_Deathblade")        # 没认出头像的那个带着的也算
     assert to_dict(game, zh)["final"][0]["items"][0]["name"] == "无尽之刃"
     page = render(game, zh, title="t")
