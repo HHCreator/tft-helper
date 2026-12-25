@@ -24,6 +24,8 @@ from tft_helper.vod.reader import Reading, clearness
 BLIP = 1.6                    # 秒：只出现这么一会儿、前后又一样的读数当成认错
 COVERED = 60.0                # 秒：血量被英雄的说明盖住，最多这么久
 HEALED = 10                   # 有的海克斯会回几点血：一下多出来的比这还多，是刚才认错了
+JUMP, JUMP_MORE = 60.0, 10.0  # 秒：血量一下多回来不止 HEALED，要多看到这么久才信；每再多一点，再加这么久
+STROKES = 0.25                # 星星、名字的笔画最像 1 和 11：看到一秒只当这么多秒
 QUIET = 60.0                  # 秒：自己的商店不见了、这么久没再出现，就是打完了。看别人、选秀没这么久，再排一局至少要两三分钟
 AFTERMATH = 15.0              # 秒：打完以后玩家列表还看得到这么久（真实录像里十几秒后离开对局）
 FAR_STAGE = 3                 # 一下跳过这么多回合以上时，要停留 LONG_ENOUGH 秒才信
@@ -293,13 +295,31 @@ def healths(readings: Sequence[Reading], end: float) -> list[Span]:
     中间那几段不算。盖住的时候正好掉了血，回来是比原来少一点的数：血不会一下多回来那么多，中间的也不算。"""
     out: list[Span] = []
     found = spans(readings, "health", end)
+    real = _downhill(found)
     for i, span in enumerate(found):
         value, now = span.value[0], out[-1].value[0] if out else span.value[0]
-        soon = [s.value[0] for s in found[i + 1:] if s.t0 <= span.t0 + COVERED]
-        if value != now and any(back == now or value + HEALED < back < now for back in soon):
-            out[-1] = Span(out[-1].t0, span.t1, out[-1].value)
-        else:
+        soon = [s.value[0] for k, s in enumerate(found[i + 1:], i + 1) if k in real and s.t0 <= span.t0 + COVERED]
+        if i in real and not (value != now and any(back == now or value + HEALED < back < now for back in soon)):
             out.append(span)
+        elif out:
+            out[-1] = Span(out[-1].t0, span.t1, out[-1].value)
+    return out
+
+
+def _downhill(found: Sequence[Span]) -> set[int]:
+    """血只往下掉，偶尔回几点：挑一串前后说得通、加起来看到最久的，返回是哪几段。
+    玩家列表里有的名字笔画又高又直，隔一会儿就认成一次 11，每次都跳回来几十点，就都不要。"""
+    best: list[float] = []
+    came: list[int | None] = []
+    for span in found:
+        up = [span.value[0] - s.value[0] - HEALED for s in found[:len(best)]]
+        score, before = max(((so_far - (JUMP + JUMP_MORE * up[k] if up[k] > 0 else 0.0), k) for k, so_far in enumerate(best)), default=(0.0, None))
+        best.append(span.seconds * (STROKES if span.value[0] in (1, 11) else 1.0) + max(0.0, score))
+        came.append(before if score > 0 else None)
+    k, out = max(range(len(best)), key=best.__getitem__, default=None), set()
+    while k is not None:
+        out.add(k)
+        k = came[k]
     return out
 
 

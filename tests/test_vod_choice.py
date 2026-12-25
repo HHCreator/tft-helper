@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from dataclasses import replace
 
@@ -30,6 +31,15 @@ def test_every_route_is_scored_by_what_is_in_hand(zh, planner):
     rows = {c: dict(zip(C.FACTORS, C.choice(planner, hand, zh.comp(c), on=[ashe]).rows[0])) for c in (THRESH, ASHE)}
     assert rows[THRESH]["解锁了"] == 0 and rows[ASHE]["场上的人"] == 1 and rows[THRESH]["关键牌"] == 0
     assert C.choice(planner, hand, zh.comps[-1]) is None                                    # 没有详情的阵容
+
+
+def test_the_route_he_took_gets_no_head_start(zh, planner):
+    """他走的那条只是排在第一行：换谁当他走的，每条路的打分都一样，热门也不会因为是他走的就翻倍。"""
+    hand = Hand(Counter([EDGE]))
+    took = {c.id: C.choice(planner, hand, c, on=units("Ashe")) for c in planner.comps}
+    assert len({tuple(sorted(x.rows)) for x in took.values()}) == 1 and len({x.rows[0] for x in took.values()}) > 1
+    hot = C.FACTORS.index("热门")
+    assert sum(math.exp(row[hot]) for row in took[DRAVEN].rows) == pytest.approx(sum(c.share for c in planner.comps))
 
 
 def test_learning_finds_what_the_choices_follow():

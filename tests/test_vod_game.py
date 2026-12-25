@@ -459,6 +459,11 @@ def test_health_covered_by_a_champion_panel():
     assert [s.value[0] for s in healths(Log()(0, health=[31, 3])(30, health=[14, 3])(60, health=[16, 3]).rows, 90)] == [31, 14, 16]
     # 一直没变回去的是真的掉血了
     assert [s.value[0] for s in healths(Log()(0, health=[40, 4])(50, health=[11, 4])(100, health=[3, 7]).rows, 150)] == [40, 11, 3]
+    # 列表里别人的名字隔一会儿就认成一次 11，有时比那回合真的血量看到得还久：前后说不通，都不要
+    name = Log()(0, health=[76, 5])(60, health=[11, 5])(140, health=[53, 6])(240, health=[11, 6])(300, health=[41, 6])(330, health=[11, 6])(400, health=[23, 7])
+    assert [(s.t0, s.value[0]) for s in healths(name.rows, 500)] == [(0, 76), (140, 53), (300, 41), (400, 23)]
+    assert [s.value[0] for s in healths(Log()(0, health=[11, 5])(40, health=[100, 1])(300, health=[90, 1]).rows, 400)] == [100, 90]     # 一开始就认错的
+    assert [s.value[0] for s in healths(Log()(0, health=[60, 5])(300, health=[40, 5])(500, health=[55, 5])(700, health=[50, 5]).rows, 900)] == [60, 40, 55, 50]     # 真的回了 15 点
 
 
 def test_misread_health_does_not_end_the_game():

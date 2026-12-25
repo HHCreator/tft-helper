@@ -54,13 +54,14 @@ def choice(planner: Planner, hand: Hand, comp: Comp, on: Collection[str] = (), a
     同一套牌 MetaTFT 常常拆成几个阵容，算一条路，每样取里面最好的。"""
     if comp.id not in planner.stats:
         return None
-    lines = [[comp]]
-    for c in planner.comps:
+    lines: list[list[Comp]] = []             # 先不管他走的是哪条，照大家爱玩的先后分好，再把他那条挪到最前面：不能因为是他走的就多占便宜
+    for c in sorted({c.id: c for c in (*planner.comps, comp)}.values(), key=lambda c: (-c.share, c.id)):
         line = next((x for x in lines if same_line(x[0], c)), None)
         if line is None:
             lines.append([c])
         else:
             line.append(c)
+    lines.sort(key=lambda line: all(c.id != comp.id for c in line))
 
     def cards(c: Comp) -> float:
         keys = planner.keys(c)
