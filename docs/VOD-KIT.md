@@ -106,6 +106,9 @@ mp4、mkv、flv、mov 都行。编码用 H.264 最稳；HEVC 和 AV1 只在 Linu
 - **定下来早还是晚**：和选路里这类阵容该定的回合比（6 级大搜的 3-2 到 3-3，7 级 3-5 到 4-1，8 级 4-2 到 5-1，9 级 5-1 起），早了、正好、晚了的最后各平均第几。
 - **定下来时主 C 有几张**：那回合开始时几张、打完时几张，按几费分开。看得出是先有了主 C 才定，还是先定下来再去找。
 - **跟着什么定的**：定下来以前，他最后走的那条只看装备、只看关键牌能排进前三的机会，和碰运气比。
+- **看什么能早早猜出他最后走哪条**：四个定阵点上（定下来以前、现在这个版本的录像，至少 10 局才写），只看装备、只看关键牌、只看场上的人、
+  只看海克斯和纹章、只看平时名次、只看大家爱不爱玩，各有几成能把他最后走的那条排进前三；合起来看是几成、各占多少分量
+  （`choice.py`：条件逻辑回归，每次拿别的局学、猜这一局），和选路、随便猜比。
 - **拿到指路的东西以后跟不跟着走**：说明里点了羁绊、英雄名字的海克斯，和得到的纹章。那时场上还没有这个羁绊的，最后用上了几次；
   已经有的，最后还在用的几次；最后的阵容就是围着它的几次。后面是没拿到的局大约会有几次，比它多得多才像是跟着走的。
 - **早合的装备最后在谁身上**：四个定阵点上已经合好的，最后有几成在主 C 身上、几成在别人身上，和最后场上所有的装备比。
@@ -259,7 +262,7 @@ mp4、mkv、flv、mov 都行。编码用 H.264 最稳；HEVC 和 AV1 只在 Linu
 ## 改代码时
 
 ```bash
-python3 -m pytest -q tests/test_vod_board.py tests/test_vod_game.py tests/test_vod_stock.py tests/test_vod_digest.py tests/test_vod_nudge.py tests/test_vod_tape.py    # 反推、拼回合、手里的牌、汇总、接录像，几秒
+python3 -m pytest -q tests/test_vod_board.py tests/test_vod_game.py tests/test_vod_stock.py tests/test_vod_digest.py tests/test_vod_nudge.py tests/test_vod_choice.py tests/test_vod_tape.py    # 反推、拼回合、手里的牌、汇总、接录像，几秒
 python3 -m pytest -q tests/test_vod_reader.py        # 画假画面、拼假录像，从视频文件一直跑到网页，一两分钟
 ```
 

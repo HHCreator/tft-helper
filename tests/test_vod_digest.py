@@ -17,6 +17,7 @@ from test_vod_game import Log, bench
 from vod_fake import FakeVideo, Painter, Script, en, item, pattern, table, units, zh  # noqa: F401 — zh / en / table 是 fixture
 from tft_helper.data.models import Augment
 from tft_helper.dev.routes import Hand
+from tft_helper.vod import choice as C
 from tft_helper.vod import cli
 from tft_helper.vod import digest as D
 from tft_helper.vod import hud as H
@@ -213,14 +214,14 @@ def test_what_pointed_at_the_comp_he_ended_up_with(zh, planner):
     """不管阵容强弱，只看手里的装备、只看关键牌，他最后走的排第几：和别的差不多时平分机会，手里什么都没有时说不上来。"""
     def seen(comp, built=(), **copies):
         hand = Hand(Counter(built), copies={units(u)[0]: n for u, n in copies.items()})
-        found = D.leads(planner, hand, zh.comp(comp))
+        found = C.leads(C.choice(planner, hand, zh.comp(comp)))
         assert all(x.luck == 0.75 for x in found)                        # 小份数据里一共四条路
         return [(x.name, x.rank, x.ties, x.hit) for x in found]
 
     assert seen(DRAVEN, [EDGE], Draven=5) == [("装备", 1, 1, 1.0), ("关键牌", 1, 1, 1.0)]
     assert seen(THRESH, [EDGE], Draven=5) == [("装备", 2, 2, 1.0), ("关键牌", 2, 3, 0.667)]       # 一张关键牌都没有，和另外两条一样
     assert seen(QIYANA, [EDGE]) == [("装备", 4, 1, 0.0)] and seen(QIYANA, [EDGE], Qiyana=2)[1:] == [("关键牌", 1, 1, 1.0)]
-    assert seen(THRESH) == [] and D.leads(planner, Hand(), zh.comps[-1]) == ()                     # 没有详情的阵容算不了
+    assert seen(THRESH) == [] and C.leads(C.choice(planner, Hand(), zh.comps[-1])) == ()                     # 没有详情的阵容算不了
 
 
 def test_old_recordings_still_show_what_he_followed(zh, table, planner):

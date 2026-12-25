@@ -1,5 +1,5 @@
 """很多局合起来看，压成一张小表：名次，和选路比，平时哪回合升几级、手里有什么，搜牌的钱花在几级，血量和名次，定下来早还是晚，
-跟着装备定的还是跟着牌定的，大变阵之前刚发生了什么。好几位选手的录像一起给时每人一行：看得出哪些是大家都这样，哪些只是一个人的习惯。
+跟着什么定的，大变阵之前刚发生了什么。好几位选手的录像一起给时每人一行：看得出哪些是大家都这样，哪些只是一个人的习惯。
 
 每局怎么压成几行见 digest.py。
 """
@@ -13,7 +13,8 @@ from typing import Callable, Iterable, Sequence
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import LOCK, START, Planner, round_text
-from tft_helper.vod.digest import PICKS, POINTS, SHOWN_ROUTES, Digest, Lead, hand_text
+from tft_helper.vod.choice import SHOWN_ROUTES, Lead, said, study
+from tft_helper.vod.digest import PICKS, POINTS, Digest, hand_text
 from tft_helper.vod.game import position, same_line, stage_at, stage_key
 from tft_helper.vod.nudge import followed
 from tft_helper.vod.truth import total
@@ -66,7 +67,7 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
             lines.append(f"  还有 {len(other) - most} 局没列")
 
     lines += _players(digests, snap) + _usual(digests) + _spent(digests) + _health(digests)
-    lines += _timing(digests, snap, planner) + _carried(digests, snap) + _leads(digests) + followed(digests, snap) + _worn(digests)
+    lines += _timing(digests, snap, planner) + _carried(digests, snap) + _leads(digests) + _guessed(digests) + followed(digests, snap) + _worn(digests)
     groups: dict[str, list[Digest]] = {}
     for d in digests:
         groups.setdefault(d.comp, []).append(d)
@@ -229,6 +230,17 @@ def _leads(digests: Sequence[Digest]) -> list[str]:
                     for name, stages in seen.items())
     luck = mean(x.luck for stages in seen.values() for got in stages.values() for x in got)
     return [f"定下来以前，不管强弱，他最后走的能排进前 {SHOWN_ROUTES} 的机会：{said}；碰运气是 {luck:.0%}"]
+
+
+def _guessed(digests: Sequence[Digest]) -> list[str]:
+    """现在这个版本的录像，定下来以前每样东西能猜中几成他最后走哪条，合起来又是几成、各占多少分量，和选路比。"""
+    out = []
+    for stage in POINTS:
+        found = [p for d in digests if not d.old and d.settled and position(stage) <= position(d.settled) for p in d.points if p.stage == stage and p.choice]
+        report = study([p.choice for p in found])
+        if report:
+            out += said(stage, report, 选路=mean(p.listed for p in found))
+    return [f"他最后走的那条，早早就排得进前 {SHOWN_ROUTES} 吗（定下来以前；合起来的那个每次拿别的局学、猜这一局）：", *out] if out else []
 
 
 def _worn(digests: Sequence[Digest]) -> list[str]:
