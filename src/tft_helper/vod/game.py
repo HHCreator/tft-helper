@@ -25,7 +25,7 @@ BLIP = 1.6                    # 秒：只出现这么一会儿、前后又一样
 COVERED = 60.0                # 秒：血量被英雄的说明盖住，最多这么久
 HEALED, FEW = 10, 3           # 有的海克斯会回几点血：一下多出来的比 HEALED 还多，是刚才认错了；一般只回 FEW 点以内
 JUMP, JUMP_MORE = 60.0, 10.0  # 秒：血量一下多回来不止 HEALED，要多看到这么久才信；每再多一点，再加这么久
-STROKES = (1, 11)             # 星星、名字的笔画最像这两个数：看到一秒只当 FAINT 秒，后面还有两次以上更多的血，就是认错的（错过的，一次就算）
+STROKES = (1, 11)             # 星星、名字的笔画最像这两个数：看到一秒只当 FAINT 秒，后面还有两次以上更多的血，就是认错的
 FAINT = 0.25
 QUIET = 60.0                  # 秒：自己的商店不见了、这么久没再出现，就是打完了。看别人、选秀没这么久，再排一局至少要两三分钟
 AFTERMATH = 15.0              # 秒：打完以后玩家列表还看得到这么久（真实录像里十几秒后离开对局）
@@ -312,16 +312,12 @@ def _downhill(found: Sequence[Span]) -> set[int]:
     玩家列表里有的名字笔画又高又直，隔一会儿就认成一次 11，每次都跳回来几十点，就都不要。"""
     best: list[float] = []
     came: list[int | None] = []
-    fooled: set[int] = set()
     for i, span in enumerate(found):
         value = span.value[0]
-        up = [value - s.value[0] - HEALED for s in found[:i]]
+        up = [value - s.value[0] - (FEW if s.value[0] in STROKES else HEALED) for s in found[:i]]
         score, before = max(((so_far - (JUMP + JUMP_MORE * up[k] if up[k] > 0 else 0.0), k) for k, so_far in enumerate(best)), default=(0.0, None))
-        if value in STROKES and sum(s.value[0] > value + FEW for s in found[i + 1:]) >= (1 if value in fooled else 2):
-            fooled.add(value)
-            best.append(-math.inf)
-        else:
-            best.append(span.seconds * (FAINT if value in STROKES else 1.0) + max(0.0, score))
+        wrong = value in STROKES and sum(s.value[0] > value + FEW for s in found[i + 1:]) >= 2
+        best.append(-math.inf if wrong else span.seconds * (FAINT if value in STROKES else 1.0) + max(0.0, score))
         came.append(before if score > 0 else None)
     k, out = max(range(len(best)), key=best.__getitem__, default=None), set()
     while k is not None:

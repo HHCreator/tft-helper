@@ -469,6 +469,11 @@ def test_health_covered_by_a_champion_panel():
         log(t, health=[hp, 5])
     assert [*dict.fromkeys(s.value[0] for s in healths(log.rows, 385))] == [76, 53, 45, 41, 31, 23, 21, 11]
     assert [s.value[0] for s in healths(Log()(0, health=[11, 5])(40, health=[100, 1])(300, health=[90, 1]).rows, 400)] == [100, 90]     # 一开始就认错的
+    # 前面认错过 1，后来真的只剩 1 血，中间又闪过一次别的数：真的 1 还是 1
+    log = Log()
+    for t, hp in [(0, 60), (50, 1), (60, 45), (110, 1), (118, 30), (170, 15), (230, 1), (300, 9), (302, 1)]:
+        log(t, health=[hp, 4])
+    assert [*dict.fromkeys(s.value[0] for s in healths(log.rows, 345))] == [60, 45, 30, 15, 1]
     assert [s.value[0] for s in healths(Log()(0, health=[60, 5])(300, health=[40, 5])(500, health=[55, 5])(700, health=[50, 5]).rows, 900)] == [60, 40, 55, 50]     # 真的回了 15 点
 
 
