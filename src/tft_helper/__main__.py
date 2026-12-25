@@ -1,5 +1,5 @@
 """python -m tft_helper              打开小窗（打包后的 TftHelper.exe 双击就是这个）
-python -m tft_helper --dev        打开小窗，带开发者功能（认装备推荐阵容；只在从源码运行时有，打包的 exe 里没有）
+python -m tft_helper --dev        打开小窗，带开发者功能（认装备、选路；只在从源码运行时有，打包的 exe 里没有）
 python -m tft_helper kit ...      MetaTFT 数据查询（同 tools/mtft.py）
 python -m tft_helper data         试一下能不能连上 MetaTFT
 python -m tft_helper --self-test  检查界面能不能正常加载（打包后在 CI 里跑）

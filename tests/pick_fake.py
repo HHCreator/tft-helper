@@ -60,16 +60,16 @@ def write_shop(image: Image.Image, traits: Sequence[str], units: Sequence[str] =
 
 
 def panel(names: Sequence[str], *, size: tuple[int, int] = (1920, 1080), slide: float = 0.0, title: str = "Choose One",
-          image: Image.Image | None = None, icons: Sequence[Image.Image | None] = ()) -> Image.Image:
-    """选装备的面板。slide 是还差多少没滑到位（占画面高度的比例）；名字是空的那张没有字。"""
+          image: Image.Image | None = None, icons: Sequence[Image.Image | None] = (), fill: tuple[int, int, int] = (20, 32, 44)) -> Image.Image:
+    """选装备的面板。slide 是还差多少没滑到位（占画面高度的比例）；名字是空的那张没有字；fill 是面板的底色。"""
     w, h = size
     image = image if image is not None else arena(size)
     d = ImageDraw.Draw(image)
     dy = slide * h
     path = _path([*names, title])
     face = font((0.0165 if path else 0.014) * h, path)   # 英文按录像里量到的名字宽度定的字号
-    d.rounded_rectangle((w / 2 - 0.187 * h, 0.763 * h + dy, w / 2 + 0.187 * h, 0.86 * h + dy), 0.01 * h, fill=(20, 32, 44))
-    d.rectangle((w / 2 - 0.583 * h, PANEL_TOP * h + dy, w / 2 + 0.583 * h, h + dy), fill=(20, 32, 44))
+    d.rounded_rectangle((w / 2 - 0.187 * h, 0.763 * h + dy, w / 2 + 0.187 * h, 0.86 * h + dy), 0.01 * h, fill=fill)
+    d.rectangle((w / 2 - 0.583 * h, PANEL_TOP * h + dy, w / 2 + 0.583 * h, h + dy), fill=fill)
     d.text((w / 2, 0.784 * h + dy), title, font=font(0.021 * h, path), fill=(232, 222, 196), anchor="mm")
     for i, name in enumerate(names):
         cx = w / 2 + (i - (len(names) - 1) / 2) * I.SPACING * h

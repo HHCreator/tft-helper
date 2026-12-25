@@ -16,6 +16,7 @@ python3 tools/mtft.py comp 锤石 --detail             # 一个阵容：出装�
 python3 tools/mtft.py comps --rank 大师以上          # 换段位（默认 铂金+，和网页一样；只影响阵容统计和装备评级）
 python3 tools/mtft.py unit 烬 / item 无尽之刃 / items --kind 神器 / aug 闪若金鳞 / augs --tier S / craft 暴风大剑 拳套
 python3 tools/mtft.py check / check 锤石             # 和 tactics.tools、TFT Academy 互相核对阵容强弱；看一个阵容差在哪
+python3 tools/mtft.py route 羊刀 无尽 --have 德莱文=3 --round 3-5    # 选路：按装备、几张牌、几家在抢排几条路；--cards 路线卡，见 docs/ROUTES.md
 python3 tools/mtft.py find 纹章 / raw comps_data --pick results.data.tft_set   # 其他任何数据
 ```
 
@@ -25,9 +26,12 @@ TFTable（tftable.cc）的条款不许未经许可用自动工具取数据，不
 
 ## 录像识别：tools/vod.py
 
-一局录像 → 每回合的等级、金币、商店、羁绊、装备、海克斯，推出棋盘，出一页“变阵时间线”，用来学高手怎么变阵。
+一局录像 → 每回合的等级、金币、商店、羁绊、装备、海克斯和棋盘，出一页“变阵时间线”，用来学高手怎么变阵。
 代码在 `src/tft_helper/vod`，说明在 [docs/VOD-KIT.md](docs/VOD-KIT.md)。只离线用，不打包进公开版。
-录像留在用户自己的电脑上跑，不上传；主播的录像要先得到同意，主播画面和别人的名字不能进仓库（测试画面用 `tests/vod_fake.py` 画）。
+认录像不花 token，看结果才花：给整个文件夹成批认，先看命令行最后的汇总（每局一行），再看 `汇总.txt`（每局六到十五行），
+只看一局用 `--game 汇总里的名字`，要看某几个回合怎么操作的再加 `--round 3-2 4-2`（每回合十来行）。不要整份读 JSON 或 `.readings.jsonl`。
+别人公开的直播回放可以直接认，不用先等同意（用户 2026-12-24 定的）；录像、截图、读数都只留在用户自己的电脑上，不上传、不公开，
+主播画面和别人的名字不能进仓库（测试画面用 `tests/vod_fake.py` 画）。
 
 ## 测试和运行
 
@@ -52,7 +56,7 @@ Windows 才能跑的部分（截图、卸载脚本、打包）在 GitHub Actions
 Riot 的 TFT 政策不允许对局中的应用根据玩家当前的对局状态给建议，也不允许局内显示海克斯胜率、平均名次。所以：
 
 - 局内认海克斯（`vision/`、`ui/badges.py`、`ui/live.py`）只显示 MetaTFT 的强度档；
-- 认装备推荐阵容在 `src/tft_helper/dev/`，只有 `--dev` 或 `TFT_HELPER_DEV=1` 时加载，`packaging/TftHelper.spec` 不打包它，
+- 认装备推荐阵容、选路在 `src/tft_helper/dev/`，只有 `--dev` 或 `TFT_HELPER_DEV=1` 时加载，`packaging/TftHelper.spec` 不打包它，
   exe 自检会检查。不要把它挪到别的包里，也不要在公开版里默认打开。
 - 录像识别 `src/tft_helper/vod/` 同样不打包，只处理录好的文件，不要接到小窗或正在进行的对局上。
 - 局内认选装备（`vision/items.py`）只显示装备评级和适配英雄的档位（对谁都一样），不看玩家场上有谁、手里有什么。

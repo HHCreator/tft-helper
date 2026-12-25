@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 
@@ -10,9 +11,9 @@ from vod_fake import en, table, trait_panel, unit, units, zh  # noqa: F401 — z
 from tft_helper.vod.board import Clue, TraitCount, TraitPanel, TraitTable, candidates, solve_game
 
 
-def clue(board, snap, table, *, bought=(), size=None, emblems=(), known=None, stars=None, maybe=()):
+def clue(board, snap, table, *, bought=(), size=None, emblems=(), known=None, stars=None, maybe=(), sure=(), spare=None):
     panel = trait_panel(board, snap, table, emblems=emblems, stars=stars)
-    return Clue(((panel, 1.0),), size or len(board), Counter(bought), tuple(emblems if known is None else known), tuple(maybe))
+    return Clue(((panel, 1.0),), size or len(board), Counter(bought), tuple(emblems if known is None else known), tuple(maybe), tuple(sure), spare)
 
 
 def test_table_knows_the_special_traits(zh, table):
@@ -145,3 +146,162 @@ def test_wrong_team_size_does_not_break_the_answer(zh, table, size):
     board = units("Thresh Jhin Mel Galio KSante Nasus Lucian")
     out = solve_game([clue(board, zh, table, bought=board, size=size)], table)[0]
     assert set(out.units) == set(board)
+
+
+# ---- 看到了头像 ----------------------------------------------------------------
+
+
+def test_a_seen_face_settles_which_twin_it_is(zh, table):
+    """塔里克和扎克羁绊一样，光看羁绊栏分不清；伤害统计里看到了扎克，就是扎克，没见他买过也一样。"""
+    rest = units("Nasus Mel Thresh Jhin Galio KSante")
+    out = solve_game([clue((*rest, unit("Zac")), zh, table, bought=rest, sure=units("Zac Thresh"))], table)[0]
+    assert set(out.units) == {*rest, unit("Zac")} and out.sure and out.agrees
+    assert set(out.seen) == set(units("Zac Thresh"))
+
+
+def test_the_rest_of_the_board_is_still_worked_out(zh, table):
+    """伤害统计没显示全：没看到的照样由羁绊栏和买过的牌补上。"""
+    for comp in zh.comps:
+        board = [u for u in comp.units if u in table.units]
+        out = solve_game([clue(board, zh, table, bought=board, sure=board[::2])], table)[0]
+        assert set(out.units) == set(board) and out.agrees and set(out.seen) == set(board[::2]), comp.name
+
+
+def test_old_recordings_need_more_for_the_same_trait(zh, table):
+    """海之歌现在 1 个人就激活，19.1 的录像里要 3 个：两个人时写着没激活，没激活的人数又看不清。"""
+    board = units("Nasus Mel Thresh Jhin Galio Ashe Renekton")
+    whole = trait_panel(board, zh, table)
+    rows = sorted((TraitCount(r.trait, None, False) if r.trait == "DA_OceanSong19" else r for r in whole.rows), key=lambda r: not r.active)
+    assert TraitCount("DA_OceanSong19", 2, True) in whole.rows and whole.hidden == 0
+    out = solve_game([Clue(((TraitPanel(tuple(rows), whole.hidden), 1.0),), 7, Counter(board))], table)[0]
+    assert set(out.units) == set(board) and out.agrees
+
+
+def test_a_seen_face_may_bring_a_trait_that_is_not_shown(zh, table):
+    """旧版本的录像里，这个羁绊一个人还没激活，排在后面没显示出来：看到的英雄照样算，没看到的那个也推得出来。"""
+    board = units("Nasus Mel Thresh Jhin Galio KSante Taric")
+    whole = trait_panel(board, zh, table)
+    rows = tuple(r for r in whole.rows if r.trait != "DA_OceanSong19")
+    assert len(rows) == len(whole.rows) - 1 and not rows[-1].active
+    out = solve_game([Clue(((TraitPanel(rows, whole.hidden + 1), 1.0),), 7, Counter(board), sure=units("Taric Nasus Mel Jhin Galio KSante"))], table)[0]
+    assert set(out.units) == set(board) and out.agrees
+
+
+def test_a_misread_trait_count_does_not_hide_a_seen_face(zh, table):
+    """羁绊栏有一行的人数读错了，和看到的英雄对不上：信看到的，其余几行照样用。"""
+    board = units("Thresh Jhin Mel Galio KSante Nasus")
+    whole = trait_panel(board, zh, table)
+    k = next(i for i, r in enumerate(whole.rows) if r.count and r.count >= 2)
+    trait, less = whole.rows[k].trait, whole.rows[k].count - 1
+    wrong = TraitCount(trait, less, less >= table.first[trait])
+    panel = TraitPanel((*whole.rows[:k], wrong, *whole.rows[k + 1:]), whole.hidden)
+    seen = [u for u in board if wrong.trait in table.units[u]]
+    out = solve_game([Clue(((panel, 1.0),), len(board), Counter(board), sure=tuple(seen))], table)[0]
+    assert set(out.units) == set(board) and not out.agrees
+
+
+def test_only_the_seen_faces_are_left_when_nothing_fits(zh, table):
+    """整个羁绊栏都是别的东西：只剩看到的英雄，并且说明对不上。"""
+    panel = TraitPanel((TraitCount("DA_Amumu19_UniqueTrait", 1, True), TraitCount("DA_Virtuosos19", 9, True)))
+    out = solve_game([Clue(((panel, 1.0),), 3, sure=units("Thresh Nasus"))], table)[0]
+    assert out.units == units("Thresh Nasus") and not out.agrees and set(out.seen) == set(out.units)
+
+
+def test_a_seen_face_helps_the_rounds_around_it(zh, table):
+    """这回合看到了，前后几回合没看到的也跟着清楚：没买过的英雄，看到一次就算有来源。"""
+    board = units("Nasus Mel Thresh Jhin Galio KSante Zac")
+    rest = [u for u in board if u != unit("Zac")]
+    out = solve_game([clue(board, zh, table, bought=rest), clue(board, zh, table, sure=units("Zac")), clue(board, zh, table)], table)
+    assert all(unit("Zac") in guess.units and unit("Taric") not in guess.units for guess in out)
+
+
+def test_the_next_look_says_who_may_already_be_there(zh, table):
+    """没看到伤害统计的回合，板凳上的人也能凑出同样的羁绊栏：下一回合看到了没见他买过的伊莉丝，这回合多半就已经是她。"""
+    before = units("Annie Evelynn KSante Yasuo Illaoi Swain")
+    after = [unit("Elise") if u == unit("Annie") else u for u in before]
+    bought = [*before, *units("Ekko Galio Mel Thresh Braum")]
+    clues = [clue(before, zh, table, bought=bought * 3, sure=before, spare=0), clue(after, zh, table), clue(after, zh, table, sure=after, spare=0)]
+    assert [set(out.units) for out in solve_game(clues, table)] == [set(before), set(after), set(after)]
+
+
+def test_three_emblems_when_everyone_was_seen(zh, table):
+    """伤害统计里一个不少都看到了：羁绊栏里多出来的三样都是没见过的纹章，不添人，也不算和羁绊栏对不上。"""
+    board, extra = units("Olaf Taric Nasus Sett"), []
+    for trait in sorted({t for x in table.units.values() for t in x} - {t for u in board for t in table.units[u]} - table.loose - table.starred):
+        if sum(trait in x for x in table.units.values()) > 1 and len(extra) < 3:
+            shown = {row.trait for row in trait_panel(board, zh, table, emblems=[*extra, trait]).rows}
+            extra += [trait] if shown >= {*extra, trait} else []                              # 一页只有 9 行，挑看得见的
+    extra = tuple(extra)
+    whole = clue(board, zh, table, emblems=extra, known=(), sure=board, spare=0)
+    later = clue(board, zh, table, emblems=extra, known=())                                   # 后面一回合没看到伤害统计
+    for out in solve_game([whole, later, whole], table):
+        assert out.units == tuple(sorted(board, key=lambda u: (-table.cost[u], u))) and len(extra) == 3 and out.emblems == extra and out.agrees
+    parts = [clue(board, zh, table, bought=board, emblems=extra, known=(), sure=[u for u in board if u != gone], spare=1) for gone in board]     # 每回合漏看一个
+    assert all(set(out.units) == set(board) and out.agrees for out in solve_game(parts, table))
+
+
+def test_a_misread_number_is_not_ten_emblems(zh, table):
+    """羁绊栏的 3 读成了 13：不是多了十枚纹章，照看到的英雄写，标成对不上。"""
+    board = units("Olaf Taric Nasus Sett Kennen")
+    panel = trait_panel(board, zh, table)
+    wrong = replace(panel, rows=tuple(replace(row, count=13) if row.trait == "DA_Juggernaut19" else row for row in panel.rows))
+    out = solve_game([Clue(((wrong, 1.0),), len(board), sure=tuple(board), spare=0)], table)[0]
+    assert set(out.units) == set(board) and not out.emblems and not out.agrees
+
+
+def test_the_bottom_of_the_panel_is_covered(zh, table):
+    """羁绊多于 9 个，“还有几条”又被聊天挡住：不能当成一条也没有，看没看到伤害统计都要推得出来。"""
+    board = units("Jhin Mel Galio Nasus Lucian Olaf Taric Zac Annie")
+    whole = trait_panel(board, zh, table)
+    assert whole.hidden
+    cut = ((replace(whole, hidden=0, covered=True), 1.0),)
+    for spare, sure in ((0, board), (1, board[1:]), (None, ())):
+        out = solve_game([Clue(cut, len(board), dict.fromkeys(board, 1), sure=tuple(sure), spare=spare)], table)[0]
+        assert set(out.units) == set(board) and out.agrees and not out.emblems
+
+
+def test_a_lit_unique_trait_means_the_champion_is_there(zh, table):
+    """羁绊栏里亮着一个人独有的羁绊，伤害统计里没有他：是换了头像没认出来（升级以后的萨勒芬妮），他在场，不是对不上。
+
+    羁绊栏是换人以前的，加上他也说不通，就照看到的来。"""
+    others, star, other = units("Olaf Taric Nasus Sett"), unit("Amumu"), unit("Kennen")
+    lit = ((trait_panel([*others, star], zh, table), 1.0),)
+    for spare in (0, 1):
+        assert all(set(out.units) == {*others, star} and out.agrees and not out.emblems
+                   for out in solve_game([Clue(lit, 5, sure=tuple(others), spare=spare)] * 2, table))
+    out = solve_game([Clue(lit, 5, sure=(*others, other), spare=0)], table)[0]
+    assert set(out.units) == {*others, other} and not out.agrees
+
+
+def test_a_lit_trait_with_too_small_a_number(zh, table):
+    """羁绊亮着，数字却不到第一档：是没读准（金色的 16 读成 1），当成不知道是几，不是对不上，也不拿去凑纹章。"""
+    board = units("Thresh Jhin Mel Galio KSante Nasus")
+    whole = trait_panel(board, zh, table)
+    k, row = next((i, r) for i, r in enumerate(whole.rows) if r.active and table.first[r.trait] >= 2)
+    panel = replace(whole, rows=(*whole.rows[:k], replace(row, count=1), *whole.rows[k + 1:]))
+    for sure, spare in ((board, 0), (board[1:], 1)):
+        out = solve_game([Clue(((panel, 1.0),), 6, Counter(board), sure=tuple(sure), spare=spare)], table)[0]
+        assert set(out.units) == set(board) and out.agrees and not out.emblems
+
+
+def test_a_grey_row_does_not_put_its_champion_on_the_board(zh, table):
+    """名单不全的羁绊（合奏）写着 1/3、灰的：不能因为名单里只有娑娜，就当她在场。"""
+    loose = replace(table, units={**table.units, "DA_Sona19": frozenset({"DA_Collab19", "DA_Sona19_UniqueTrait"})}, cost={**table.cost, "DA_Sona19": 5},
+                    first={**table.first, "DA_Collab19": 3, "DA_Sona19_UniqueTrait": 1}, loose={*table.loose, "DA_Collab19"})
+    board = units("Olaf Taric Nasus Sett")
+    panel = trait_panel(board, zh, table)
+    for active in (False, True):
+        rows = (*panel.rows[:8], TraitCount("DA_Collab19", 3 if active else 1, active))
+        out = solve_game([Clue(((replace(panel, rows=rows, covered=True, hidden=0), 1.0),), 4, sure=board, spare=0)], loose)[0]
+        assert set(out.units) == set(board) and out.agrees
+
+
+def test_a_changed_name_of_a_unique_trait(zh, table):
+    """独特羁绊升级以后换了名字：还是那一个人的。"""
+    named = replace(table, alias={**table.alias, "DA_Amumu19_Later": "DA_Amumu19_UniqueTrait"})
+    others, star = units("Olaf Taric Nasus Sett"), unit("Amumu")
+    panel = trait_panel([*others, star], zh, table)
+    later = replace(panel, rows=tuple(replace(row, trait="DA_Amumu19_Later") if row.trait == "DA_Amumu19_UniqueTrait" else row for row in panel.rows))
+    assert later != panel
+    out = solve_game([Clue(((later, 1.0),), 5, sure=tuple(others), spare=0)], named)[0]
+    assert set(out.units) == {*others, star} and out.agrees

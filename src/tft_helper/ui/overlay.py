@@ -453,6 +453,7 @@ def built_item_ids(snap: Snapshot) -> list[str]:
 
 class ItemsPage(QWidget):
     open_comp = Signal(str)
+    changed = Signal()          # 手里的装备可能变了（开发者功能“选路”跟着重算）
     BUILT_COLUMNS = 11
 
     def __init__(self, icons: IconCache) -> None:
@@ -570,6 +571,7 @@ class ItemsPage(QWidget):
             return
         have = self.have()
         built = self.built()
+        self.changed.emit()
         self.built_strip.set_tiles([
             ItemTile(self.icons, snap, item_id, size=18, caption=f"×{n}" if n > 1 else "")
             for item_id, n in built.items()
@@ -924,19 +926,11 @@ class Overlay(QWidget):
         header.addWidget(self._icon_button("×", "退出", self._on_quit))
         v.addLayout(header)
 
-        tabs = QHBoxLayout()
-        tabs.setSpacing(4)
+        self.tabs = QHBoxLayout()
+        self.tabs.setSpacing(4)
         self.tab_group = QButtonGroup(self)
         self.tab_buttons: list[QPushButton] = []
-        for i, name in enumerate(self.TABS):
-            b = QPushButton(name)
-            b.setObjectName("tab")
-            b.setCheckable(True)
-            b.clicked.connect(lambda _c=False, idx=i: self.show_tab(idx))
-            self.tab_group.addButton(b, i)
-            self.tab_buttons.append(b)
-            tabs.addWidget(b)
-        v.addLayout(tabs)
+        v.addLayout(self.tabs)
 
         self.pages = QStackedWidget()
         self.comps_page = CompsPage(store, self.icons)
@@ -945,8 +939,8 @@ class Overlay(QWidget):
         self.items_tab = ItemsTab(self.items_page, self.item_tiers)
         self.augments_page = AugmentsPage()
         self.target_page = TargetPage(store, self.icons)
-        for page in (self.comps_page, self.items_tab, self.augments_page, self.target_page):
-            self.pages.addWidget(page)
+        for name, page in zip(self.TABS, (self.comps_page, self.items_tab, self.augments_page, self.target_page)):
+            self.add_page(name, page)
         v.addWidget(self.pages, 1)
 
         footer = QHBoxLayout()
@@ -1035,6 +1029,18 @@ class Overlay(QWidget):
         return b
 
     # ---- 页面 ----
+    def add_page(self, name: str, page: QWidget) -> int:
+        """在最后加一页，返回它是第几页。除了 TABS 里的四页，只有开发者功能会再加。"""
+        index = self.pages.addWidget(page)
+        button = QPushButton(name)
+        button.setObjectName("tab")
+        button.setCheckable(True)
+        button.clicked.connect(lambda _c=False: self.show_tab(index))
+        self.tab_group.addButton(button, index)
+        self.tab_buttons.append(button)
+        self.tabs.addWidget(button)
+        return index
+
     def show_tab(self, index: int) -> None:
         self.tab_buttons[index].setChecked(True)
         self.pages.setCurrentIndex(index)

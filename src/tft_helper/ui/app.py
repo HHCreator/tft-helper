@@ -34,12 +34,13 @@ def app_icon() -> QIcon:
     return QIcon(pixmap)
 
 
-def instance_name() -> str:
+def instance_name(dev: bool = False) -> str:
+    """同一个名字只开一个小窗。开发者模式另用一个名字：公开版开着时也能打开它，不会只把公开版叫出来。"""
     try:
         user = getpass.getuser()
     except Exception:  # noqa: BLE001 — 取不到用户名时大家共用一个名字，只是多个用户同时开时互相叫出来
         user = "user"
-    return "tft-helper-" + hashlib.sha1(user.encode("utf-8")).hexdigest()[:10]
+    return ("tft-helper-dev-" if dev else "tft-helper-") + hashlib.sha1(user.encode("utf-8")).hexdigest()[:10]
 
 
 def notify_running_instance(name: str) -> bool:
@@ -62,12 +63,12 @@ def bring_to_front(window: Overlay) -> None:
 
 
 def load_dev(argv: list[str]) -> object | None:
-    """开发者功能（认装备推荐阵容）：只有从源码运行、加了 --dev 或者设置了环境变量 TFT_HELPER_DEV=1 才打开。
+    """开发者功能（认装备、选路）：只有从源码运行、加了 --dev 或者设置了环境变量 TFT_HELPER_DEV=1 才打开。
     公开发布的 exe 里没有 tft_helper.dev 这个包（见 packaging/TftHelper.spec），这里返回 None。"""
     if "--dev" not in argv and os.environ.get("TFT_HELPER_DEV") != "1":
         return None
     try:
-        from tft_helper.dev import DevFeatures
+        from tft_helper.dev.features import DevFeatures
     except ImportError:
         return None
     return DevFeatures
@@ -80,7 +81,8 @@ def run(argv: list[str] | None = None) -> int:
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(True)
 
-    name = instance_name()
+    dev_class = load_dev(argv[1:])
+    name = instance_name(dev=dev_class is not None)
     if notify_running_instance(name):
         return 0
     server = QLocalServer()
@@ -93,7 +95,6 @@ def run(argv: list[str] | None = None) -> int:
     app.aboutToQuit.connect(icons.shutdown)
     window = Overlay(store, icons=icons, settings=settings)
     window.setWindowIcon(app_icon())
-    dev_class = load_dev(argv[1:])
     controller = Controller(window, dev=dev_class(window) if dev_class else None)
     app.aboutToQuit.connect(controller.shutdown)
     yield_to_game()   # 低优先级 + 效率模式：游戏要用 CPU 时先让游戏跑
