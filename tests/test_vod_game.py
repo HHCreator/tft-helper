@@ -462,6 +462,12 @@ def test_health_covered_by_a_champion_panel():
     # 列表里别人的名字隔一会儿就认成一次 11，有时比那回合真的血量看到得还久：前后说不通，都不要
     name = Log()(0, health=[76, 5])(60, health=[11, 5])(140, health=[53, 6])(240, health=[11, 6])(300, health=[41, 6])(330, health=[11, 6])(400, health=[23, 7])
     assert [(s.t0, s.value[0]) for s in healths(name.rows, 500)] == [(0, 76), (140, 53), (300, 41), (400, 23)]
+    # 真的血量每次只露出来几秒，11 一次能看到将近一分钟，后面接的又正好是没多几点的 21
+    brief = [(0, 76), (60, 53), (65, 11), (105, 53), (110, 11), (160, 45), (170, 11), (210, 41), (212, 11), (268, 31), (275, 11), (320, 23), (330, 11), (370, 21), (380, 11)]
+    log = Log()
+    for t, hp in brief:
+        log(t, health=[hp, 5])
+    assert [*dict.fromkeys(s.value[0] for s in healths(log.rows, 385))] == [76, 53, 45, 41, 31, 23, 21, 11]
     assert [s.value[0] for s in healths(Log()(0, health=[11, 5])(40, health=[100, 1])(300, health=[90, 1]).rows, 400)] == [100, 90]     # 一开始就认错的
     assert [s.value[0] for s in healths(Log()(0, health=[60, 5])(300, health=[40, 5])(500, health=[55, 5])(700, health=[50, 5]).rows, 900)] == [60, 40, 55, 50]     # 真的回了 15 点
 
