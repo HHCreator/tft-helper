@@ -22,6 +22,10 @@ if TYPE_CHECKING:
 
 KINDS = {"augment": "海克斯", "emblem": "纹章"}
 MIN_OTHERS = 5                # 至少有这么多局情况一样、没拿到的，才拿来比
+SORTS = ("装备", "钱和牌", "战斗", "羁绊")     # 海克斯分成几类。单张的样本太少，只能一类一类看
+GIVES = "(?:获得|提供|选择)[^。；]{0,16}?"        # 送的才算，“每有一件装备就多多少生命值”不算
+GEAR = re.compile(GIVES + r"(?:基础装备|成装|神器|光明|锻造器|宝箱|纹章|件装备|窃贼手套)|[从在]\d件[^。]{0,8}中选择")
+MONEY = re.compile(r"经验|刷新|利息|(?<!\d)金币|(?:[4-9]|\d\d)金币|英雄复制器|复制体|" + GIVES + "(?:费弈子|随机弈子|组弈子)")
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,17 @@ def pointers(snap: Snapshot) -> dict[str, tuple[str, ...]]:
         toward = [traits[x] for x in said if x in traits] or [u for x in said for u in units.get(x, ())]
         if toward:
             out[a.id] = tuple(dict.fromkeys(toward))
+    return out
+
+
+def sorts(snap: Snapshot) -> dict[str, str]:
+    """每张海克斯是哪一类：指着一个羁绊、英雄的，送装备的，送钱、经验、刷新、牌的，剩下的直接让队伍更能打。先像哪个算哪个。"""
+    points = pointers(snap)
+    gear = {i.name for i in snap.items.values() if i.kind in ("component", "craftable", "radiant", "artifact")}
+    out = {}
+    for a in snap.augments.values():
+        given = set(re.findall(GIVES + "【(.+?)】", a.desc))
+        out[a.id] = "羁绊" if a.id in points else "装备" if given & gear or GEAR.search(a.desc) else "钱和牌" if MONEY.search(a.desc) else "战斗"
     return out
 
 

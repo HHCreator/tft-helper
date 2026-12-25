@@ -27,6 +27,16 @@ def test_only_names_in_brackets_point_somewhere(zh):
     assert found[SINGER] == (VOCAL,) and N.pointers(zh)[DICE] == (PUNK,)
 
 
+def test_augments_are_sorted_by_what_they_give(zh):
+    """送装备的、送钱和牌的、指着一个羁绊的、让队伍更能打的。提到装备、金币但不是送的不算。"""
+    said = {"DA_BeltSmith1": "装备", "DA_RadiantRelic": "装备", "DA_TheTraitTree": "装备", "DA_RollingForDays": "钱和牌", "DA_ClearMind": "钱和牌",
+            "DA_SliceOfLife": "钱和牌", "DA_OneTwosThree": "钱和牌", "DA_CelestialBlessingI": "战斗", "DA_TheDrop": "战斗", DICE: "羁绊"}
+    found = N.sorts(zh)
+    assert {i: found[i] for i in said} == said and set(found.values()) == set(N.SORTS)
+    more = {"a": "没有携带任何装备的弈子们获得30护甲。", "b": "获得1个【朔极之矛】。", "c": "每获得一次击杀，就会获得1金币。", "d": "获得2个5费弈子。"}
+    assert N.sorts(replace(zh, augments={i: Augment(i, i, desc=text) for i, text in more.items()})) == {"a": "战斗", "b": "装备", "c": "战斗", "d": "钱和牌"}
+
+
 def test_one_game_says_what_he_got_and_whether_he_used_it(zh, table):
     """骰子王一直没用上；古典乐纹章是 3-1 拿的，4-2 换成古典乐锤石才用上；主唱那时已经有两个；第二个古典乐纹章不再算。"""
     log = Log(zh, table)(0, bar=True, stage="2-1", level=5, items=[]).board(3, EARLY)

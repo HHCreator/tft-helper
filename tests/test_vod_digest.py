@@ -138,6 +138,9 @@ def test_augment_choices_are_compared_with_the_tier_list(zh, table):
     assert "4-2 没看清选了哪张：克隆 B、光明圣物 B、羁绊树 S" in D.text(d, zh)
     assert S._picked([d, d], zh) == ["三选一里档位有高有低的 4 次，选了最高档的 2 次（随便选大约 1 次；档位是 MetaTFT 现在的）"]
     assert S._picked([replace(d, picks=())], zh) == []
+    assert S._sorted([d] * 9, zh) == ["三选一爱选哪一类（选了几次/随便选大约几次）：2-1 装备 0/3、钱和牌 0/3、战斗 9/3、羁绊 0/0；"
+                                      "3-2 装备 0/6、钱和牌 9/3、战斗 0/0、羁绊 0/0"]
+    assert S._sorted([d] * 7, zh) == [] and S._sorted([d] * 9, zh)[0] in S.summary([replace(d, last="5-1")] * 9, zh)
     assert D.to_dict(d, zh)["picks"][0] == {"stage": "2-1", "kind": "augment", "cards": ["带之工匠", "Drop", "一二二三"], "picked": "Drop", "rerolls": 1}
 
 
@@ -185,6 +188,8 @@ def test_summary_compares_health_and_timing_with_the_place(zh, table, planner):
     hurt = [replace(d, place=5 + k % 2, points=tuple(replace(p, health=40) for p in d.points)) for k in range(4)]
     said = S.summary([*healthy, *hurt], zh, planner)
     assert "血量和名次：3-2 血比 40 多的 4 局平均第 1.50，别的 4 局第 5.50；" in said
+    rich = [replace(d, points=tuple(replace(p, gold=60 if k < 3 else 20) for p in d.points)) for k, d in enumerate([*healthy, *hurt][:8])]
+    assert "金币和名次：3-2 金比 20 多的 3 局平均第 " in S.summary(rich, zh, planner) and "金币和名次" not in S.summary(rich[:7], zh, planner)
     assert "定下来的回合和选路里这类阵容该定的回合比：早 4 局（平均第 1.50）、正好 4 局（平均第 5.50）" in said
     assert d.carry == (units("Jhin")[0], 0, 1) and "，4-2 起就在走（那回合 烬 从 0 张到 1 张）" in D.line(d, zh)     # 要追两星的是烬
     assert "定下来那回合，主 C 手里（中位数）：4 费 0 张到 1 张（8 局）" in said and D.to_dict(d, zh)["carry"] == ["烬", 0, 1]

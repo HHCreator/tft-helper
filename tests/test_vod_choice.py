@@ -46,6 +46,9 @@ def test_learning_finds_what_the_choices_follow():
     assert set(sorted(report.weights, key=report.weights.get)[-2:]) == {"关键牌", "场上的人"} and abs(report.weights["热门"]) < 0.5
     assert report.together > 0.85 > max(report.alone.values()) and report.luck == pytest.approx(0.1) and report.alone["热门"] < 0.3
     assert "解锁了" not in report.alone and C.study(found[:5]) is None
+    odd = [*found, *(C.Choice(x.rows[::-1]) for x in found[:12])]                 # 还有一位乱选的：不拿他自己的局去猜他
+    together = C.study(odd, ["甲"] * 20 + ["乙"] * 20 + ["丙"] * 12).together
+    assert together < report.together and C.study(found, ["甲"] * 40).together == report.together
     first, second = C.said("3-5", report, 选路=0.5)
     assert first.startswith("  3-5（40 局）只看装备 ") and first.endswith("，选路 50%，随便猜 10%") and second.startswith("    合起来时的分量：")
 

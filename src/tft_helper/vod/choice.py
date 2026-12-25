@@ -5,7 +5,7 @@
 
 - 只看一样：他最后走的那条能不能排进前几条，和随便换一条路比（Lead）。
 - 合起来看：各占多少分量，用条件逻辑回归学（从很多条路里选一条，几样东西加权相加，分越高越可能选它）。
-  每次拿别的局学、猜这一局，所以猜中几成不是死记出来的。
+  每次拿别的选手学、猜这一位（只有一位选手时，拿别的局猜这一局），所以猜中几成不是死记出来的，也不是一个人的习惯。
 """
 
 from __future__ import annotations
@@ -147,8 +147,8 @@ class Report:
     weights: dict[str, float]            # 每样多一个标准差，加多少分
 
 
-def study(found: Sequence[Choice]) -> Report | None:
-    """found 一局一个。局数太少时是 None。"""
+def study(found: Sequence[Choice], players: Sequence[str] = ()) -> Report | None:
+    """found 一局一个，players 是每局谁打的。局数太少时是 None。"""
     if len(found) < MIN_GAMES:
         return None
     raw = [np.array(c.rows) for c in found]
@@ -157,7 +157,9 @@ def study(found: Sequence[Choice]) -> Report | None:
     hit = lambda scores: _hit(*_place(scores.tolist(), float(scores[0]), 1e-9))  # noqa: E731
     alone = {name: mean(_hit(*_place(x[:, k].tolist(), float(x[0, k]), EVEN if k < 2 else 1e-9)) for x in raw)
              for k, name in enumerate(FACTORS) if name in ALONE}
-    together = mean(hit(x @ learn([*tables[:k], *tables[k + 1:]])) for k, x in enumerate(tables))
+    group = list(players) if len(set(players)) > 1 else list(range(len(tables)))
+    learned = {one: learn([x for x, g in zip(tables, group) if g != one]) for one in set(group)}
+    together = mean(hit(x @ learned[g]) for x, g in zip(tables, group))
     return Report(len(found), alone, together, mean(SHOWN_ROUTES / len(x) for x in raw), dict(zip(FACTORS, learn(tables).tolist())))
 
 

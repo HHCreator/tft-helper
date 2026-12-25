@@ -16,13 +16,13 @@ from tft_helper.dev.routes import LOCK, START, Planner, round_text
 from tft_helper.vod.choice import SHOWN_ROUTES, Lead, said, study
 from tft_helper.vod.digest import PICKS, POINTS, Digest, hand_text
 from tft_helper.vod.game import position, same_line, stage_at, stage_key
-from tft_helper.vod.nudge import followed
+from tft_helper.vod.nudge import SORTS, followed, sorts
 from tft_helper.vod.truth import total
 
 TIERS = "SABCD"               # 海克斯、装备的档位，从高到低
 ANYTIME = ("升级", "刚选完海克斯", "刚得到装备")     # 没换人的回合也会有的事：变阵的回合比平时多见得多，才像是它引起的
 DOWN = 5                      # 一回合搜这么多次以上算大搜
-MIN_SPLIT = 8                 # 至少这么多局才按血量分成两半比名次
+MIN_SPLIT = 8                 # 至少这么多局才按血量分成两半比名次；至少选过这么多次才看爱选哪一类海克斯
 MIDGAME = "4-2"               # 每位选手一行时，写到这回合手里有什么
 LEVELS = (6, 7, 8, 9)         # 每局一行的表里，写哪回合升到这几级
 
@@ -78,7 +78,7 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
         lines.append(f"  {comp(comp_id)}：{len(group)} 局" + (f"，平均第 {mean(got):.2f}" if got else "")
                      + (f"，{'、'.join(f'{s} 起 {n} 局' if n > 1 else f'{s} 起' for s, n in since.most_common(3))}" if since else "")
                      + _pace(group, snap, planner))
-    lines += _strength(digests, snap, planner) + _starts(digests, snap, planner) + _picked(digests, snap) + _reasons(digests, snap)
+    lines += _strength(digests, snap, planner) + _starts(digests, snap, planner) + _picked(digests, snap) + _sorted(digests, snap) + _reasons(digests, snap)
     seen, agreed = (sum(d.faces[k] for d in digests) for k in (0, 1))
     if seen:
         lines.append(f"自查：{seen} 回合看到了伤害统计里的英雄，和羁绊栏对得上 {agreed / seen:.0%}")
@@ -177,17 +177,20 @@ def _spent(digests: Sequence[Digest]) -> list[str]:
 
 
 def _health(digests: Sequence[Digest]) -> list[str]:
-    """到定阵点时血多的一半和血少的一半，最后各平均第几：看得出前面掉的血要不要紧。"""
-    out = []
-    for stage in POINTS:
-        got = [(p.health, d.place) for d in digests if d.place for p in d.points if p.stage == stage and p.health is not None]
-        if len(got) < MIN_SPLIT:
-            continue
-        middle = median_low(health for health, _ in got)
-        more, less = ([place for health, place in got if (health > middle) == side] for side in (True, False))
-        if more and less:
-            out.append(f"{stage} 血比 {middle} 多的 {len(more)} 局平均第 {mean(more):.2f}，别的 {len(less)} 局第 {mean(less):.2f}")
-    return ["血量和名次：" + "；".join(out)] if out else []
+    """到定阵点时血（钱）多的一半和少的一半，最后各平均第几：看得出前面掉的血要不要紧，攒下的钱值不值。"""
+    lines = []
+    for title, word, read in (("血量和名次", "血", lambda p: p.health), ("金币和名次", "金", lambda p: p.gold)):
+        out = []
+        for stage in POINTS:
+            got = [(read(p), d.place) for d in digests if d.place for p in d.points if p.stage == stage and read(p) is not None]
+            if len(got) < MIN_SPLIT:
+                continue
+            middle = median_low(value for value, _ in got)
+            more, less = ([place for value, place in got if (value > middle) == side] for side in (True, False))
+            if more and less:
+                out.append(f"{stage} {word}比 {middle} 多的 {len(more)} 局平均第 {mean(more):.2f}，别的 {len(less)} 局第 {mean(less):.2f}")
+        lines += [f"{title}：" + "；".join(out)] if out else []
+    return lines
 
 
 def _timing(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None) -> list[str]:
@@ -236,11 +239,11 @@ def _guessed(digests: Sequence[Digest]) -> list[str]:
     """现在这个版本的录像，定下来以前每样东西能猜中几成他最后走哪条，合起来又是几成、各占多少分量，和选路比。"""
     out = []
     for stage in POINTS:
-        found = [p for d in digests if not d.old and d.settled and position(stage) <= position(d.settled) for p in d.points if p.stage == stage and p.choice]
-        report = study([p.choice for p in found])
+        found = [(d.player, p) for d in digests if not d.old and d.settled and position(stage) <= position(d.settled) for p in d.points if p.stage == stage and p.choice]
+        report = study([p.choice for _, p in found], [player for player, _ in found])
         if report:
-            out += said(stage, report, 选路=mean(p.listed for p in found))
-    return [f"他最后走的那条，早早就排得进前 {SHOWN_ROUTES} 吗（定下来以前；合起来的那个每次拿别的局学、猜这一局）：", *out] if out else []
+            out += said(stage, report, 选路=mean(p.listed for _, p in found))
+    return [f"他最后走的那条，早早就排得进前 {SHOWN_ROUTES} 吗（定下来以前；合起来的那个每次拿别的选手学、猜这一位）：", *out] if out else []
 
 
 def _worn(digests: Sequence[Digest]) -> list[str]:
@@ -265,6 +268,20 @@ def _picked(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
     """选海克斯、选装备照不照网站的档位：选了几张里最高档的有几次，随便选大约会有几次。"""
     return [f"{word}里档位有高有低的 {count} 次，选了最高档的 {hits} 次（随便选大约 {luck:.0f} 次；档位是 MetaTFT 现在的）"
             for kind, word in PICKS.items() for count, hits, luck in [_best(digests, snap, kind)] if count]
+
+
+def _sorted(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
+    """三选一爱选哪一类海克斯：选了几次，和从摆出来的几张里随便选大约几次比，按哪回合选的分开。"""
+    sort, seen = sorts(snap), {}
+    for p in (p for d in digests for p in d.picks if p.kind == "augment" and p.picked in sort):
+        cards = [sort[a] for a in p.cards if a in sort]
+        if len(cards) > 1:
+            seen.setdefault(p.stage, []).append((sort[p.picked], cards))
+    out = []
+    for stage, got in sorted(seen.items(), key=lambda kv: position(kv[0])):
+        if len(got) >= MIN_SPLIT:
+            out.append(f"{stage} " + "、".join(f"{one} {sum(took == one for took, _ in got)}/{sum(cards.count(one) / len(cards) for _, cards in got):.0f}" for one in SORTS))
+    return [f"三选一爱选哪一类（选了几次/随便选大约几次）：{'；'.join(out)}"] if out else []
 
 
 def _best(digests: Sequence[Digest], snap: Snapshot, kind: str) -> tuple[int, int, float]:
