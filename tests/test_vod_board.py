@@ -192,7 +192,8 @@ def test_a_misread_trait_count_does_not_hide_a_seen_face(zh, table):
     board = units("Thresh Jhin Mel Galio KSante Nasus")
     whole = trait_panel(board, zh, table)
     k = next(i for i, r in enumerate(whole.rows) if r.count and r.count >= 2)
-    wrong = TraitCount(whole.rows[k].trait, whole.rows[k].count - 1, whole.rows[k].active)
+    trait, less = whole.rows[k].trait, whole.rows[k].count - 1
+    wrong = TraitCount(trait, less, less >= table.first[trait])
     panel = TraitPanel((*whole.rows[:k], wrong, *whole.rows[k + 1:]), whole.hidden)
     seen = [u for u in board if wrong.trait in table.units[u]]
     out = solve_game([Clue(((panel, 1.0),), len(board), Counter(board), sure=tuple(seen))], table)[0]
@@ -212,6 +213,15 @@ def test_a_seen_face_helps_the_rounds_around_it(zh, table):
     rest = [u for u in board if u != unit("Zac")]
     out = solve_game([clue(board, zh, table, bought=rest), clue(board, zh, table, sure=units("Zac")), clue(board, zh, table)], table)
     assert all(unit("Zac") in guess.units and unit("Taric") not in guess.units for guess in out)
+
+
+def test_the_next_look_says_who_may_already_be_there(zh, table):
+    """没看到伤害统计的回合，板凳上的人也能凑出同样的羁绊栏：下一回合看到了没见他买过的伊莉丝，这回合多半就已经是她。"""
+    before = units("Annie Evelynn KSante Yasuo Illaoi Swain")
+    after = [unit("Elise") if u == unit("Annie") else u for u in before]
+    bought = [*before, *units("Ekko Galio Mel Thresh Braum")]
+    clues = [clue(before, zh, table, bought=bought * 3, sure=before, spare=0), clue(after, zh, table), clue(after, zh, table, sure=after, spare=0)]
+    assert [set(out.units) for out in solve_game(clues, table)] == [set(before), set(after), set(after)]
 
 
 def test_three_emblems_when_everyone_was_seen(zh, table):
@@ -261,6 +271,29 @@ def test_a_lit_unique_trait_means_the_champion_is_there(zh, table):
                    for out in solve_game([Clue(lit, 5, sure=tuple(others), spare=spare)] * 2, table))
     out = solve_game([Clue(lit, 5, sure=(*others, other), spare=0)], table)[0]
     assert set(out.units) == {*others, other} and not out.agrees
+
+
+def test_a_lit_trait_with_too_small_a_number(zh, table):
+    """羁绊亮着，数字却不到第一档：是没读准（金色的 16 读成 1），当成不知道是几，不是对不上，也不拿去凑纹章。"""
+    board = units("Thresh Jhin Mel Galio KSante Nasus")
+    whole = trait_panel(board, zh, table)
+    k, row = next((i, r) for i, r in enumerate(whole.rows) if r.active and table.first[r.trait] >= 2)
+    panel = replace(whole, rows=(*whole.rows[:k], replace(row, count=1), *whole.rows[k + 1:]))
+    for sure, spare in ((board, 0), (board[1:], 1)):
+        out = solve_game([Clue(((panel, 1.0),), 6, Counter(board), sure=tuple(sure), spare=spare)], table)[0]
+        assert set(out.units) == set(board) and out.agrees and not out.emblems
+
+
+def test_a_grey_row_does_not_put_its_champion_on_the_board(zh, table):
+    """名单不全的羁绊（合奏）写着 1/3、灰的：不能因为名单里只有娑娜，就当她在场。"""
+    loose = replace(table, units={**table.units, "DA_Sona19": frozenset({"DA_Collab19", "DA_Sona19_UniqueTrait"})}, cost={**table.cost, "DA_Sona19": 5},
+                    first={**table.first, "DA_Collab19": 3, "DA_Sona19_UniqueTrait": 1}, loose={*table.loose, "DA_Collab19"})
+    board = units("Olaf Taric Nasus Sett")
+    panel = trait_panel(board, zh, table)
+    for active in (False, True):
+        rows = (*panel.rows[:8], TraitCount("DA_Collab19", 3 if active else 1, active))
+        out = solve_game([Clue(((replace(panel, rows=rows, covered=True, hidden=0), 1.0),), 4, sure=board, spare=0)], loose)[0]
+        assert set(out.units) == set(board) and out.agrees
 
 
 def test_a_changed_name_of_a_unique_trait(zh, table):

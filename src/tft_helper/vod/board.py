@@ -45,6 +45,7 @@ ENTER_NEW = {1: -0.8, 2: -0.6, 3: 0.2}               # 这回合刚买的，按�
 ENTER_RECENT, ENTER_OLD, ENTER_NEVER = -2.9, -4.8, -6.2   # 一两回合前买的；更早买的；没见他买过
 ENTER_MAYBE = -1.8                                   # 这回合可能买过（几张里不知道是哪一张）
 RECENT_ROUNDS = 2
+SOON = 4                                                # 没看到伤害统计的回合，往后看这么多回合里下一次看到的
 TOO_DEAR = -1.0                                      # 没买过，而且这个等级还刷不出这么贵的：每贵一费
 BOUGHT_ON_BOARD, NOT_BOUGHT_ON_BOARD = 1.7, -0.1     # 场上有的更常继续买
 LEAVE_EASIER = (0.0, -0.5, 0.0, 1.0, 3.3, 6.3, 9.3)  # 一回合换下几个：大搜之后常常一次换掉四五个，不算稀奇
@@ -191,7 +192,9 @@ def _needs(panel: TraitPanel, table: TraitTable, emblems: Counter[str], misread:
         if trait == misread:
             low[trait], high[trait] = 0, 99
             continue
-        if trait in table.starred:
+        if row.active and row.count is not None and row.count < first:       # 亮着，数字却不到第一档：没读准（金色的 16 读成 1），只知道不比这少
+            a, b = max(1, row.count), 99
+        elif trait in table.starred:
             if row.count is not None:
                 a, b = -(-row.count // STARS), row.count
             else:
@@ -409,6 +412,7 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
     hinted: set[str] = set()                 # 可能买过的
     known: Counter[str] = Counter()
 
+    ahead_of = _soon(clues, table)
     steps = []                               # 每个推得出来的回合：(第几回合, 组合, 0/1 矩阵, 自身分数, 留下, 买了)
     for now, clue in enumerate(clues):
         if clue is None:
@@ -423,7 +427,7 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
         for clue in _readings(clue, table):
             sure = tuple(u for u in dict.fromkeys(clue.sure) if u in at)
             maybe = {same for unit in (*clue.maybe, *sure) for same in table.same_name(unit)}
-            owned = {names[i] for i in np.flatnonzero(copies)} | seen | hinted | maybe
+            owned = {names[i] for i in np.flatnonzero(copies)} | seen | hinted | maybe | ahead_of[now]
             found: dict[tuple[frozenset[str], tuple[str, ...]], Candidate] = {}
             for panel, weight in clue.panels:
                 for c in candidates(panel, table, size=clue.size, owned=owned, emblems=known.elements(), weight=weight, sure=sure, spare=clue.spare):
@@ -452,7 +456,7 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
                 enter[i] = _by_copies(ENTER_NEW, int(copies[i]))
             elif copies[i]:
                 enter[i] = ENTER_RECENT if now - last[i] <= RECENT_ROUNDS else ENTER_OLD
-            elif unit in hinted:
+            elif unit in hinted or unit in ahead_of[now]:
                 enter[i] = ENTER_MAYBE if unit in maybe else ENTER_OLD
             else:
                 enter[i] = ENTER_NEVER + TOO_DEAR * max(0, table.cost[unit] - MAX_COST_AT.get(clue.size, 7))
@@ -490,13 +494,23 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
     return out
 
 
+def _soon(clues: Sequence[Clue | None], table: TraitTable) -> list[set[str]]:
+    """每回合：接下来几回合里，下一次看到伤害统计时在场的。没见他买过的，也可能现在就已经在场了。"""
+    out: list[set[str]] = [set() for _ in clues]
+    for k, clue in enumerate(clues):
+        if clue is None or not clue.sure:
+            later = next((c for c in clues[k + 1:k + 1 + SOON] if c is not None and c.sure), None)
+            out[k] = {same for unit in (later.sure if later else ()) for same in table.same_name(unit)}
+    return out
+
+
 def _readings(clue: Clue, table: TraitTable) -> list[Clue]:
     """看到了伤害统计，羁绊栏里又亮着一个人独有的羁绊，他却不在统计里：先当他在场、只是头像没认出来（升级以后换了头像的萨勒芬妮），
     这样和羁绊栏还对不上，再照看到的来（羁绊栏是换人以前的）。"""
     if not clue.sure:
         return [clue]
-    lit = [{table.alias.get(row.trait, row.trait) for row in panel.rows} for panel, _ in clue.panels]
-    alone = Counter(t for traits in table.units.values() for t in traits)
+    lit = [{table.alias.get(row.trait, row.trait) for row in panel.rows if row.active} for panel, _ in clue.panels]
+    alone = Counter(t for traits in table.units.values() for t in traits if t not in table.loose)       # “合奏”名单不全，不只娑娜一个人有
     there = [u for u, traits in sorted(table.units.items()) if any(alone[t] == 1 and all(t in rows for rows in lit) for t in traits)
              and not any(same in clue.sure for same in table.same_name(u))]
     return [replace(clue, sure=(*clue.sure, *there), spare=None if clue.spare is None else max(0, clue.spare - len(there))), clue] if there else [clue]
