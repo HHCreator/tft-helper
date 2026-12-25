@@ -109,6 +109,17 @@ def test_only_files_in_one_folder_are_one_stream(whole):
     assert not T.join(tape(first, "甲/P1.mp4"), tape(rest, "乙/P2.mp4")) and T.join(tape(first, "甲/P1.mp4"), tape(rest, "甲/P2.mp4"))
 
 
+def test_one_game_files_are_never_joined(whole, tmp_path):
+    """旁边有 MetaTFT 记录的是一局一个文件：前一个结尾带着下一局的开头，也不把下一个文件接过来。"""
+    first, rest = cut(*whole, 325.0)
+    a, b = str(tmp_path / "2026-12-23 22.43 第1名.mp4"), str(tmp_path / "2026-12-23 23.20 第7名.mp4")
+    assert T.record_of(Path(a)) == tmp_path / "2026-12-23 22.43 第1名.metatft.json"
+    T.record_of(Path(a)).write_text("{}", encoding="utf-8")
+    assert not T.join(tape(first, a), tape(rest, b))
+    T.record_of(Path(a)).unlink()
+    assert T.join(tape(first, a), tape(rest, b))
+
+
 @pytest.mark.parametrize(("folder", "name"), [
     ("某人", "某人"), ("某人-1220", "某人"), ("某人 2026-12-20", "某人"), ("some_one_20261220", "some_one"),
     ("Player2", "Player2"), ("2026-12-20", "2026-12-20"),
@@ -204,6 +215,7 @@ ONE, TWO = "[BV1xx411c7mD]", "[BV1yy411c7mE]"
     ([f"2026-12-20 【甲】直播回放 {ONE} P01", f"2026-12-20 【乙】直播回放 {TWO} P01"], ["【甲】直播回放", "【乙】直播回放"]),       # 两个人同一天的
     ([f"2026-12-20 直播回放 {ONE} P01", f"2026-12-20 直播回放 {TWO} P01"], [ONE, TWO]),                                # 只有编号分得清
     (["2026-12-20 晚上的回放 上", "2026-12-20 晚上的回放 下"], ["晚上的回放 上", "晚上的回放 下"]),                         # 标题里的字去掉就分不清
+    (["2026-12-23 22.43 第1名 [v1234567890_20695]", "2026-12-23 23.20 第7名 [v1234567890_22917]"], ["2026-12-23 22.43", "2026-12-23 23.20"]),       # 一局一个文件的
     (["对局 1", "对局 2"], ["对局 1", "对局 2"]),                                                                 # 本来就短
     ([f"2026-12-20 【某人】直播回放 {ONE}"], [f"2026-12-20 【某人】直播回放 {ONE}"]), ([], []),
 ])

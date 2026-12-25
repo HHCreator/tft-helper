@@ -258,14 +258,30 @@ def test_games_with_a_record_are_checked_against_it(zh, table):
     real = {"place": 2, "level": 9, "last_round": "5-1", "augments": None, "units": [
         {"id": thresh, "stars": 1, "items": [f"{EDGE}Radiant"]}, {"id": mel, "stars": 1}, {"id": jhin, "stars": 2, "items": ["DA_GiantSlayer"]},
         {"id": galio}, {"id": nasus, "stars": games[0].rounds[-1].stars[nasus]}, {"id": ziggs, "stars": 1}, {"id": "DA_训练假人", "stars": 1}]}
-    k, checks = truth.compare(games, real, zh)
-    assert len(games) == 2 and k == 0
+    game, checks = truth.compare(games, real, zh)
+    assert len(games) == 2 and game is games[0]
     assert truth.text(checks) == (
         "名次 1/1 等级 0/1 最后一回合 1/1 英雄 5/6 星级 3/4 装备 1/2｜等级 认成 8，其实是 9；英雄 漏 吉格斯，多 奎桑提；星级 烬 认成 1 星，其实 2 星；"
         f"装备 漏 {zh.name('DA_GiantSlayer')}，多 {zh.name(SWORD)}")
-    d = replace(D.digest(games[0], zh), checks=checks)
+    d = replace(D.digest(game, zh), checks=checks)
     assert "  和 MetaTFT 的记录比 名次 1/1 " in D.text(d, zh) and D.to_dict(d, zh)["checks"][1]["wrong"] == "认成 8，其实是 9"
     assert "和 MetaTFT 的记录比了 2 局：名次 2/2，等级 0/2，最后一回合 2/2，英雄 10/12，星级 6/8，装备 2/4" in S.summary([d, d], zh)
+
+
+def test_what_the_result_page_did_not_show_comes_from_the_record(zh, table):
+    """结算页一闪就关了，没看清：比的时候照实写没看到，比完名次、最后谁带什么都用记录里的。"""
+    rows, end = played(zh, table)
+    game = build([r for r in rows if r.kind != "result"], zh, table, end)[0]
+    assert game.place is None and not game.final
+    jhin, mel = units("Jhin Mel")
+    real = {"place": 4, "units": [{"id": mel, "stars": 1, "items": []}, {"id": jhin, "stars": 2, "items": [f"{EDGE}Radiant", SWORD, SWORD]}, {"id": jhin, "stars": 1}]}
+    game, checks = truth.compare([game], real, zh)
+    assert truth.text(checks).startswith("名次 0/1 英雄 2/2 ") and "名次 没看到，其实是 4" in truth.text(checks) and "装备" not in truth.text(checks)
+    truth.fill(game, real, zh)
+    assert (game.place, game.over, game.final, game.carriers) == (4, True, (jhin, mel), (jhin,))
+    assert game.final_items == (EDGE, SWORD, SWORD) and game.final_stars == {mel: 1, jhin: 2}
+    said = D.text(replace(D.digest(game, zh), checks=checks), zh)
+    assert "没看到最后第几名" not in said and f"  记录里最后的棋盘 烬 2 星（{zh.name(f'{EDGE}Radiant')}、" in said
 
 
 def test_without_route_data_the_digest_still_works(game, zh):
@@ -545,7 +561,9 @@ def test_the_record_next_to_a_video_is_used(folder, capsys):
     (place / "c.metatft.json").write_text("写坏了", encoding="utf-8")
     assert cli.main([str(place)]) == 0
     assert "和 MetaTFT 的记录比了 1 局：名次 0/1，最后一回合 1/1\n" in capsys.readouterr().out
-    assert "  和 MetaTFT 的记录比 名次 0/1 最后一回合 1/1｜名次 认成 1，其实是 4\n" in (place / "汇总.txt").read_text(encoding="utf-8")
+    saved = (place / "汇总.txt").read_text(encoding="utf-8")
+    assert "  和 MetaTFT 的记录比 名次 0/1 最后一回合 1/1｜名次 认成 1，其实是 4\n" in saved
+    assert "\na｜4｜" in saved                # 后面的汇总都用记录里的名次
 
 
 def test_summary_only_uses_what_is_already_there(folder, capsys):

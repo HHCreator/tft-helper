@@ -19,6 +19,7 @@ from tft_helper.vod.reader import Reading
 from tft_helper.vod.video import Video
 
 READINGS = ".readings.jsonl"
+RECORD = ".metatft.json"      # 一局一个文件的录像，旁边放着 MetaTFT 对这一局的记录（truth.py）
 SEAM = 1.0                    # 接的地方隔开几秒（真正少了多久不知道）
 MOST_MISSED = 4               # 换文件时最多少几个回合：再多就当成别的局
 SHORT = 16                    # 录像的名字多宽就不用缩了（一个汉字算两格）
@@ -39,6 +40,10 @@ def who(path: Path) -> str:
 
 def stem_of(path: Path) -> str:
     return path.name[:-len(READINGS)] if path.name.endswith(READINGS) else path.stem
+
+
+def record_of(path: Path) -> Path:
+    return path.with_name(f"{stem_of(path)}{RECORD}")
 
 
 def short_names(names: Sequence[str]) -> list[str]:
@@ -158,8 +163,9 @@ def _edge(readings: Sequence[Reading], end: float, *, first: bool) -> tuple[_Edg
 
 
 def join(a: Tape, b: Tape) -> bool:
-    """b 的开头是 a 结尾没打完的那一局时，把那半局从 b 挪到 a 的后面。不在一个文件夹里的不是同一场。"""
-    if a.path.parent != b.path.parent:
+    """b 的开头是 a 结尾没打完的那一局时，把那半局从 b 挪到 a 的后面。不在一个文件夹里的不是同一场；
+    有记录的是一局一个文件，结尾带着下一局的开头也不接。"""
+    if a.path.parent != b.path.parent or any(record_of(tape.path).is_file() for tape in (a, b)):
         return False
     before, _ = _edge(a.readings, a.end, first=False)
     after, stop = _edge(b.readings, b.end, first=True)

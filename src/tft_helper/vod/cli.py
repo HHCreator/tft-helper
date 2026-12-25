@@ -367,14 +367,15 @@ def games_of(session: Session, tape: Tape) -> tuple[list[Any], list[Any]]:
     if tape.meta.get("set") and tape.meta["set"] != snap.tft_set:
         print(f"提示：录像是 {tape.meta['set']} 的，MetaTFT 现在是 {snap.tft_set}，名字和阵容可能对不上", file=sys.stderr)
     games = build(tape.readings, snap, TraitTable.from_snapshot(snap), tape.end)
+    checks: tuple[truth.Check, ...] = ()
+    if games and (real := truth.load(tape.path)):
+        game, checks = truth.compare(games, real, snap)
+        truth.fill(game, real, snap)
+        games = [game]
     day = recorded(tape.path)
     old = day if day and day < session.patch_day() else ""
-    digests = [replace(digest(game, snap, session.planner(), name, old), player=who(tape.path))
-               for game, name in zip(games, tape.titles(len(games)))]
-    if games and (real := truth.load(tape.path)):
-        k, checks = truth.compare(games, real, snap)
-        digests[k] = replace(digests[k], checks=checks)
-    return games, digests
+    return games, [replace(digest(game, snap, session.planner(), name, old), player=who(tape.path), checks=checks)
+                   for game, name in zip(games, tape.titles(len(games)))]
 
 
 def write_games(session: Session, tape: Tape, games: Sequence[Any], digests: Sequence[Any], folder: Path) -> list[Path]:

@@ -570,7 +570,7 @@ def text(d: Digest, snap: Snapshot) -> str:
     if d.cards:
         lines.append("  关键牌 " + "；".join(card_text(c, snap) for c in d.cards))
     if d.final:
-        lines.append("  结算页 " + "、".join(
+        lines.append(f"  {'记录里最后的棋盘' if d.checks else '结算页'} " + "、".join(
             snap.short_name(u) + (f" {stars} 星" if stars > 1 else "") + (f"（{'、'.join(map(snap.name, worn))}）" if worn else "")
             for u, stars, worn in d.final))
     if d.doubts:
