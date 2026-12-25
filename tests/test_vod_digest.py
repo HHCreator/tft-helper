@@ -197,6 +197,16 @@ def test_several_players_get_a_line_each(game, zh):
     assert not any("位选手" in line for line in S.summary([replace(d, player="甲")] * 2, zh).splitlines())
 
 
+def test_a_table_with_a_line_for_each_whole_game(game, zh, planner):
+    d = D.digest(game, zh, planner, "甲 P01")
+    blind = replace(d, label="甲 P02", place=None, comp="", settled="", carry=None, tempo=D.Tempo(), points=d.points[:1])
+    said = S.table([d, blind, replace(d, first="4-1")], zh).splitlines()                    # 第三局只录到半局
+    assert said == [
+        "局｜名次｜最后的阵容｜定下来｜那回合主 C｜升 6/7/8/9｜搜牌｜大变阵｜3-2 金/血｜3-5 金/血｜4-2 金/血｜5-1 金/血",
+        "甲 P01｜2｜古典乐 锤石｜4-2｜烬 0 到 1 张｜4-2/4-2/4-2/没升｜0｜1｜34/88｜34/84｜50/76｜50/66",
+        "甲 P02｜?｜?｜?｜?｜没升/没升/没升/没升｜0｜1｜34/88｜没到｜没到｜没到"]
+
+
 def test_what_pointed_at_the_comp_he_ended_up_with(zh, planner):
     """不管阵容强弱，只看手里的装备、只看关键牌，他最后走的排第几：和别的差不多时平分机会，手里什么都没有时说不上来。"""
     def seen(comp, built=(), **copies):
@@ -490,7 +500,8 @@ def test_a_folder_is_done_once_and_summed_up(folder, capsys):
     assert "[1/3] a：第 1" in said and "[2/3] b 坏的.mkv：没认成" in said and "[3/3] c：第 3" in said
     assert "2 局，平均第 2.00" in said and "没认成的 1 个" in said
     assert {p.name for p in place.iterdir()} >= {"a.html", "a.json", "a.readings.jsonl", "汇总.txt", "汇总.json"}
-    assert "3-2 6 级" in (place / "汇总.txt").read_text(encoding="utf-8")
+    saved = (place / "汇总.txt").read_text(encoding="utf-8")
+    assert "3-2 6 级" in saved and "\na｜1｜古典乐 锤石｜4-2｜" in saved
     assert len(json.loads((place / "汇总.json").read_text(encoding="utf-8"))) == 2
 
     # 再跑一次：认过的不再认；录像删了、读数还在的也算

@@ -185,7 +185,8 @@ def test_recordings_from_an_older_patch_are_not_compared(folder, capsys):
         (folder / f"P11{end}").rename(folder / f"2026-12-10 P11{end}")
     assert cli.main([str(folder)]) == 0
     assert "1 局是 19.2b 以前录的" in capsys.readouterr().out
-    old, new = (folder / "汇总.txt").read_text(encoding="utf-8").split("\n\n")[1:]
+    rows, old, new = (folder / "汇总.txt").read_text(encoding="utf-8").split("\n\n")[1:]
+    assert rows.startswith("每局一行：\n") and len(rows.splitlines()) == 4
     assert "录像是 2026-12-10 的，早于现在的版本 19.2b" in old and "3-2 6 级" in old and "选路首选" not in old and "节奏" in old
     assert "早于现在的版本" not in new and "选路首选" in new
     assert [T.recorded(Path(x)) for x in ("20261210_1.mp4", "对局 2026.mp4", "BV1202612109.mp4")] == ["2026-12-10", "", ""]

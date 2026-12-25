@@ -20,6 +20,7 @@ ANYTIME = ("升级", "刚选完海克斯", "刚得到装备")     # 没换人的
 DOWN = 5                      # 一回合搜这么多次以上算大搜
 MIN_SPLIT = 8                 # 至少这么多局才按血量分成两半比名次
 MIDGAME = "4-2"               # 每位选手一行时，写到这回合手里有什么
+LEVELS = (6, 7, 8, 9)         # 每局一行的表里，写哪回合升到这几级
 
 
 def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None = None, *, most: int = 30) -> str:
@@ -82,6 +83,21 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
         lines.append(f"没看清的地方多、先别拿来下结论的 {len(bad)} 局：" + "、".join(
             f"{d.label}（疑点 {len(d.doubts)} 处，{d.rounds} 回合里 {len(d.unsure)} 回合棋盘没把握）" for d in bad))
     return "\n".join(lines + cut)
+
+
+def table(digests: Sequence[Digest], snap: Snapshot) -> str:
+    """每局一行的表：挑局、画图用。只录到半局的不写。"""
+    said = lambda value: "?" if value is None else str(value)  # noqa: E731
+    rows = [["局", "名次", "最后的阵容", "定下来", "那回合主 C", f"升 {'/'.join(map(str, LEVELS))}", "搜牌", "大变阵", *(f"{stage} 金/血" for stage in POINTS)]]
+    for d in digests:
+        if d.half:
+            continue
+        at = {p.stage: f"{said(p.gold)}/{said(p.health)}" for p in d.points}
+        rows.append([d.label, said(d.place), snap.comp(d.comp).name if d.comp else "?", d.settled or "?",
+                     "{} {} 到 {} 张".format(snap.short_name(d.carry[0]), *d.carry[1:]) if d.landed and d.carry else "?",
+                     "/".join(d.tempo.reached(level) or "没升" for level in LEVELS),
+                     str(d.tempo.rolled), str(len(d.turns)), *(at.get(stage, "没到") for stage in POINTS)])
+    return "\n".join("｜".join(row) for row in rows)
 
 
 def _middle(values: Iterable[float | None]) -> str:

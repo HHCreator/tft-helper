@@ -495,7 +495,7 @@ def stories(session: Session, paths: Sequence[Path], args: argparse.Namespace) -
 def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> list[Path]:
     """一个个认，出错的跳过，每局只打一行；最后出一张汇总。随时可以按 Ctrl+C 停下，下次接着认。"""
     from tft_helper.vod import digest as D
-    from tft_helper.vod.summary import summary
+    from tft_helper.vod.summary import summary, table
 
     snap, found, files = session.snap("zh"), [], []
     failed: list[str] = []
@@ -530,7 +530,7 @@ def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> 
     print("\n" + report)
     folder = args.out or paths[0].parent
     everything = folder / f"{SUMMARY}.txt"
-    everything.write_text(report + "\n\n" + "\n\n".join(D.text(d, snap) for d in found) + "\n", encoding="utf-8")
+    everything.write_text("\n\n".join([report, f"每局一行：\n{table(found, snap)}", *(D.text(d, snap) for d in found)]) + "\n", encoding="utf-8")
     data = folder / f"{SUMMARY}.json"
     data.write_text(json.dumps([{"video": file, "player": d.player, **D.to_dict(d, snap)} for file, d in zip(files, found)], ensure_ascii=False, indent=1),
                     encoding="utf-8")
