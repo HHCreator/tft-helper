@@ -869,6 +869,12 @@ def is_mine(seen: Reading, panel: TraitPanel, table: TraitTable) -> bool:
     return sum(u in table.units for u, _ in seen.value) < MIN_FOREIGN or 2 * fits >= sum(counts.values())
 
 
+def _spare(found: Sequence[Reading], size: int) -> int | None:
+    """场上 size 个人，伤害统计里看得最全的那一份还差几个没认出来。两个同名的是两行。没看到伤害统计是 None。"""
+    seen = [(sum(bool(unit) for unit, _ in r.value), len(r.value)) for r in found]
+    return min((max(size, rows) - known for known, rows in seen if known), default=None)
+
+
 def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]:
     """一回合的几份伤害统计合成一份：英雄 → 几星，伤害高的在前。
 
@@ -959,7 +965,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         if panels and r.size:
             clues.append(Clue(panels, r.size, dict(pending), tuple(worn.elements()),
                               tuple(u for e in maybe for u in e.options),
-                              tuple(dict.fromkeys((*r.fought, *(final if k + 1 == len(timeline) else ()))))))
+                              tuple(dict.fromkeys((*r.fought, *(final if k + 1 == len(timeline) else ())))), _spare(own, r.size)))
             pending, maybe = Counter(), []
         else:
             clues.append(None)

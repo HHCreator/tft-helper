@@ -13,6 +13,7 @@ from tft_helper.vod.game import (
     ShopEvent,
     Span,
     _panels,
+    _spare,
     build,
     choices,
     emblem_traits,
@@ -586,12 +587,29 @@ def test_the_second_page_of_traits_is_not_the_board(zh, table):
     assert early.rounds[0].board.units == units("Olaf")                                                     # 人少的时候本来就没几行
 
 
+def test_nobody_is_added_when_everyone_was_seen(zh, table):
+    """伤害统计里的人数和场上人数一样多，羁绊栏里多出来的只能是纹章、海克斯给的，不再推出一个没上场的英雄。"""
+    board, extra = "Olaf Taric Nasus Sett Kennen Annie", tuple(table.units[unit("Ashe")])       # 正好是艾希的两个羁绊
+    log = Log(zh, table)
+    for k, stage in enumerate(("3-1", "3-2", "3-3", "3-5", "3-6")):
+        log(40 * k, stage=stage, bar=True, level=6).board(40 * k + 5, board, emblems=extra)
+        if stage != "3-5":                                                                       # 这回合没看到伤害统计
+            log.team(40 * k + 37, board)
+    (game,) = build(log.rows, zh, table, 200.0)
+    assert [set(r.board.units) for r in game.rounds] == [set(units(board))] * 5
+    assert all(r.board.agrees and set(r.board.emblems) == set(extra) and not r.entered for r in game.rounds)
+    twice = Log(zh, table)(0, stage="3-1", bar=True, level=7).shop(1, "Ashe Galio Mel Jhin -", 40).shop(2, "- Galio Mel Jhin -", 38)
+    twice.board(5, board)(6, units=[7, 7]).team(37, board + " Olaf")                              # 带了两个奥拉夫，少的那个不是艾希
+    (game,) = build(twice.rows, zh, table, 60.0)
+    assert set(game.rounds[0].board.units) == set(units(board)) and _spare(twice.rows[-1:], 7) == 0
+
+
 def test_stars_are_read_when_seen_and_guessed_otherwise(zh, table):
     """打的时候看到几星就是几星；没看到的回合，按以前看到的和买过几张估，取大的。"""
     log = Log(zh, table)(0, stage="3-1", bar=True, level=5).shop(1, "Nasus Nasus Nasus Olaf Sett", 40).board(3, "Olaf Taric Nasus Sett Kennen")
     for k in range(3):
         log.shop(4 + k, " ".join(["-"] * (k + 1) + ["Nasus"] * (2 - k) + ["Olaf", "Sett"]), 38 - 2 * k)
-    log(40, stage="3-2").board(45, "Olaf Taric Nasus Sett Kennen").team(75, "Nasus2 Taric2 Olaf Olaf2 Sett")
+    log(40, stage="3-2").board(45, "Olaf Taric Nasus Sett Kennen")(46, units=[6, 6]).team(75, "Nasus2 Taric2 Olaf Olaf2 Sett")
     log(80, stage="3-3").board(85, "Olaf Taric Nasus Sett Kennen")
     (game,) = build(log.rows, zh, table, 120.0)
     nasus, taric, olaf, sett = units("Nasus Taric Olaf Sett")
