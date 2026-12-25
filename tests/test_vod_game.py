@@ -513,12 +513,12 @@ def test_the_portal_does_not_change_how_many_are_on_board(zh, table):
 
 
 def test_damage_numbers_opened_while_planning_are_from_the_last_fight():
-    """备战时自己点开伤害统计，看到的是上一次打的；前面是选秀，就再往前一回合。"""
+    """备战、选秀时自己点开伤害统计，看到的是上一次打的；前面是选秀，就再往前一回合。"""
     timeline = [Span(0, 60, "3-2"), Span(60, 120, "3-3"), Span(120, 150, "3-4"), Span(150, 210, "3-5"), Span(210, 230, "3-6")]
     log = Log()
-    for t in (3, 55, 62, 74, 115, 152, 170, 205, 215, 228):
+    for t in (3, 55, 62, 74, 115, 146, 152, 170, 205, 215, 228):
         log(t, team=[[unit("Jhin"), 1]])
-    assert [[r.t for r in found] for found in teams(log.rows, timeline)] == [[55, 62, 74], [115, 152, 170], [], [205, 215], [228]]
+    assert [[r.t for r in found] for found in teams(log.rows, timeline)] == [[55, 62, 74], [115, 146, 152, 170], [], [205, 215], [228]]
 
 
 def test_faces_in_the_damage_numbers_are_on_the_board(zh, table):
@@ -526,7 +526,7 @@ def test_faces_in_the_damage_numbers_are_on_the_board(zh, table):
     first, later = "Nasus Mel Thresh Jhin Galio KSante Zac", "Nasus Mel Thresh Jhin Galio KSante Taric"
     log = Log(zh, table)(0, stage="4-2", bar=True, level=7).board(5, first).team(38, "Jhin Thresh Mel ? Nasus")
     log(40, stage="4-3").team(41, "Jhin Thresh Mel Zac Galio Nasus").board(50, later).team(78, "Taric")
-    log(80, stage="4-4").board(85, later)
+    log(80, stage="4-5").board(85, later)
     (game,) = build(log.rows, zh, table, 120.0)
     boards = [r.board for r in game.rounds]
     assert [set(b.seen) for b in boards] == [set(units("Nasus Mel Thresh Jhin Galio Zac")), {unit("Taric")}, set()]
@@ -536,6 +536,36 @@ def test_faces_in_the_damage_numbers_are_on_the_board(zh, table):
     row = to_dict(game, zh)["rounds"][1]
     assert row["agrees"] is True and [u["name"] for u in row["board"] if u["seen"]] == [zh.name(unit("Taric"))]
     assert "伤害最高</span>烬、锤石、梅尔</span>" in render(game, zh, title="t")
+
+
+def test_nothing_changes_on_board_during_the_carousel(zh, table):
+    """选秀不打：那回合不推棋盘。这时买的、升的级，都算到后面那回合换的人里。"""
+    log = Log(zh, table)(0, stage="4-3", bar=True, level=6).shop(1, "Ashe Olaf Sett Kennen Mel", 50).board(5, "Nasus Mel Thresh Jhin Galio KSante")
+    log.team(38, "Jhin Thresh Mel Galio Nasus KSante")(40, stage="4-4", level=7).shop(45, "Ashe Olaf Sett Kennen Zac", 40)
+    log.shop(60, "Ashe Olaf Sett Kennen -", 36).team(68, "Jhin Thresh")                          # 选秀时又点开来看了一眼
+    log(70, stage="4-5").board(75, "Nasus Mel Thresh Jhin Galio KSante Zac").team(108, "Jhin Thresh Mel Galio Nasus KSante Zac")
+    (game,) = build(log.rows, zh, table, 120.0)
+    before, carousel, after = game.rounds
+    assert (carousel.stage, carousel.board, carousel.fought, carousel.turn) == ("4-4", None, {}, False)
+    assert [e.unit for e in carousel.bought] == [unit("Zac")] and len(before.fought) == 6
+    assert after.entered == (unit("Zac"),) and after.left == () and after.board.agrees
+    said, page = text(game, zh), render(game, zh, title="t")
+    assert "没看清" not in said and "选秀" in said.splitlines()[1] and "没看清羁绊栏" not in page
+    assert "选秀，不打" in page and "要打的 2 回合里 2 回合推出了棋盘" in page
+
+
+def test_a_team_of_someone_else_is_not_mine(zh, table):
+    """打完了去看别人的棋盘，伤害统计里就是别人的英雄：他们的羁绊不在自己的羁绊栏里，不算。"""
+    board, other = "Olaf Taric Nasus Sett Kennen Annie", "Jhin3 Mel2 Galio Ashe Zeri"
+    log = Log(zh, table)(0, stage="3-1", bar=True, level=6).team(37, other)
+    log(40, stage="3-2").board(45, board).team(77, "Olaf2 Annie ? Nasus Sett").team(79, other)
+    log(80, stage="3-3").board(85, board).team(117, other)(120, stage="3-5").board(125, board).team(157, "Olaf Taric Nasus Sett Kennen Jhin")
+    (game,) = build(log.rows, zh, table, 160.0)
+    blind, first, second, third = game.rounds
+    assert set(blind.fought) == set(units("Jhin Mel Galio Ashe Zeri"))               # 还没看到过羁绊栏，说不准是谁的：留着
+    assert first.fought == {unit("Olaf"): 2, **dict.fromkeys(units("Annie Nasus Sett"), 1)} and second.fought == {}
+    assert first.board.units == second.board.units and first.board.agrees and second.board.agrees and not second.turn
+    assert unit("Jhin") in third.fought and not third.board.agrees                    # 多半是自己的，只有一个对不上：留着，标出来
 
 
 def test_stars_are_read_when_seen_and_guessed_otherwise(zh, table):
@@ -568,6 +598,7 @@ def test_the_last_page_says_who_wears_what(zh, table):
     log = Log(zh, table)(0, stage="5-1", bar=True, level=6).board(5, "Thresh Jhin Mel Galio KSante Nasus")(60, bar=False)
     log(70, result={"place": 3, "units": ["DA_Jhin19", "", "DA_Thresh19"], "stars": [2, 1, 1], "more": 0,
                     "items": [["DA_InfinityEdge", "DA_LastWhisper"], ["DA_Deathblade"], []]})
+    log(74, result={"place": 3, "units": ["DA_Jhin19", "", "DA_Thresh19"], "stars": [1, 1, 1], "more": 0, "items": [[], [], []]})     # 正在淡出
     (game,) = build(log.rows, zh, table, 90.0)
     jhin, thresh = units("Jhin Thresh")
     assert game.final == (jhin, thresh) and game.final_stars == {jhin: 2, thresh: 1}

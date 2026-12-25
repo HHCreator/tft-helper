@@ -384,6 +384,17 @@ class UnitIcons:
         found = self._best(hud, frame, cx, cy, self.face.reach)
         return self.ids[int(np.flatnonzero(self._same[found[0]])[0])] if found else None
 
+    def score(self, hud: Hud, frame: Frame, spots: Iterable[tuple[float, float]]) -> float:
+        """这几处的头像认得有多准：认出来的几个英雄，分数加起来。比较画面怎么摆才对时用。
+
+        同一个英雄只算一次：平的画面上有一道边，每处都会像同一张头像。"""
+        best: dict[int, float] = {}
+        for cx, cy in spots:
+            found = self._best(hud, frame, cx, cy, self.face.reach)
+            if found:
+                best[found[0]] = max(best.get(found[0], 0.0), float(found[1].max()))
+        return sum(best.values())
+
     def find(self, hud: Hud, frame: Frame, cx: float, cy: float, reach: int) -> tuple[float, float] | None:
         """(cx, cy) 周围 reach 个像素以内有没有认得出的头像：有的话，它的中心往右、往下偏了多少。"""
         found = self._best(hud, frame, cx, cy, reach)

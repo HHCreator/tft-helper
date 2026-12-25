@@ -23,6 +23,7 @@ HudReader 只管“把这一帧里的某样东西读出来”，Scanner 管“�
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Generator, Iterable, Iterator, Mapping, Sequence
@@ -51,7 +52,6 @@ from tft_helper.vod.hud import (
     RESULT_SLOTS,
     RESULT_STAR_DY,
     RESULT_STAR_PITCH,
-    RESULT_TITLE,
     RESULT_TOP,
     RESULT_X0,
     RESULT_Y0,
@@ -88,12 +88,14 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 9                   # 认法变了就加一：以前认过的录像可以用 --again 重认
+VERSION = 10                  # 认法变了就加一：以前认过的录像可以用 --again 重认
 # 这一版只改了哪些的认法：旧读数只重看用得着的那几段，不用全部重认。
-# team 是伤害统计里几星，照存下来的时间重看那几帧；away 是底部那一条看不见时看的那些（AWAY_KINDS），重看那几段
-ONLY = {7: ("team",), 8: ("away",), 9: ("away",)}
+# team 是伤害统计里几星，照存下来的时间重看那几帧；away 是底部那一条看不见时看的那些（AWAY_KINDS），重看那几段；
+# result 是打完以后结算页上的头像，只重看打完了却没认出头像的那几局
+ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",)}
 AWAY_KINDS = ("choice", "items", "health", "result")
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
+RESULT_XS = tuple(RESULT_X0 + k * RESULT_PITCH for k in range(RESULT_SLOTS))      # 结算页上一行头像的中心
 MAX_EXTRA_UNITS = 4           # 人口最多比等级多几个（海克斯、金铲铲冠冕给的）
 OWN_HEALTH_HEIGHT = 14        # 自己的血量字比别人的大：1080p 上 16~17 像素，别人的最多 11
 INK = 130                     # 三个通道都比这亮的算“字”
@@ -101,6 +103,11 @@ CHOICE_WORDS = ("选择一个", "chooseone")
 STAGE_ROUNDS = {1: 4}         # 第一阶段 4 回合，后面都是 7 回合
 STAGE_SCORE = 0.3             # 回合数至少要认得这么有把握：框里其实没有字时也会凑出数字来，只有 0.1 左右
 RANKS = "一二三四五六七八"
+PAGE_SIZES = (0.6, 1.04, 0.005)       # 结算页可能缩到几倍：从多小到多大、隔多少试一次。隔这么多，前几个头像最多差 3 个像素
+PAGE_FIRST, PAGE_REACH = 4, 6         # 一个个试的时候只看前几个头像；找到以后，每个头像在周围这么多个像素里找准确的位置
+PAGE_LEAST = 3                        # 至少认出这么多个不同的英雄，才算找对了大小
+PAGE_RETRY = 2.0                      # 秒：试遍了也没找到（还在淡入、切到了别的页），过这么久再试，一次比一次久一倍
+PAGE_GONE, PAGE_CLOSED = 60.0, 5.0    # 秒：这么久没见过结算页，再见到的就是另一局的了；认出来以后这么久没再见到，就是关掉了
 GOLD_FRAME = 125              # 边框偏红、又有这么亮的一定是金色（三星）
 GOLD_STARS = 35               # 头像下沿有这么多黄点的是三星。实测 696 个头像：三星都在 50 个以上，别的都不到 20 个
 
@@ -146,6 +153,8 @@ class HudReader:
         self.units = units
         self.worn = worn
         self.fighters = fighters
+        self._size = 1.0                                          # 结算页缩到几倍：上一次对得上的
+        self._paged, self._wait, self._try_at = -math.inf, 0.0, 0.0      # 上一次见到结算页的时间；没找到大小要等多久、几点再试
 
     # ---- 文字和数字 ----
 
@@ -195,8 +204,8 @@ class HudReader:
         for k in order:
             value = self.text.numbers([rows[k]])[0]
             if value is not None and value <= MAX_HEALTH:
-                # 玩家列表里别人的血量不在框里，偶尔把名字的笔画认成 1；读得出别的数字就是伤害统计
-                damage = k == 0 and any(n is not None and set(str(n)) != {"1"} for n in self.text.numbers(rows[1:]))
+                # 玩家列表里别人的血量不在框里，偶尔把名字的笔画认成 1；读得出别的数字、认得出英雄头像的就是伤害统计
+                damage = k == 0 and (any(n is not None and set(str(n)) != {"1"} for n in self.text.numbers(rows[1:])) or bool(self.team(frame)))
                 return -value if negative(rows[k]) else value, None if damage else k + 1
         return None
 
@@ -225,38 +234,55 @@ class HudReader:
 
     def result(self, frame: Frame) -> dict[str, Any] | None:
         """出局画面、结算页上写的第几名；结算页上还有最后场上的英雄。"""
-        title = next((line for line in self.text.lines(self.hud.crop(frame, RESULT_TOP)) if place_of(line.text)), None)
-        if title is None:
+        place = next(filter(None, (place_of(line.text) for line in self.text.lines(self.hud.crop(frame, RESULT_TOP)))), None)
+        if place is None:
             middle = place_of(self._text(frame, PLACE))
             return {"place": middle} if middle else None
-        corner, x, y = place_of(title.text), RESULT_TOP.x0 + title.cx, RESULT_TOP.y0 + title.cy
-        if self.units is None or not (RESULT_TITLE.x0 <= x - title.w / 2 and RESULT_TITLE.y0 <= y <= RESULT_TITLE.y1):
-            return {"place": corner}
-        dy = (corner - 1) * RESULT_ROW
-        found = [self.units.match(self.hud, frame, RESULT_X0 + k * RESULT_PITCH, RESULT_Y0 + dy) for k in range(RESULT_SLOTS)]
+        y = RESULT_Y0 + (place - 1) * RESULT_ROW
+        page = self._page(frame, y)
+        if page is None:
+            return {"place": place}
+        found = [self.units.match(page, frame, x, y) for x in RESULT_XS]
         more = 0
         if found[-1] is None:       # 最后一格不是头像：可能写着“+3”
-            digits = re.search(r"\d+", self._text(frame, RESULT_MORE.moved(dy=dy)))
+            digits = re.search(r"\d+", self.text.texts([page.crop(frame, RESULT_MORE.moved(dy=y - RESULT_Y0))])[0][0])
             more = int(digits[0]) if digits and int(digits[0]) <= MAX_LEVEL else 0
-        shown = RESULT_SLOTS - 1 if more else max((k + 1 for k, unit in enumerate(found) if unit), default=0)
-        xs, y = [RESULT_X0 + k * RESULT_PITCH for k in range(shown)], RESULT_Y0 + dy
+        xs = RESULT_XS[:RESULT_SLOTS - 1 if more else max((k + 1 for k, unit in enumerate(found) if unit), default=0)]
         return {
-            "place": corner, "units": [unit or "" for unit in found[:shown]], "stars": [self._result_stars(frame, x, y) for x in xs],
-            "items": [list(self.worn.worn(self.hud, frame, x, y + RESULT_ITEM_DY)) if self.worn else [] for x in xs], "more": more,
+            "place": place, "units": [unit or "" for unit, _ in zip(found, xs)], "stars": [_result_stars(page, frame, x, y) for x in xs],
+            "items": [list(self.worn.worn(page, frame, x, y + RESULT_ITEM_DY)) if self.worn else [] for x in xs], "more": more,
         }
 
-    def _result_stars(self, frame: Frame, x: float, y: float) -> int:
-        """结算页上的头像几星：上沿居中画着两颗银的或者三颗金的，一星不画。头像自己的边框也可能是银的、金的，所以还要看空当。"""
-        def color(k: float) -> tuple[float, float, float]:
-            cx, cy = x + k * RESULT_STAR_PITCH, y + RESULT_STAR_DY
-            return tuple(self.hud.crop(frame, Box(cx - 2, cy - 2, cx + 2, cy + 2)).mean(axis=(0, 1)))
+    def _page(self, frame: Frame, y: float) -> Hud | None:
+        """结算页是按多大画的：上次的大小对得上就用它，不然从小到大试一遍，看哪种大小认得出 y 那一行的头像。没找到是 None。"""
+        if self.units is None:
+            return None
+        spots = [(x, y) for x in RESULT_XS]
 
-        left, right, middle = color(-0.5), color(0.5), color(0)
-        if _silver(left) and _silver(right) and not _silver(middle):
-            return 2
-        if all(_gold(c) for c in (color(-1), middle, color(1))) and not (_gold(left) and _gold(right)):
-            return 3
-        return 1
+        def fits(size: float) -> bool:
+            return len({self.units.match(self.hud.zoomed(size), frame, *spot) for spot in spots} - {None}) >= PAGE_LEAST
+
+        if frame.t - self._paged > PAGE_GONE:
+            self._wait, self._try_at = PAGE_RETRY, frame.t
+        self._paged = frame.t
+        if fits(self._size):
+            return self.hud.zoomed(self._size)
+        if frame.t < self._try_at:
+            return None
+        size = max(np.arange(*PAGE_SIZES).tolist(), key=lambda size: self.units.score(self.hud.zoomed(size), frame, spots[:PAGE_FIRST]))
+        size = self._exact(frame, size, spots)
+        if not fits(size):
+            self._try_at, self._wait = frame.t + self._wait, 2 * self._wait
+            return None
+        self._size = size
+        return self.hud.zoomed(size)
+
+    def _exact(self, frame: Frame, size: float, spots: Sequence[tuple[float, float]]) -> float:
+        """大小差不多对了以后，照每个头像还偏多少，算出准确的大小。"""
+        across = self.hud.offset(frame, "center")
+        off = [(x + across, y, found) for x, y in spots if (found := self.units.find(self.hud.zoomed(size), frame, x, y, PAGE_REACH))]
+        far = sum(x * x + y * y for x, y, _ in off)
+        return float(size * (1 + sum(x * dx + y * dy for x, y, (dx, dy) in off) / far)) if far else size
 
     # ---- 商店 ----
 
@@ -401,6 +427,20 @@ def stale(version: int) -> tuple[str, ...] | None:
     return tuple(dict.fromkeys(kind for v in later for kind in ONLY[v])) if all(v in ONLY for v in later) else None
 
 
+def _result_stars(page: Hud, frame: Frame, x: float, y: float) -> int:
+    """结算页上的头像几星：上沿居中画着两颗银的或者三颗金的，一星不画。头像自己的边框也可能是银的、金的，所以还要看空当。"""
+    def color(k: float) -> tuple[float, float, float]:
+        cx, cy = x + k * RESULT_STAR_PITCH, y + RESULT_STAR_DY
+        return tuple(page.crop(frame, Box(cx - 2, cy - 2, cx + 2, cy + 2)).mean(axis=(0, 1)))
+
+    left, right, middle = color(-0.5), color(0.5), color(0)
+    if _silver(left) and _silver(right) and not _silver(middle):
+        return 2
+    if all(_gold(c) for c in (color(-1), middle, color(1))) and not (_gold(left) and _gold(right)):
+        return 3
+    return 1
+
+
 def _silver(color: Sequence[float]) -> bool:
     """结算页上两星的颜色，量到的是 (165, 178, 175)。"""
     return min(color) >= 130 and max(color) - min(color) <= 40
@@ -492,9 +532,9 @@ CALM_TRAITS = 4                           # 羁绊栏最费时间：连着几次
 UNKNOWN_TICKS = 3                         # 商店里有格子连着几帧都认不出来，就先记成没认出来
 
 
-def _named(result: dict[str, Any]) -> int:
-    """结算页上认出了几个英雄。"""
-    return sum(bool(unit) for unit in result.get("units", ()))
+def clearness(result: Mapping[str, Any]) -> tuple[int, int, int]:
+    """第几名、结算页这一眼看清了多少：几个英雄、几件装备、几颗星。页面淡出的时候头像还认得出，装备和星星已经看不清了。"""
+    return sum(map(bool, result.get("units", ()))), sum(map(len, result.get("items", ()))), sum(result.get("stars", ()))
 
 
 def ink(crop: np.ndarray) -> np.ndarray:
@@ -647,7 +687,7 @@ class Scanner:
         if not found:
             return
         before = self._last.get("result")
-        if before and _named(found) < _named(before):
+        if before and clearness(found) < clearness(before):
             return
         self._over = self._over or self._last.get("stage") or "9-9"
         self._put(frame.t, "result", found)
@@ -695,15 +735,16 @@ class Scanner:
         self._put(frame.t, "shop", list(self._shop))
 
 
-def _watch(source: Generator[Frame, float, None], look: Callable[[Frame], float], progress: Callable[[float], None] | None = None) -> None:
-    """从头看到尾：look 看一帧，返回隔多少秒要下一帧。"""
+def _watch(source: Generator[Frame, float, None], look: Callable[[Frame], float | None],
+           progress: Callable[[float], None] | None = None) -> None:
+    """从头看到尾：look 看一帧，返回隔多少秒要下一帧，不用再看了是 None。"""
     try:
         frame = next(source)
-        while True:
-            wait = look(frame)
+        while (wait := look(frame)) is not None:
             if progress:
                 progress(frame.t)
             frame = source.send(wait)
+        source.close()
     except StopIteration:
         pass
 
@@ -737,6 +778,7 @@ def look_away_again(readings: Sequence[Reading], reader: HudReader, end: float,
     for t0, t1 in gaps:
         found: list[Reading] = []
         before = {**{r.kind: r.value for r in readings if r.kind in AWAY_KINDS and r.t < t0}, "choice": None}
+        before.pop("result", None)                # 这一局还没打完：以前有的是上一局的
         _watch(frames(t0, t1), Scanner(reader, found.append).away_again(before))
         found = [r for r in found if r.t < t1]
         out += found
@@ -749,4 +791,39 @@ def look_away_again(readings: Sequence[Reading], reader: HudReader, end: float,
         was = {**before, **{r.kind: r.value for r in readings if t0 <= r.t <= t1}}
         soon = {r.kind for r in readings if t1 < r.t <= t1 + EVERY.get(r.kind, 0.0)}
         out += [Reading(t1, kind, was[kind]) for kind in ("health", "items") if kind in was and was[kind] != now.get(kind) and kind not in soon]
+    return sorted(out, key=lambda r: r.t)
+
+
+def finished(readings: Iterable[Reading], end: float) -> list[tuple[float, float]]:
+    """打完了却没认出结算页上的头像的那几局：从看到第几名，到下一局自己的商店又出来。"""
+    out: list[tuple[float, float]] = []
+    since, faces = None, False
+    for r in [*readings, Reading(end, "bar", True)]:
+        if r.kind == "result":
+            since, faces = r.t if since is None else since, faces or clearness(r.value)[0] >= PAGE_LEAST
+        elif r.kind == "bar" and r.value and since is not None:
+            out += [] if faces else [(since, r.t)]
+            since, faces = None, False
+    return out
+
+
+def look_at_results_again(readings: Sequence[Reading], reader: HudReader, end: float,
+                          frames: Callable[[float, float], Generator[Frame, float, None]]) -> list[Reading]:
+    """结算页上的头像原来没认出来：打完以后的那几段再看一遍，认出来了就补上，别的读数不动。"""
+    out = list(readings)
+    for t0, t1 in finished(readings, end):
+        seen: list[Reading] = []
+        last = math.inf                        # 最后一眼看到认得出头像的结算页是什么时候
+
+        def look(frame: Frame) -> float | None:
+            nonlocal last
+            found = reader.result(frame)
+            if found and "units" in found:
+                last = frame.t
+                if not seen or clearness(found) > clearness(seen[-1].value):
+                    seen.append(Reading(round(frame.t, 2), "result", found))
+            return EVERY["result"] if frame.t <= last + PAGE_CLOSED else None
+
+        _watch(frames(t0, t1), look)
+        out += seen
     return sorted(out, key=lambda r: r.t)

@@ -18,7 +18,7 @@ from typing import Any, Iterable, Sequence
 from tft_helper.data.models import Comp, Unit
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import LOCK, TIE, Advice, Hand, Planner, round_text, strong_comps
-from tft_helper.vod.game import MIN_TURN, Game, Round, likely_comp, position, same_line, stage_key
+from tft_helper.vod.game import MIN_TURN, Game, Round, carousel, likely_comp, position, same_line, stage_key
 from tft_helper.vod.stock import Stock, stocks
 from tft_helper.vod.truth import Check
 from tft_helper.vod.truth import text as check_text
@@ -417,7 +417,9 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
 
 
 def _unsure(r: Round) -> bool:
-    return r.key >= (2, 1) and (r.board is None or not r.board.agrees or r.unseen > 0 or len(r.board.doubtful()) >= 2)
+    if r.key < (2, 1) or carousel(r.stage):
+        return False
+    return r.board is None or not r.board.agrees or r.unseen > 0 or len(r.board.doubtful()) >= 2
 
 
 def doubts(game: Game, snap: Snapshot) -> list[str]:

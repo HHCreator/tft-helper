@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import median
 from typing import Iterable
 
@@ -70,15 +70,15 @@ HEALTH_PITCH, PLAYERS = 80.0, 8
 TEAM_X, TEAM_Y0, TEAM_PITCH, TEAM_ROWS = 1760.0, 350.0, 49.0, 9    # 第一个头像的中心，往下每行加 TEAM_PITCH
 TEAM_SIDE, TEAM_EDGE = Box(1690, 350, 1790, 740, "right"), 1742.0  # 在哪一块里找那条底色；头像中心在 TEAM_X 时，它到哪里为止
 TEAM_COLOR, TEAM_STRIPE = (21, 32, 33), 10       # 底色，和它至少有多宽
-TEAM_FLAT, TEAM_CLOSE = 5.0, 9.0                 # 实测起伏不到 3、颜色差不到 4；录像压得糊时放宽一些
+TEAM_FLAT, TEAM_CLOSE = 5.0, 18.0                # 实测起伏不到 3；颜色一般差不到 4，画面偏暗的录像差 12~14。找错了也不要紧，头像还得对得上
 TEAM_FRAME = Box(1748, 333, 1772, 335, "right")  # 第一个头像边框的上沿，颜色说明几星
 TEAM_STARS = Box(TEAM_X - 19, TEAM_Y0 + 9, TEAM_X + 19, TEAM_Y0 + 21, "right")     # 压在头像下沿的星星
 
 # ---- 打完了 ----
 PLACE = Box(760, 304, 1160, 356)                 # 出局时画面中间的大字“6TH PLACE”
 RESULT_TOP = Box(140, 0, 480, 56)                # 结算页左上角：“6TH PLACE”在这里面
-RESULT_TITLE = Box(240, 8, 440, 48)              # 它平时的位置。有的录像里更小、更靠左，那时下面的头像也不在下面说的位置
-# 结算页每人一行，第几名就是第几行：头像从左往右，超过 8 个时只显示 7 个，后面写“+3”
+# 结算页每人一行，第几名就是第几行：头像从左往右，超过 8 个时只显示 7 个，后面写“+3”。
+# 有的录像里整页朝左上角缩小了（量到过 0.94、0.86 倍），“6TH PLACE”不一定跟着缩，所以看头像在哪儿对得上（见 HudReader._page）
 RESULT_X0, RESULT_PITCH, RESULT_SLOTS = 709.0, 86.3, 8
 RESULT_Y0, RESULT_ROW = 130.5, 100.7
 RESULT_MORE = Box(1322, 114, 1372, 147)          # 第一行的“+3”
@@ -148,6 +148,10 @@ class Hud:
     def __init__(self, bar_dx: float = 0.0, place: Place = STRAIGHT) -> None:
         self.bar_dx = bar_dx
         self.place = place
+
+    def zoomed(self, size: float) -> "Hud":
+        """画面里有一页是朝游戏画面的左上角缩小（放大）着画的：按那一页的大小裁。"""
+        return Hud(self.bar_dx, replace(self.place, zoom=self.place.zoom * size))
 
     def window(self, frame: Frame) -> tuple[int, int, int, int]:
         """整个游戏画面在录像里的位置（像素）：左、上、宽、高。拖出录像的部分也算在里面。"""

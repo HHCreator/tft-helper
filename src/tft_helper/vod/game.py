@@ -18,7 +18,7 @@ from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod.board import BoardGuess, Clue, TraitCount, TraitPanel, TraitTable, solve_game
 from tft_helper.vod.icons import UNSURE
-from tft_helper.vod.reader import Reading
+from tft_helper.vod.reader import Reading, clearness
 
 BLIP = 1.6                    # 秒：只出现这么一会儿、前后又一样的读数当成认错
 COVERED = 60.0                # 秒：血量被英雄的说明盖住，最多这么久
@@ -43,6 +43,7 @@ PUT_BACK = 8.0                # 装备从装备栏里拖起来，这么多秒内
 WON = 1.0                     # 秒：伤害统计弹出来的前后这么久里多了 1 块，是打赢给的（真实录像里最多差 0.6 秒）
 MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就不拿来推棋盘
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
+MIN_FOREIGN = 4               # 伤害统计里至少认出这么多个英雄，才看是不是别人的
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
 COMP_LIKENESS = 0.5
 CARRY_COUNTS = 0.3            # 装备、伤害都在它的主 C、主坦身上时，像的程度多算这么多
@@ -823,14 +824,14 @@ def head_count(readings: Iterable[Reading], t0: float, t1: float) -> tuple[int, 
 def teams(readings: Iterable[Reading], timeline: Sequence[Span]) -> list[list[Reading]]:
     """每回合打完时看到的伤害统计。一回合可能有好几份：光标、说明框会挡住几行。
 
-    打完时弹出来最多 5 秒，有时拖到下一回合开头；备战的时候也可以自己点开来看。所以备战时看到的都是上一次打的。"""
+    打完时弹出来最多 5 秒，有时拖到下一回合开头；备战、选秀的时候也可以自己点开来看。所以这两种时候看到的都是上一次打的。"""
     out: list[list[Reading]] = [[] for _ in timeline]
     starts = [s.t0 for s in timeline]
     for r in readings:
         if r.kind != "team":
             continue
         k = bisect_right(starts, r.t) - 1
-        if k >= 0 and r.t - starts[k] < min(PLANNING, timeline[k].seconds / 2):
+        if k >= 0 and (carousel(timeline[k].value) or r.t - starts[k] < min(PLANNING, timeline[k].seconds / 2)):
             k = next((j for j in range(k - 1, -1, -1) if not carousel(timeline[j].value)), -1)
         if k >= 0:
             out[k].append(r)
@@ -841,6 +842,16 @@ def carousel(stage: str) -> bool:
     """选秀的回合：2-4、3-4……不打。"""
     a, b = stage_key(stage)
     return a > 1 and b == 4
+
+
+def is_mine(seen: Reading, panel: TraitPanel, table: TraitTable) -> bool:
+    """一份伤害统计里是不是自己的英雄。打完了去看别人的棋盘，里面就是别人的，他们的羁绊多半不在自己的羁绊栏里。
+
+    拿 19.2b 的 56 个阵容两两比过（各取 5 到 9 个英雄，自己的少认出几个）：自己的都有一半以上对得上，别人的 97% 没有。"""
+    counts = Counter(t for u in {u for u, _ in seen.value} for t in table.units.get(u, ()))
+    shown = {table.alias.get(row.trait, row.trait): row.count for row in panel.rows}
+    fits = sum(min(n, shown[t] or n) for t, n in counts.items() if t in shown)
+    return sum(u in table.units for u, _ in seen.value) < MIN_FOREIGN or 2 * fits >= sum(counts.values())
 
 
 def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]:
@@ -863,10 +874,9 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     level = levels(readings, end)
     health, traits, bar = healths(readings, end), spans(readings, "traits", end), spans(readings, "bar", end)
     after_fight = teams(readings, timeline)
-    fought = [fighters(found, table.units) for found in after_fight]
     items = benches(readings, end)
     results = [r.value for r in readings if r.kind == "result"]
-    last = results[-1] if results else {}
+    last = max(reversed(results), key=clearness, default={})
     final = tuple(u for u in last.get("units", ()) if u in table.units)
     cost, starts = {u.id: u.cost for u in snap.units.values()}, [s.t0 for s in timeline]
     events, shops = shop_events(readings, starts, cost), [r for r in readings if r.kind == "shop"]
@@ -885,7 +895,9 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     top_level = extra = 0          # extra：人口比等级多几个（海克斯、金铲铲冠冕给的）
     for k, span in enumerate(timeline):
         t0, t1 = span.t0, timeline[k + 1].t0 if k + 1 < len(timeline) else end
-        r = Round(span.value, t0, t1, fought=fought[k])
+        panels = () if carousel(span.value) else _panels(traits, t0, t1)            # 选秀那回合不打，棋盘没动过
+        own = [x for x in after_fight[k] if not panels or any(is_mine(x, panel, table) for panel, _ in panels)]
+        r = Round(span.value, t0, t1, fought=fighters(own, table.units), panel=panels[0][0] if panels else None)
         current = longest(level, t0, t1)
         if current is not None:
             before, top_level = top_level, max(top_level, current)       # “时间跳跃”一次能升三四级
@@ -904,9 +916,9 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         r.sales = [x for x in sold if t0 <= x.t < t1]
         state = longest(health, t0, t1)
         r.health, r.rank = state if state else (None, None)
-        mine = [e for e in events if t0 <= e.t < t1 or (k == 0 and e.t < t0)]
-        r.rolls = sum(e.kind == "roll" for e in mine)
-        r.bought = [e for e in mine if e.kind == "buy"]
+        trades = [e for e in events if t0 <= e.t < t1 or (k == 0 and e.t < t0)]
+        r.rolls = sum(e.kind == "roll" for e in trades)
+        r.bought = [e for e in trades if e.kind == "buy"]
         r.items = [e for e in used if t0 <= e.t < t1 or (k == 0 and e.t < t0)]
         left = at(items, t1 - 0.5)
         r.bench = left
@@ -928,9 +940,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         last_change = max((s.t0 for s in traits if t0 <= s.t0 < t1), default=t0)
         r.set_at = max(t0 + PLANNING, last_change + 1)
         pending += Counter(e.unit for e in r.bought if e.t <= r.set_at)
-        maybe += [e for e in mine if e.kind == "maybe" and e.t <= r.set_at]
-        panels = _panels(traits, t0, t1)
-        r.panel = panels[0][0] if panels else None
+        maybe += [e for e in trades if e.kind == "maybe" and e.t <= r.set_at]
         if panels and r.size:
             clues.append(Clue(panels, r.size, dict(pending), tuple(worn.elements()),
                               tuple(u for e in maybe for u in e.options),
@@ -939,7 +949,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         else:
             clues.append(None)
         pending += Counter(e.unit for e in r.bought if e.t > r.set_at)
-        maybe += [e for e in mine if e.kind == "maybe" and e.t > r.set_at]
+        maybe += [e for e in trades if e.kind == "maybe" and e.t > r.set_at]
         rounds.append(r)
 
     previous: BoardGuess | None = None

@@ -170,16 +170,18 @@ def put(image: np.ndarray, place: Place) -> np.ndarray:
 
 class Painter:
     def __init__(self, snap: Snapshot, bar_dx: int = 0, width: int = W, place: Place = STRAIGHT, stats_dx: int = 0,
-                 two_columns: bool = False, small_result: bool = False) -> None:
+                 two_columns: bool = False, page: float = 1.0, page_title: bool = True, dim: float = 1.0) -> None:
         """stats_dx：伤害统计的面板窄一些，里面的头像往右挪了几个像素；two_columns：它展开成了左右两栏。
-        small_result：结算页的字小一些，更靠左上角。"""
+        page：结算页朝左上角缩到几倍；page_title：左上角的“6TH PLACE”跟不跟着缩。dim：录像偏暗，颜色都乘这么多。"""
         self.snap = snap
         self.bar_dx = bar_dx
         self.width = width
         self.place = place
         self.stats_dx = stats_dx
         self.two_columns = two_columns
-        self.small_result = small_result
+        self.page = page
+        self.page_title = page_title
+        self.dim = dim
         self.extra = width - W
         rng = np.random.default_rng(7)
         small = rng.integers(50, 95, (68, 120, 3), dtype=np.uint8)
@@ -191,7 +193,8 @@ class Painter:
             if len(self._memo) > 40:
                 self._memo.clear()
             image = self._paint(screen)
-            self._memo[screen] = image if self.place == STRAIGHT else put(image, self.place)
+            image = image if self.place == STRAIGHT else put(image, self.place)
+            self._memo[screen] = image if self.dim == 1 else (image * self.dim).astype(np.uint8)
         return self._memo[screen]
 
     def _x(self, x: float, anchor: str) -> float:
@@ -320,8 +323,9 @@ class Painter:
         """结算页：每人一行，自己那行底色不一样；最多显示 8 个头像，更多时第 8 格写“+几”。"""
         image = Image.new("RGB", (self.width, HEIGHT), (17, 24, 28))
         d = ImageDraw.Draw(image)
-        x, y, size = (215, 17, 18) if self.small_result else (334, 28, 28)
-        self._text(d, x, y, f"{ordinal(s.place)} PLACE", size, fill=(187, 155, 72))
+        title = lambda d: self._text(d, 334, 28, f"{ordinal(s.place)} PLACE", 28, fill=(187, 155, 72))  # noqa: E731
+        if self.page_title:
+            title(d)
         for k in range(H.PLAYERS):
             y = H.RESULT_Y0 + k * H.RESULT_ROW
             own = k == s.place - 1
@@ -342,6 +346,10 @@ class Painter:
                     image.paste(small, (round(ix - 11), round(y + H.RESULT_ITEM_DY - 11)))
             if len(board) > H.RESULT_SLOTS:
                 self._text(d, 1346, y, f"+{len(board) - H.RESULT_SLOTS + 1}", 20)
+        if self.page != 1:
+            image = Image.fromarray(put(np.asarray(image), Place(self.page)))
+        if not self.page_title:
+            title(ImageDraw.Draw(image))
         return np.asarray(image)
 
     def _traits(self, d: ImageDraw.ImageDraw, panel: TraitPanel) -> None:

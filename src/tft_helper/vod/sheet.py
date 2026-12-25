@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod import hud as H
-from tft_helper.vod.game import Game, Round, Span, at, head_count, spans, teams
+from tft_helper.vod.game import STAGE_LAG, Game, Round, Span, at, head_count, spans, teams
 from tft_helper.vod.hud import Box, Frame, Hud
 from tft_helper.vod.icons import bench_name
 from tft_helper.vod.reader import Reading
@@ -144,6 +144,7 @@ def _wrap(text: str, font: Any, width: int) -> list[str]:
 def sheets(video: Any, hud: Hud, game: Game, readings: Sequence[Reading], end: float, snap: Snapshot,
            folder: Path, stem: str, *, doubtful: Iterable[str] = (), count: int = ROUNDS) -> list[Path]:
     """video 要有 at(times)，取不到的那一帧可以不给。返回存好的图。"""
+    readings = [r for r in readings if r.t >= game.t0 - STAGE_LAG]          # 同一个录像里前面几局的不算
     chosen = [(r, t) for r in choose(game, doubtful, count) if (t := moment(r, readings, end)) is not None]
     fought = {stage: t for stage, t in team_moments(game, readings).items() if stage in {r.stage for r, _ in chosen}}
     faces = {frame.t: frame for frame in video.at(fought.values())}

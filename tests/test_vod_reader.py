@@ -42,8 +42,10 @@ from tft_helper.vod.reader import (
     Reading,
     _count,
     calibrate,
+    finished,
     hidden,
     level_of,
+    look_at_results_again,
     look_away_again,
     place_of,
     scan,
@@ -331,9 +333,41 @@ def test_final_place_and_final_board(en, reader, screen, place):
     few = reader.result(Frame(paint(replace(screen, away="result", place=place, final=board[:5]))))
     assert few == {"place": place, "units": list(board[:5]), "more": 0, "stars": [1] * 5, "items": [[]] * 5}
     assert reader.result(Frame(paint(screen))) is None
-    # 有的录像里结算页小一些：第几名照样认，头像不在平时的位置，不去认
-    small = Painter(en, small_result=True)
-    assert reader.result(Frame(small(replace(screen, away="result", place=place, final=board)))) == {"place": place}
+
+
+def test_the_last_page_can_be_drawn_smaller(en, reader, screen):
+    """有的录像里整页结算朝左上角缩小了，每局缩多少还不一样，左上角写第几名的字不一定跟着缩：看头像在哪儿对得上。"""
+    fresh = HudReader(reader.names, reader.text, reader.hud, units=reader.units, worn=reader.worn)
+    board = units("Thresh Jhin Mel Galio KSante Nasus Lucian Olaf Taric Zac")
+    worn = (("DA_InfinityEdge", "DA_LastWhisper", "DA_Deathblade"), ("DA_SunfireCape",), (), ("DA_BlueBuff", item("RecurveBow")))
+    for t, place, size, whole in ((0, 4, 0.9375, False), (1000, 8, 0.855, False), (2000, 1, 0.9375, False), (3000, 6, 0.643, True), (4000, 2, 1.0, True)):
+        paint = Painter(en, page=size, page_title=whole)
+        seen = fresh.result(Frame(paint(replace(screen, away="result", place=place, final=board, worn=worn, stars=(3, 2, 2))), t))
+        assert (seen["place"], seen["units"], seen["stars"]) == (place, list(board[:7]), [3, 2, 2, 1, 1, 1, 1]) and abs(fresh._size - size) < 0.002
+        if size > 0.8:                      # 再小的话，头像下面的装备只剩十几个像素，不一定都认得出
+            assert seen["items"] == [list(w) for w in worn] + [[]] * 3 and seen["more"] == 3
+
+
+def test_a_page_without_faces_is_not_searched_again_and_again(en, reader, screen, monkeypatch):
+    """左上角写着第几名，下面却没有认得出的头像（还在淡入、切到了别的页）：试遍各种大小很慢，一次比一次隔得久。"""
+    fresh = HudReader(reader.names, reader.text, reader.hud, units=reader.units)
+    blank, full = (Painter(en)(replace(screen, away="result", place=8, final=board)) for board in ((), units("Thresh Jhin Mel Galio")))
+    tries, score = [], fresh.units.score
+    monkeypatch.setattr(fresh.units, "score", lambda hud, frame, spots: tries.append(frame.t) or score(hud, frame, spots))
+    page = lambda t, image=blank: fresh.result(Frame(image, t))  # noqa: E731
+    assert [page(t) for t in (0, 1, 2, 3, 5, 6, 13, 14)] == [{"place": 8}] * 8 and sorted(set(tries)) == [0, 2, 6, 14]
+    assert page(15, full)["units"] == list(units("Thresh Jhin Mel Galio"))         # 大小和上次一样的，随时都认得出
+    assert page(400) == {"place": 8} and max(tries) == 400                        # 另一局的，重新算
+
+
+def test_a_dim_recording(en, reader, screen):
+    """录像整个偏暗：伤害统计照样看得见，最上面那行是自己的血量，不是排第一。"""
+    team, dim = units("Thresh Jhin Mel Galio KSante"), Painter(en, dim=0.74)
+    frame = Frame(dim(replace(screen, team=team, stars=(1, 2, 2), health=(62, 3), damage=(1, 1, 1))))
+    assert reader.hud.bar_visible(frame) and reader.hud.team_dxs(frame) == [0]
+    assert [unit for unit, _ in reader.team(frame)] == list(team) and reader.health(frame) == (62, None)
+    calm = Frame(dim(replace(screen, health=(62, 1))))
+    assert reader.team(calm) == [] and reader.health(calm) == (62, 1)
 
 
 def test_place_is_read_in_both_languages():
@@ -546,11 +580,25 @@ def test_a_number_in_the_lobby_is_not_health(en, zh, table, text, icons):
     assert [r.value for r in scan(leave, reader) if r.kind == "health"] == [[38, 1], [31, 2]]
 
     stay = FakeVideo([*g.steps, (3, replace(g.now, away="result", place=1)), (9, replace(g.now, away="lobby", health=(0, 5)))],
-                     Painter(en, small_result=True))
+                     Painter(en, page=0.643))
     readings = scan(stay, reader)
     assert [r.value for r in readings if r.kind == "result"] == [{"place": 1}]
     (game,) = build(readings, zh, table, stay.duration)
     assert (game.place, game.last_rank, game.over) == (1, 2, True)
+
+
+def test_the_last_page_fading_out_does_not_count(en, zh, table, text, icons):
+    """结算页淡出的时候头像还认得出，星星和装备已经看不清了：照看得最清楚的那一眼。"""
+    board, worn = units("Thresh Jhin Mel Galio KSante"), (("DA_InfinityEdge", "DA_LastWhisper"), ("DA_SunfireCape",))
+    g = Script(en, table, stage="5-6", level=8, xp=(2, 68), gold=20, health=(6, 5), shop=units("Senna Draven Yone Taric Sett"))
+    g.board("Thresh Jhin Mel Galio KSante", 4).wait(2, away="other", health=(-4, 6)).wait(2, away="out", place=6)
+    g.wait(3, away="result", final=board, stars=(2, 2, 3), worn=worn).wait(2, stars=(), worn=())
+    video = FakeVideo(g.steps, Painter(en, page=0.855, page_title=False))
+    readings = scan(video, HudReader(Names(en), text, Hud(), *icons))
+    assert [(r.value["place"], r.value.get("stars")) for r in readings if r.kind == "result"] == [(6, None), (6, [2, 2, 3, 1, 1])]
+    (game,) = build(readings, zh, table, video.duration)
+    assert game.final_stars == dict(zip(board, (2, 2, 3, 1, 1))) and [game.final_worn[u] for u in board[:2]] == list(worn)
+    assert game.carriers == (unit("Thresh"),)
 
 
 def test_the_bench_is_read_while_the_item_panel_is_open(en, zh, table, text, icons):
@@ -674,7 +722,8 @@ def test_only_the_frames_that_changed_are_read_again(offline, en, screen, tmp_pa
     assert cli.main([str(path)]) == 0 and "用存下来的读数\n" in capsys.readouterr().err       # 已经是新的了
 
     # 再旧的什么都改了；录像不在了的也没法重看
-    assert stale(VERSION) == () and stale(8) == stale(7) == ("away",) and stale(6) == ("team", "away") and stale(5) is None
+    assert stale(VERSION) == () and stale(9) == ("result",) and stale(8) == stale(7) == ("away", "result")
+    assert stale(6) == ("team", "away", "result") and stale(5) is None
     cli.save_readings(saved, wrong, {**meta, "version": 5})
     assert cli.main([str(path)]) == 0 and "要重认加 --again" in capsys.readouterr().err
     path.unlink()
@@ -709,6 +758,45 @@ def test_what_is_seen_while_the_bar_is_gone_is_looked_at_again(offline, en, scre
 
     rows = [Reading(t, "bar", on) for t, on in ((0, True), (10, False), (20, True), (30, False), (50, True), (60, False), (62, False))]
     assert hidden([*rows[:4], Reading(35, "result", {"place": 6}), *rows[4:]], 70) == [(10, 20), (30, 35), (60, 70)]      # 出局以后不用看
+
+
+def test_faces_on_the_last_page_are_looked_for_again(offline, en, screen, tmp_path, capsys):
+    """旧版认不出缩小了的结算页：打完以后的那一段重看一遍，把头像补上，别的读数不动。"""
+    board = units("Thresh Jhin Mel Galio KSante")
+    path = film(tmp_path / "缩小的.avi", Painter(en, 67, page=0.9375, page_title=False),
+                [screen, replace(screen, gold=40), replace(screen, away="other", health=(-3, 6)), replace(screen, away="out", place=6),
+                 replace(screen, away="result", place=6, final=board, stars=(2, 2)), replace(screen, away="lobby")], 35)
+    assert cli.main([str(path)]) == 0
+    saved = tmp_path / "缩小的.readings.jsonl"
+    readings, meta = cli.load_readings(saved)
+    results = lambda rows: [r.value for r in rows if r.kind == "result"]  # noqa: E731
+    assert [one.get("units") for one in results(readings)] == [None, list(board)]
+    old = [replace(r, value=99) if r.kind == "gold" else r for r in readings if not (r.kind == "result" and "units" in r.value)]
+    cli.save_readings(saved, old, {**meta, "version": 9})
+    capsys.readouterr()
+    assert cli.main([str(path)]) == 0 and "只重看用得着的那几段" in capsys.readouterr().err
+    again, meta = cli.load_readings(saved)
+    assert results(again) == results(readings) and {r.value for r in again if r.kind == "gold"} == {99} and meta["version"] == VERSION
+
+
+def test_only_games_without_faces_are_looked_at_again():
+    """头像认出来过的那局不用再看；没认出来的看到结算页关掉为止，留看得最清楚的。"""
+    page = lambda n, items=(): {"place": 3, "units": list("ABCDEFGH"[:n]), "stars": [1] * n, "items": [list(items)] * n, "more": 0}  # noqa: E731
+    rows = [Reading(0, "bar", True), Reading(90, "bar", False), Reading(100, "result", {"place": 6}), Reading(105, "result", page(7)),
+            Reading(300, "bar", True), Reading(990, "bar", False), Reading(1000, "result", {"place": 3})]
+    assert finished(rows, 1500) == [(1000, 1500)] and finished(rows[:4], 280) == [] and finished(rows[:3], 280) == [(100, 280)]
+    asked, looked = [], []
+
+    def frames(t0, t1):
+        asked.append((t0, t1))
+        while t0 < t1:
+            looked.append(t0)
+            t0 = round(t0 + (yield Frame(np.zeros((9, 16, 3), np.uint8), t0)), 2)
+
+    shown = lambda t: {"place": 3} if t < 1010 else page(6) if t < 1012 else page(7, "X") if t < 1015 else page(7) if t < 1016 else None  # noqa: E731
+    again = look_at_results_again(rows, SimpleNamespace(result=lambda frame: shown(frame.t)), 1500, frames)
+    assert [r for r in again if r in rows] == rows and [len(r.value["units"]) for r in again if r not in rows] == [6, 7]
+    assert asked == [(1000, 1500)] and 1020 < looked[-1] < 1023
 
 
 def test_what_was_true_after_the_gap_is_still_true():

@@ -387,13 +387,13 @@ def test_a_change_made_to_unlock_someone(zh, table, planner):
 
 
 def test_doubts_name_the_rounds_that_do_not_add_up(zh, table):
-    log = Log(zh, table)(0, stage="2-1", bar=True, level=4, health=[90, 2]).board(5, "Olaf Taric Nasus")
-    log(40, stage="2-3", health=[95, 2], level=6)(80, stage="2-4")(81, traits={"rows": [], "hidden": 0, "missing": 9})
+    log = Log(zh, table)(0, stage="2-5", bar=True, level=4, health=[90, 2]).board(5, "Olaf Taric Nasus")
+    log(40, stage="2-7", health=[95, 2], level=6)(80, stage="3-1")(81, traits={"rows": [], "hidden": 0, "missing": 9})
     log(82, units=[6, 6])
     game = build(log.rows, zh, table, 120.0)[0]
     said = D.doubts(game, zh)
-    assert D.digest(game, zh).unsure[-1] == "2-4" and D.digest(game, zh).shaky          # 场上 6 个，只推出 3 个
-    assert any(x.startswith("2-3 前面缺 1 回合") and "血量从 90 变成 95" in x and "升了 2 级" in x for x in said)
+    assert D.digest(game, zh).unsure[-1] == "3-1" and D.digest(game, zh).shaky          # 场上 6 个，只推出 3 个
+    assert any(x.startswith("2-7 前面缺 1 回合") and "血量从 90 变成 95" in x and "升了 2 级" in x for x in said)
     assert len(said) == 2 and said[-1] == "没看到最后第几名"
     skip = Augment("DA_TimeSkip", "时间跳跃", "gold", "在接下来的3个回合中禁用你的商店。然后获得32经验值。")
     game.augments = ("DA_TimeSkip",)                                         # 一次给很多经验：升两级不奇怪

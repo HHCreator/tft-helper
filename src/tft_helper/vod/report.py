@@ -16,7 +16,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 from PIL import Image, ImageChops
 
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.vod.game import AugmentPick, Game, ItemEvent, Round
+from tft_helper.vod.game import AugmentPick, Game, ItemEvent, Round, carousel
 
 IconSource = Callable[[str, str], bytes | None]      # (种类, id) → PNG
 
@@ -174,7 +174,7 @@ class _Page:
             f"{r.gold_start} 金币" if r.gold_end in (None, r.gold_start) else f"{r.gold_start} 金币，剩 {r.gold_end}")
         facts = [f"{r.level} 级" if r.level else "", money, f"搜 {r.rolls} 次" if r.rolls else "",
                  (f"{r.health} 血" + (f"，第 {r.rank}" if r.rank else "")) if r.health is not None else ""]
-        board = '<p class="missing">这回合没看清羁绊栏</p>'
+        board = f'<p class="missing">{"选秀，不打" if carousel(r.stage) else "这回合没看清羁绊栏"}</p>'
         if r.board:
             units = []
             for u in r.board.units:
@@ -371,7 +371,7 @@ def render(game: Game, snap: Snapshot, *, title: str, icon: IconSource | None = 
     ))
     rows, facts, comps, final = page.rows(), page.summary(), page.comps(), page.final()
     augments = "".join(page.icon("augments", a) + f" {escape(snap.name(a))}　" for a in game.augments)
-    seen = sum(r.board is not None for r in rounds)
+    fights, seen = sum(not carousel(r.stage) for r in rounds), sum(r.board is not None for r in rounds)
     script = (SCRIPT.replace("ROUNDS", str([r.stage for r in rounds]), 1).replace("ROUNDS", str([r.stage for r in rounds]))
               .replace("PAD_L", str(PAD_L)).replace("PAD_R", str(PAD_R)).replace("W-", f"{CHART_W}-").replace("*W;", f"*{CHART_W};"))
     return (
@@ -380,7 +380,7 @@ def render(game: Game, snap: Snapshot, *, title: str, icon: IconSource | None = 
         f"<title>{escape(title)}</title><style>{STYLE}{''.join(page.css)}</style></head><body><main>"
         f"<h1>{escape(title)}</h1>"
         f'<p class="sub">{clock(game.t0)} 到 {clock(game.t1)}，{rounds[0].stage} 到 {rounds[-1].stage}，'
-        f"{len(rounds)} 回合里 {seen} 回合推出了棋盘。{escape(note)}</p>"
+        f"要打的 {fights} 回合里 {seen} 回合推出了棋盘。{escape(note)}</p>"
         f'<ul class="facts">{facts}</ul>'
         + (f"<h2>海克斯</h2><p>{augments}</p>" if augments else "")
         + (f"<h2>最后的棋盘</h2>{final}" if final else "")
@@ -417,7 +417,7 @@ def text(game: Game, snap: Snapshot) -> str:
             words = {"gain": "+", "use": "-", "craft": "合"}
             bits.append("装备 " + " ".join(words[e.kind] + snap.name(e.item) for e in r.items))
         if r.board is None:
-            bits.append("没看清棋盘")
+            bits.append("选秀" if carousel(r.stage) else "没看清棋盘")
         elif not r.board.sure:
             bits.append("不确定 " + _names(r.board.doubtful(), snap))
         if r.unseen:
