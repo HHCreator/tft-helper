@@ -135,7 +135,8 @@ def details() -> dict[str, dict]:
     edge, whisper = "DA_InfinityEdge", "DA_LastWhisper"
     return {
         THRESH: load("comp_details_431004"), ASHE: load("comp_details_431000"),
-        QIYANA: made_up({"DA_Qiyana19": (3, .7, 3.9, 6.2)}, {6: 40, 7: 4}, {edge: .3, whisper: .2}, {QIYANA: .8, DRAVEN: 0.}),
+        QIYANA: made_up({"DA_Qiyana19": (3, .7, 3.9, 6.2)}, {6: 40, 7: 4}, {"DA_HandOfJustice": 1.6, "DA_EdgeOfNight": 1.0, edge: .3, whisper: .2},
+                        {QIYANA: .8, DRAVEN: 0.}),
         DRAVEN: made_up({"DA_Draven19": (3, .6, 3.4, 5.8)}, {7: 40, 8: 6}, {edge: 1.0, whisper: .9}, {DRAVEN: .6, QIYANA: 0.}),
     }
 

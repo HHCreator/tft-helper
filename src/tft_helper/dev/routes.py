@@ -54,7 +54,8 @@ STILL_COMING = 0.6       # 你大搜的时候，别人已经拿到最后张数�
 START = {2: 5, 3: 4, 4: 1}            # 平时开始大搜时手里几张（按费用）
 RIVAL_HOLDS = {2: 6.0, 3: 6.0, 4: 2.5}    # 一家同行这时大约拿着几张
 TIE = 0.25               # 差这么多名以内当一样强（MetaTFT 一档的宽度）
-MIN_FIT = 0.65           # 手里的装备至少用得上这么多才算接得上
+MIN_FIT = 0.65           # 手里的装备至少顶得上这个阵容最想要的同样几件的这么多，才算接得上
+NEAR_FIT = 0.2           # 装备多了接得上的阵容也多，比最合适的差这么多以上的不列
 DOUBT = 0.5              # tactics.tools 的平均名次比 MetaTFT 差这么多的阵容，数据先不信
 MAX_OVERLAP = 0.35       # 换路时，关键牌重合到这个程度的不算换
 SLOW_UNLOCK = re.compile("秒|次|伤害")      # 解锁条件里有这些的要打几回合才攒得够；别的（上几个谁、带几件装备）当回合就能凑
@@ -188,13 +189,9 @@ class Route:
     cards: float                             # 手牌带来的变化
     crowd: float                             # 同行带来的变化
     items: tuple[tuple[str, float], ...]     # 定方向的装备（合好的、现在能合的）→ 这个阵容里的出场率
+    fit: float                               # 它们顶得上这个阵容最想要的同样几件的几成
     keys: tuple[KeyState, ...]
     ready: bool                              # 到定阵的回合了
-
-    @property
-    def fit(self) -> float:
-        """定方向的装备用得上几成。"""
-        return _mean_rate(self.items)
 
     @property
     def use(self) -> float:
@@ -231,10 +228,6 @@ class Advice:
         return tuple(sorted(keys.values(), key=lambda k: (k.cost, k.unit)))
 
 
-def _mean_rate(items: Sequence[tuple[str, float]]) -> float:
-    return sum(min(1.0, rate) for _, rate in items) / len(items) if items else 0.0
-
-
 # ---------------------------------------------------------------------------
 # 选路
 # ---------------------------------------------------------------------------
@@ -245,6 +238,7 @@ class Planner:
         self.snap = snap
         self.gaps = dict(gaps or {})
         self.generic = itemplan.generic_items(snap)
+        self.telling = {i.id for i in snap.items.values() if i.kind == "craftable"} - set(self.generic)       # 看得出该走哪个阵容的
         self.stats: dict[str, CompStats] = {}
         for comp in snap.visible_comps():
             stats = parse_stats(details[comp.id], snap, self.generic) if comp.id in details else None
@@ -357,13 +351,23 @@ class Planner:
         return sum(k.weight * min(1.0, self.held(b, k.unit) / k.need) for k in keys) / sum(k.weight for k in keys) if keys else 0.0
 
     def items(self, comp: Comp, hand: Hand) -> tuple[tuple[str, float], ...]:
-        """能定方向的装备和它在这个阵容里的出场率：合好的（通用装备不算），加上散件现在能合出的关键装备。"""
+        """能定方向的装备和它在这个阵容里的出场率：合好的成装（光明版算普通的），加上散件现在能合出的关键装备。
+
+        通用装备谁都要，纹章和神器哪个阵容都出得少，看不出方向，都不算。"""
         rates = self.stats[comp.id].items
-        mine = [i for i, n in hand.built.items() if n and i not in self.generic]
+        built = {re.sub("_?Radiant$", "", i): None for i, n in hand.built.items() if n}
+        mine = [i for i in built if i in self.telling]
         if any(hand.parts.values()):
             plan = itemplan.plan_comp(self.snap, comp, hand.parts, hand.built, self.generic)
             mine += [need.item for need in plan.craft if need.key]
         return tuple((i, rates[i]) for i in mine)
+
+    def fit(self, comp: Comp, items: Sequence[tuple[str, float]]) -> float:
+        """这几件装备顶得上这个阵容最想要的同样几件的几成。
+
+        不能直接看平均出场率：再合适的阵容，第五件、第六件也只有三四成的人出，那样手里装备越多越像哪条路都接不上。"""
+        ideal = sorted((min(1.0, rate) for rate in self.stats[comp.id].items.values()), reverse=True)[:len(items)]
+        return sum(min(1.0, rate) for _, rate in items) / sum(ideal) if sum(ideal) else 0.0
 
     def usual_keys(self, comp: Comp) -> tuple[KeyState, ...]:
         """平时（起步张数、同行都按平常）每张关键牌追到的概率。"""
@@ -378,7 +382,8 @@ class Planner:
             if comp.avg > MAX_AVG:
                 continue
             items = self.items(comp, hand)
-            if _mean_rate(items) < MIN_FIT:
+            fit = self.fit(comp, items)
+            if fit < MIN_FIT:
                 continue
             start, latest = LOCK[self.level(comp)]
             if hand.now > latest and not self._started(comp, hand):
@@ -389,8 +394,9 @@ class Planner:
             if hand.now >= start and self._sealed(comp, hand):
                 sealed.append(comp)
                 continue
-            routes.append(self._route(comp, hand, items, ready=hand.now >= start))
-        routes.sort(key=lambda r: r.place)
+            routes.append(self._route(comp, hand, items, fit, ready=hand.now >= start))
+        best = max((r.fit for r in routes), default=0.0)
+        routes = sorted((r for r in routes if r.fit >= best - NEAR_FIT), key=lambda r: r.place)
         near = [r for r in routes if r.place <= routes[0].place + TIE]
         # 装备合适度差一成以内的不分高下，还是挑预计名次好的
         enough = max((r.use - 0.1 * len(r.items) for r in near), default=0.0)
@@ -410,7 +416,7 @@ class Planner:
         carry = self.carry(comp)
         return carry is not None and (hand.copies or {}).get(carry.unit, 0) >= START[carry.cost]
 
-    def _route(self, comp: Comp, hand: Hand, items: tuple[tuple[str, float], ...], *, ready: bool) -> Route:
+    def _route(self, comp: Comp, hand: Hand, items: tuple[tuple[str, float], ...], fit: float, *, ready: bool) -> Route:
         keys = self.keys(comp)
         copies = None
         if hand.copies is not None:
@@ -425,7 +431,7 @@ class Planner:
         now, states = self._model(comp, copies, gone)
         level = self.level(comp)
         cards, crowd = mine - usual, (now - mine) * self.scale[level]
-        return Route(comp, level, comp.avg + cards + crowd, cards, crowd, items, states, ready)
+        return Route(comp, level, comp.avg + cards + crowd, cards, crowd, items, fit, states, ready)
 
     def fallbacks(self, advice: Advice, count: int = 2) -> list[Comp]:
         """首选走不成时换谁：先从接得上手里装备的路里挑关键牌不重、定阵不更早的，没有再看 switch_to（还没解锁、来不及的不算）。"""

@@ -133,7 +133,7 @@ def route_line(planner: Planner, r: Route, *, picked: bool) -> str:
     keys += "".join(f"｜{name(u)} 要先解锁{'，得攒几回合' if planner.slow(u) else ''}：{unlock_text(planner.snap, u)}" for u in planner.locked(r.comp))
     items = "、".join(name(i) for i, _ in r.items)
     return (f"{'→' if picked else ' '} {r.place:.2f} {r.comp.name}（{round_text(r.lock_at)} 定{'，到了' if r.ready else ''}）平时 {r.comp.avg:.2f}，"
-            f"手牌 {r.cards:+.2f}，同行 {r.crowd:+.2f}，{items} 用得上 {r.fit:.0%} | {keys}")
+            f"手牌 {r.cards:+.2f}，同行 {r.crowd:+.2f}，{items} 合适 {r.fit:.0%} | {keys}")
 
 
 def route_json(r: Route, *, picked: bool) -> dict[str, object]:

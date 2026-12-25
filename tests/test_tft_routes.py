@@ -94,6 +94,30 @@ def test_only_comps_that_use_the_items_are_routes(planner, name):
     assert {k.unit for k in advice.units} >= {"DA_Ashe19", "DA_Draven19", "DA_Jhin19"}
 
 
+def test_more_items_do_not_close_every_route(planner, name):
+    """高手 4-2 手里常有八九件：后几件本来就只有三四成的人出，纹章和神器哪个阵容都出得少，不能因为这些就说哪条路都接不上。"""
+    many = ("无尽之刃", "最后的轻语", "死亡之刃", "朔极之矛", "蓝霸符", "窃贼手套")
+    rare = {i.id: 1 for i in planner.snap.items.values() if i.kind in ("emblem", "artifact")}
+    assert len(rare) >= 3
+    advice = planner.advise(Hand(built={name[i]: 1 for i in many} | rare))
+    assert set(names(advice)) >= {THRESH, ASHE} and QIYANA not in names(advice)
+    ashe = next(r for r in advice.routes if r.comp.id == ASHE)
+    assert sum(rate for _, rate in ashe.items) / len(ashe.items) < .65 < ashe.fit           # 平均出场率不到 65%，可是他最想要的就是这几件
+    assert {i for i, _ in ashe.items} == {name[i] for i in many}
+
+    shiny = planner.items(planner.snap.comp(ASHE), Hand(built={"DA_InfinityEdgeRadiant": 1, name["无尽之刃"]: 1}))
+    assert [i for i, _ in shiny] == [name["无尽之刃"]]                                         # 光明版算普通的
+
+
+def test_routes_far_less_suited_than_the_best_are_left_out(planner, name):
+    """都过了线，但是比最合适的差两成以上的不列。"""
+    comps = {r.comp.id: r.fit for r in planner.advise(hand(name, "无尽之刃", "最后的轻语", "朔极之矛", "死亡之刃")).routes}
+    best = max(comps.values())
+    assert best > .9 and all(best - fit <= routes.NEAR_FIT and fit >= routes.MIN_FIT for fit in comps.values())
+    draven = planner.snap.comp(DRAVEN)
+    assert planner.fit(draven, planner.items(draven, hand(name, "无尽之刃"))) == 1.0 and planner.fit(draven, ()) == 0.0
+
+
 def test_a_route_is_locked_only_when_its_round_comes(planner, name):
     early = hand(name, "无尽之刃", copies={name["德莱文"]: 7}, rivals={name["德莱文"]: 0}, now=(3, 2))
     advice = planner.advise(early)
@@ -223,7 +247,7 @@ def test_command_line_routes(run):
     code, out, _ = run("无尽之刃", "--json", "--top", "1")
     assert code == 0 and '"picked": true' in out
     code, out, _ = run("暴风大剑", "拳套")
-    assert code == 0 and "无尽之刃 用得上" in out
+    assert code == 0 and "无尽之刃 合适 " in out
 
 
 def test_command_line_reference_tables(run):
