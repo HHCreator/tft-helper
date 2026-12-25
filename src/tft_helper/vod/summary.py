@@ -12,10 +12,11 @@ from typing import Callable, Iterable, Sequence
 
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
+from tft_helper.dev.follow import same_line
 from tft_helper.dev.routes import LOCK, START, Planner, round_text
-from tft_helper.vod.choice import DRAFT, SHOWN_ROUTES, Lead, drafted, said, study
-from tft_helper.vod.digest import PICKS, POINTS, Digest, hand_text
-from tft_helper.vod.game import position, same_line, stage_at, stage_key
+from tft_helper.vod.choice import SHOWN_ROUTES, Lead, said, study
+from tft_helper.vod.digest import EARLY, PICKS, POINTS, Digest, hand_text
+from tft_helper.vod.game import position, stage_at, stage_key
 from tft_helper.vod.nudge import SORTS, followed, sorts
 from tft_helper.vod.truth import total
 
@@ -252,16 +253,18 @@ def _leads(digests: Sequence[Digest]) -> list[str]:
 
 
 def _guessed(digests: Sequence[Digest]) -> list[str]:
-    """现在这个版本的录像，定下来以前每样东西能猜中几成他最后走哪条，合起来又是几成、各占多少分量，和选路比。"""
+    """现在这个版本的录像，定下来以前每样东西能猜中几成他最后走哪条，合起来又是几成、各占多少分量，和两种选路比。"""
     out = []
-    for stage in POINTS:
-        found = [(d.player, p) for d in digests if not d.old and d.settled and position(stage) <= position(d.settled) for p in d.points if p.stage == stage and p.choice]
+    for stage in (*EARLY, *POINTS):
+        found = [(d.player, p) for d in digests if not d.old and d.settled and position(stage) <= position(d.settled)
+                 for p in (*d.early, *d.points) if p.stage == stage and p.choice]
         report = study([p.choice for _, p in found], [player for player, _ in found])
         if report:
-            new = {"新选路": mean(drafted(stage, p.choice) for _, p in found)} if stage in DRAFT else {}
-            out += said(stage, report, 选路=mean(p.listed for _, p in found), **new)
+            points = [p for _, p in found]
+            out += said(stage, report, 选路=(mean(p.listed for p in points), mean(p.verdict == "same" for p in points)),
+                        新选路=(mean(bool(p.guided) for p in points), mean(p.guided == 1 for p in points)))
     return [f"他最后走的那条，早早就排得进前 {SHOWN_ROUTES} 吗（定下来以前；合起来的那个每次拿别的选手学、猜这一位；"
-            "新选路的分量是照 2026-12-25 以前认的 57 局定的，只有拿以后的录像比才算数）：", *out] if out else []
+            "新选路是照 2026-12-25 以前认的 57 局定的，只有拿以后的录像比才算数）：", *out] if out else []
 
 
 def _worn(digests: Sequence[Digest]) -> list[str]:

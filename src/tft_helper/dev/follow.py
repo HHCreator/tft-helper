@@ -1,0 +1,211 @@
+"""新选路：手里的东西指着哪条路，就先照哪条走（开发者功能，还在和 routes.py 比哪个准）。
+
+原来的选路先拿装备筛，再按预计名次排。拿高手的直播回放一比，他们最后走的那条多半早被筛掉了（见 docs/ROUTES.md 的“新选路”）。
+这里一样都不拿来筛，每条路按这几样东西（FACTORS）打分，照 WEIGHTS 加起来，高的排前面：
+
+1. 场上的人：最后的阵容里用得上几个。
+2. 过渡：走这条路的人，这个等级时场上是不是也这几个。四费的路前期全靠打工的人，光看最后用不用得上看不出来。
+3. 装备用得上几件，关键牌凑齐几成，海克斯和纹章指着它几样，主要英雄解锁了没有。
+
+强度只看一眼：太差的、两家网站数据对不上的不列；分数差不多的几条里，挑预计名次（只算同行，不算手里几张牌）好的先走。
+二阶段拿到的指路海克斯、纹章，多半一直跟到最后：它指的那条提到最前。
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, replace
+from typing import Iterable, Sequence
+
+from tft_helper.data.models import Comp
+from tft_helper.data.snapshot import Snapshot
+from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, round_text
+
+FACTORS = ("装备", "关键牌", "场上的人", "过渡", "海克斯和纹章", "解锁了")
+SHOWN = 3                     # 列几条路
+# 从哪一回合起 → 每多一件装备、每多留得下一个人……各加几分。2026-12-25 照头 57 局录像定的：
+# 以后的新录像只拿来给它打分，打过分的不能再拿来改它
+WEIGHTS: tuple[tuple[Round, dict[str, float]], ...] = (
+    ((1, 1), {"装备": 0.8, "场上的人": 0.5, "过渡": 0.25, "海克斯和纹章": 0.8, "解锁了": 0.5}),
+    ((3, 5), {"装备": 0.8, "场上的人": 0.7, "过渡": 0.25, "海克斯和纹章": 0.8, "解锁了": 1.0}),
+    ((4, 2), {"装备": 0.8, "场上的人": 0.7, "过渡": 0.25, "海克斯和纹章": 0.5, "解锁了": 2.0, "关键牌": 2.0}),
+)
+# 在几级大搜 → 从哪一回合起就照它搭、最晚哪一回合。追二费的高手 3-1 以前全定了；四费的三阶段就把架子搭好一半，名次好得多
+OPEN: dict[int, tuple[Round, Round]] = {6: ((2, 1), (3, 1)), 7: ((3, 5), (4, 1)), 8: ((3, 5), (5, 1)), 9: ((5, 1), (9, 9))}
+JOINED, LEAST = 0.5, 3        # 场上有一半以上、至少 3 个是它的人，就是已经在走这条路了：过了最晚的回合也列
+CLOSE = 0.5                   # 分数差这么多以内算差不多，挑预计名次好的
+RARE = 0.05                   # 过渡阵容里没见过的英雄，当有这么多人上过
+SAME_LINE = 0.65              # 主 C 一样、英雄重合到这个程度的两个阵容算同一条路
+
+
+@dataclass(frozen=True)
+class Line:
+    """一条路：同一套牌 MetaTFT 常常拆成好几个阵容，合成一条。"""
+
+    comps: tuple[Comp, ...]             # 玩的人多的在前
+    each: tuple[tuple[float, ...], ...]      # 每个阵容按 FACTORS 各打几分
+
+    @property
+    def scores(self) -> tuple[float, ...]:
+        """每样取这几个阵容里最好的。"""
+        return tuple(max(column) for column in zip(*self.each))
+
+
+def same_line(a: Comp, b: Comp) -> bool:
+    """是不是同一条路：主 C 一样，而且名字里的羁绊一样，或者大部分英雄一样。"""
+    if a.id == b.id:
+        return True
+    if a.units[0] != b.units[0]:
+        return False
+    one, two = set(a.units), set(b.units)
+    return bool((set(a.name_ids) - one) & (set(b.name_ids) - two)) or len(one & two) >= SAME_LINE * min(len(one), len(two))
+
+
+def lines(planner: Planner, hand: Hand, comps: Iterable[Comp] | None = None) -> list[Line]:
+    """所有的路，玩的人多的在前，每条按手里的东西打分。"""
+    groups: list[list[Comp]] = []
+    for c in sorted(planner.comps if comps is None else comps, key=lambda c: (-c.share, c.id)):
+        group = next((g for g in groups if same_line(g[0], c)), None)
+        if group is None:
+            groups.append([c])
+        else:
+            group.append(c)
+    usual = _usual(planner, _level(hand))
+    return [Line(tuple(g), tuple(_scores(planner, hand, c, usual) for c in g)) for g in groups]
+
+
+def _scores(planner: Planner, hand: Hand, comp: Comp, usual: dict[str, float]) -> tuple[float, ...]:
+    """按 FACTORS 的顺序，越高越好。"""
+    keys, mine = planner.keys(comp), _seen(planner, comp, _level(hand))
+    return (
+        sum(min(1.0, rate) for _, rate in planner.items(comp, hand)),
+        sum(k.weight * min(1.0, (hand.copies or {}).get(k.unit, 0) / k.need) for k in keys) / (sum(k.weight for k in keys) or 1),
+        float(len(hand.on & set(comp.units))),
+        sum(math.log((mine.get(u, 0.0) + RARE) / (usual.get(u, 0.0) + RARE)) for u in sorted(hand.on)),
+        float(len(hand.toward & _named(comp)) + len(hand.augments & {a.id for a in comp.augments})),
+        float(not any(u in hand.sealed for u in planner.main(comp))),
+    )
+
+
+def _named(comp: Comp) -> set[str]:
+    return {*comp.name_ids, *comp.units, *(t.id for t in comp.traits)}
+
+
+def _level(hand: Hand) -> int:
+    """按几级的过渡阵容比：场上几个人就是几级。MetaTFT 只有 4 到 7 级的，再往上就和最后的阵容比。"""
+    return max(4, len(hand.on))
+
+
+def _seen(planner: Planner, comp: Comp, level: int) -> dict[str, float]:
+    """走这条路的人，这个等级时场上有谁：英雄 → 出场率。"""
+    stats = planner.stats[comp.id]
+    return stats.early.get(level) or stats.rates
+
+
+def _usual(planner: Planner, level: int) -> dict[str, float]:
+    """不管走哪条路，这个等级时场上有谁：英雄 → 出场率。谁都会上的打工英雄看不出方向。"""
+    out: dict[str, float] = {}
+    total = sum(c.share for c in planner.comps) or 1.0
+    for c in planner.comps:
+        for unit, rate in _seen(planner, c, level).items():
+            out[unit] = out.get(unit, 0.0) + rate * c.share / total
+    return out
+
+
+def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None) -> Advice:
+    """手里的东西最指着哪几条路，最合的在前。found 是算好的 lines（省得再算一遍）。"""
+    found = lines(planner, hand) if found is None else found
+    if not found or not (hand.on or hand.toward or hand.augments or hand.copies or not hand.empty):
+        return Advice((), None, ())
+    known, weights = {c.id for c in planner.comps}, next(w for since, w in reversed(WEIGHTS) if hand.now >= since)
+
+    def total(scores: Sequence[float]) -> float:
+        return sum(weights.get(name, 0.0) * x for name, x in zip(FACTORS, scores))
+
+    listed, doubted = [], []
+    for line in found:
+        led = any(hand.led & set(c.name_ids) for c in line.comps)
+        fits = [(total(own), c.share, c) for c, own in zip(line.comps, line.each)
+                if c.id in known and (c.avg <= MAX_AVG or led) and _in_time(planner, hand, c)]
+        trusted = [x for x in fits if planner.gaps.get(x[-1].id, 0.0) < DOUBT]
+        if trusted:                      # 同一条路里的几个阵容，列手里的东西最合的那个
+            listed.append((led, total(line.scores), max(trusted, key=lambda x: x[:2])[-1], line.scores))
+        elif fits:
+            doubted.append((total(line.scores), fits[0][-1]))
+    listed.sort(key=lambda x: (-x[1], x[2].avg))
+    led = next((x for x in listed if x[0]), None)
+    if led is not None:
+        listed.remove(led)
+        listed.insert(0, led)
+    routes = []
+    for _, score, comp, clues in listed[:SHOWN]:
+        items = planner.items(comp, hand)
+        route = planner.route(comp, hand, items, planner.fit(comp, items), ready=hand.now >= OPEN[planner.level(comp)][0])
+        # 手里几张不算进预计名次：高手定下来的那回合，主 C 手里中位只有 0 到 1 张，照样打得好
+        routes.append(replace(route, place=route.place - route.cards, cards=0.0, score=score, clues=clues))
+    near = [r for r in routes if led is None and r.score >= routes[0].score - CLOSE] or routes[:1]
+    pick = min(near, key=lambda r: r.place, default=None)
+    least = min((r.score for r in routes), default=-math.inf)
+    return Advice(tuple(routes), pick, tuple(c for score, c in doubted if score >= least))
+
+
+def headline(advice: Advice) -> str:
+    """一两句话的结论。"""
+    pick = advice.pick
+    if pick is None:
+        return "先写上场上有谁、手里的装备、选了的海克斯，才排得出路。"
+    name, start = pick.comp.name, OPEN[pick.level][0]
+    if pick.crowd > 0 and pick.place > MAX_AVG >= pick.comp.avg:
+        text = f"手里的东西最指着 {name}，可是有人抢，预计只有第 {pick.place:.1f}。"
+    else:
+        text = f"照 {name} 搭。" if pick.ready else f"先照 {name} 走，{round_text(start)} 起认真搭架子。"
+    others = "、".join(r.comp.name for r in advice.routes if r is not pick)
+    return text + (f"要换路，等升级、选了海克斯或者刚解锁了谁的回合再看：{others}。" if others else "")
+
+
+def joined(hand: Hand, comp: Comp) -> bool:
+    """场上一半以上、至少 3 个是它的人：已经在走这条路了。"""
+    return len(hand.on & set(comp.units)) >= max(LEAST, JOINED * len(hand.on))
+
+
+def _in_time(planner: Planner, hand: Hand, comp: Comp) -> bool:
+    """还来不来得及走：过了最晚的回合，只有已经在走的还算。没写场上有谁的，看主 C 有没有几张。"""
+    return hand.now <= OPEN[planner.level(comp)][1] or (joined(hand, comp) if hand.on else planner.started(comp, hand))
+
+
+# ---- 海克斯和纹章指着谁 ----------------------------------------------------------
+
+
+def emblem_traits(snap: Snapshot) -> dict[str, str]:
+    """纹章 → 它给的羁绊。"""
+    by_id = {t.id.lower(): t.id for t in snap.traits.values()}
+    out: dict[str, str] = {}
+    for item in snap.items.values():
+        if item.kind != "emblem":
+            continue
+        base = re.sub(r"_?emblem.*$", "", item.id.lower())
+        named = [t.id for t in snap.traits.values() if item.name.lower().startswith(t.name.lower())]
+        trait = by_id.get(base) or (max(named, key=lambda i: len(snap.name(i))) if named else None)
+        if trait:
+            out[item.id] = trait
+    return out
+
+
+def pointers(snap: Snapshot) -> dict[str, tuple[str, ...]]:
+    """海克斯、纹章 → 它指着的羁绊；说明里没提到羁绊的，指着的英雄。
+
+    只认【】里的名字：“真实伤害”不括起来时是伤害的一种。训练假人这些没有羁绊的不是英雄，不算。"""
+    emblems = emblem_traits(snap)
+    traits = {t.name: t.id for t in snap.traits.values()} | {snap.name(i): t for i, t in emblems.items()}
+    units: dict[str, list[str]] = {}
+    for u in snap.units.values():
+        for name in {u.name, u.short_name} if u.traits else ():
+            units.setdefault(name, []).append(u.id)
+    out = {i: (t,) for i, t in emblems.items()}
+    for a in snap.augments.values():
+        said = re.findall("【(.+?)】", a.desc)
+        toward = [traits[x] for x in said if x in traits] or [u for x in said for u in units.get(x, ())]
+        if toward:
+            out[a.id] = tuple(dict.fromkeys(toward))
+    return out

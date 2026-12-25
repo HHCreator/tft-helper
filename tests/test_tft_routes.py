@@ -9,6 +9,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import json  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
 import time  # noqa: E402
@@ -248,6 +249,19 @@ def test_command_line_routes(run):
     assert code == 0 and '"picked": true' in out
     code, out, _ = run("暴风大剑", "拳套")
     assert code == 0 and "无尽之刃 合适 " in out
+
+
+def test_command_line_follows_the_board(run):
+    """写了场上有谁、选了什么海克斯就用新选路：打工的人指着哪条路，装备只加分。二阶段手里的纹章把它那条提到最前。"""
+    early = ["--on", "卡特琳娜", "内瑟斯", "烈娜塔", "莎弥拉", "奎桑提"]
+    code, out, _ = run("无尽", *early, "--round", "2-5")
+    assert code == 0 and "先照 古典乐 锤石 走，3-5 起认真搭架子。" in out and "场上 2 个留到最后（奎桑提、内瑟斯），过渡 +" in out
+    code, out, _ = run("非主流纹章", *early, "--round", "2-3", "--json")
+    first, second, *_ = json.loads(out)["routes"]
+    assert code == 0 and first["picked"] and first["name"] == "非主流 奇亚娜" and first["clues"]["海克斯和纹章"] == 1
+    assert second["name"] == "古典乐 锤石" and second["score"] > first["score"]
+    code, out, _ = run("--on", "艾希", "--rival", "艾希=6", "--round", "2-2", "--have", "艾希=3")
+    assert code == 0 and "可是有人抢，预计只有第 " in out
 
 
 def test_command_line_reference_tables(run):

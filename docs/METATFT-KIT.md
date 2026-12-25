@@ -50,7 +50,7 @@ Windows `%LOCALAPPDATA%\tft-helper\kit-cache`）。加 `--fresh` 重新下载。
 | `augs [--tier S] [--rarity 金] [-q 金币]` | 海克斯强度榜（MetaTFT 人工整理） |
 | `aug 闪若金鳞` | 海克斯：品质、档位、说明、推荐它的阵容 |
 | `check [--all] [--top 20]` / `check 锤石` | 和 tactics.tools、TFT Academy 互相核对：总表，或者一个阵容的详细对照，见下面“和别的网站核对” |
-| `route 羊刀 无尽 --have 德莱文=3 --rival 德莱文=1 --round 3-5` | 选路（开发者功能）：按手里的装备、几张关键牌、几家在抢排出几条路。`--cards` 路线卡，`--odds` 概率表，`--check` 和实测对一遍，见 [ROUTES.md](ROUTES.md) |
+| `route 羊刀 无尽 --have 德莱文=3 --rival 德莱文=1 --round 3-5` | 选路（开发者功能）：按手里的装备、几张关键牌、几家在抢排出几条路。`--on 场上的英雄`、`--aug 选了的海克斯` 改用新选路，`--cards` 路线卡，`--odds` 概率表，`--check` 和实测对一遍，见 [ROUTES.md](ROUTES.md) |
 | `find 纹章 [--type item]` | 按名字找 id |
 | `raw <接口> [--pick a.b.0] [--full]` | 原始接口；默认只列结构和每个键的大小，`--pick` 往下走 |
 

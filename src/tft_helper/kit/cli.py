@@ -634,6 +634,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--have", nargs="*", metavar="英雄=几张",
                     help="手里的关键牌（一个两星算 3 张）。不写就按平时算；写了以后，没提到的二费三费算 0 张")
     sp.add_argument("--rival", nargs="*", metavar="英雄=几家", help="同桌另外几家在用这张牌，没写的按平时算")
+    sp.add_argument("--on", nargs="*", metavar="英雄", help="场上有谁。写了它或者 --aug 就用新选路：不拿装备筛，看手里的东西最指着哪几条路")
+    sp.add_argument("--aug", nargs="*", metavar="海克斯", help="依次选了哪些海克斯（第一个是 2-1 选的）")
     sp.add_argument("--round", default="3-2", metavar="阶段-回合", help="现在到哪一回合（默认 3-2）")
     mode = sp.add_mutually_exclusive_group()
     mode.add_argument("--cards", action="store_true", help="改为列每个强阵容的路线卡：先合什么、起步几张、走不成换谁")

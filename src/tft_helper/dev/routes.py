@@ -113,6 +113,7 @@ class CompStats:
     rolls: dict[int, float]                              # 等级 → 平均花钱搜几次
     versus: dict[str, float]                             # 同桌多一家某个阵容时，平均名次变化多少
     tables: dict[int, int]                               # 一局里有几家玩这个阵容 → 局数（versus 用的那批局）
+    early: dict[int, dict[str, float]] = field(default_factory=dict)      # 几级 → 这时候场上的英雄 → 出场率（每级最常见的十套过渡阵容合起来）
 
     @property
     def boards(self) -> int:
@@ -141,6 +142,14 @@ def parse_stats(raw: Mapping[str, Any], snap: Snapshot, generic: Mapping[str, st
         item = snap.items.get(row.get("itemNames") or "")
         if item is not None and item.kind == "craftable" and item.id not in generic:
             items[item.id] += float(row.get("pcnt") or 0)
+    early: dict[int, dict[str, float]] = {}
+    for level, rows in (res.get("early_options") or {}).items():
+        boards = [(str(row.get("unit_list") or "").split("&"), int(row.get("count") or 0)) for row in rows]
+        seen: Counter[str] = Counter()
+        for units, count in boards:
+            seen.update(dict.fromkeys(filter(None, units), count))
+        if total := sum(count for _, count in boards):
+            early[int(level)] = {unit: count / total for unit, count in seen.items()}
     rerolls = {int(k): v for k, v in (res.get("rerolls") or {}).items() if str(k).isdigit()}
     games = max((int(v.get("matches") or 0) for v in rerolls.values()), default=0)
     if not stars or not games:
@@ -150,6 +159,7 @@ def parse_stats(raw: Mapping[str, Any], snap: Snapshot, generic: Mapping[str, st
         rolls={k: max(0.0, float(v.get("rerolls") or 0)) / games for k, v in rerolls.items()},
         versus={str(x["against"]): float(x["place_change"]) for x in res.get("counters") or [] if x.get("place_change") is not None},
         tables={int(float(k)): int(v) for k, v in (res.get("players") or {}).items()},
+        early=early,
     )
 
 
@@ -163,6 +173,11 @@ class Hand:
     rivals: Mapping[str, float] = field(default_factory=dict)    # 英雄 → 另外几家在用；没写的按平时几家算
     now: Round = (3, 2)
     sealed: frozenset[str] = frozenset()                         # 知道还没解锁的英雄；看录像时填，小窗和命令行只提醒要解锁
+    # 下面这些只有新选路（follow.py）看
+    on: frozenset[str] = frozenset()                             # 场上有谁
+    augments: frozenset[str] = frozenset()                       # 选了哪些海克斯
+    toward: frozenset[str] = frozenset()                         # 拿到的海克斯、纹章指着的羁绊和英雄
+    led: frozenset[str] = frozenset()                            # 其中二阶段就拿到的指着的：多半一直跟到最后
 
     @property
     def empty(self) -> bool:
@@ -192,6 +207,8 @@ class Route:
     fit: float                               # 它们顶得上这个阵容最想要的同样几件的几成
     keys: tuple[KeyState, ...]
     ready: bool                              # 到定阵的回合了
+    score: float = 0.0                       # 新选路（follow.py）打的分
+    clues: tuple[float, ...] = ()            # 新选路看的每样东西（follow.FACTORS）各是多少
 
     @property
     def use(self) -> float:
@@ -206,7 +223,7 @@ class Route:
 
 @dataclass(frozen=True)
 class Advice:
-    routes: tuple[Route, ...]        # 预计名次好的在前
+    routes: tuple[Route, ...]        # 预计名次好的在前；新选路的是手里的东西最指着它的在前
     pick: Route | None               # 现在最该走的那条
     doubted: tuple[Comp, ...]        # 接得上、但两家网站的数据对不上，所以没列
     sealed: tuple[Comp, ...] = ()    # 接得上、定阵的回合也到了，但主要英雄还没解锁，来不及了，所以没列
@@ -386,7 +403,7 @@ class Planner:
             if fit < MIN_FIT:
                 continue
             start, latest = LOCK[self.level(comp)]
-            if hand.now > latest and not self._started(comp, hand):
+            if hand.now > latest and not self.started(comp, hand):
                 continue
             if self.gaps.get(comp.id, 0.0) >= DOUBT:
                 doubted.append(comp)
@@ -394,7 +411,7 @@ class Planner:
             if hand.now >= start and self._sealed(comp, hand):
                 sealed.append(comp)
                 continue
-            routes.append(self._route(comp, hand, items, fit, ready=hand.now >= start))
+            routes.append(self.route(comp, hand, items, fit, ready=hand.now >= start))
         best = max((r.fit for r in routes), default=0.0)
         routes = sorted((r for r in routes if r.fit >= best - NEAR_FIT), key=lambda r: r.place)
         near = [r for r in routes if r.place <= routes[0].place + TIE]
@@ -403,7 +420,7 @@ class Planner:
         pick = next((r for r in near if r.use >= enough), None)
         if top:
             # 首选、已经在追三星的一定留下：手里牌最多的那条不划算时，也要看得到为什么
-            first = sorted(routes, key=lambda r: (r is not pick, r.level > 7 or not self._started(r.comp, hand)))
+            first = sorted(routes, key=lambda r: (r is not pick, r.level > 7 or not self.started(r.comp, hand)))
             routes = sorted(first[:top], key=lambda r: r.place)
         return Advice(tuple(routes), pick, tuple(doubted), tuple(sealed))
 
@@ -411,12 +428,12 @@ class Planner:
         """主要英雄还没解锁，这回合也凑不出条件：商店里不会有，搜也搜不到。"""
         return any(u in hand.sealed and self.slow(u) for u in self.main(comp))
 
-    def _started(self, comp: Comp, hand: Hand) -> bool:
+    def started(self, comp: Comp, hand: Hand) -> bool:
         """已经在走这条路：主 C 的张数到了平时起步的数。"""
         carry = self.carry(comp)
         return carry is not None and (hand.copies or {}).get(carry.unit, 0) >= START[carry.cost]
 
-    def _route(self, comp: Comp, hand: Hand, items: tuple[tuple[str, float], ...], fit: float, *, ready: bool) -> Route:
+    def route(self, comp: Comp, hand: Hand, items: tuple[tuple[str, float], ...], fit: float, *, ready: bool) -> Route:
         keys = self.keys(comp)
         copies = None
         if hand.copies is not None:

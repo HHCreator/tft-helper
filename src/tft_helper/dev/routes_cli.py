@@ -1,6 +1,7 @@
 """“选路”的命令行：tools/mtft.py route（开发者功能，公开版的 exe 里没有）。
 
     python tools/mtft.py route 羊刀 无尽 --have 德莱文=3 卡莎=3 --rival 德莱文=1 --round 3-5
+    python tools/mtft.py route 无尽 --on 内瑟斯 卡特琳娜 莎弥拉 --aug 化痛苦为激情 --round 2-5     # 新选路：看场上有谁、选了什么海克斯
     python tools/mtft.py route --cards          # 每个强阵容一张路线卡：先合什么、起步几张、走不成换谁
     python tools/mtft.py route --odds           # 追到的概率表
     python tools/mtft.py route --check          # 算出来的和 MetaTFT 实测对一遍，换版本先跑它
@@ -16,6 +17,7 @@ from statistics import correlation, mean
 
 from tft_helper.advisor import unlock_text
 from tft_helper.data.snapshot import Snapshot
+from tft_helper.dev.follow import FACTORS, OPEN, follow, headline, pointers
 from tft_helper.dev.routes import (
     COPIES,
     DOUBT,
@@ -59,15 +61,17 @@ def find(snap: Snapshot, ids: Iterable[str], text: str) -> str:
     return hits[0]
 
 
-def parse_hand(planner: Planner, items: Iterable[str], have: Iterable[str] | None, rivals: Iterable[str], now: str) -> Hand:
-    """命令行里的名字 → Hand。have、rivals 的写法是 英雄=几。"""
+def parse_hand(planner: Planner, items: Iterable[str], have: Iterable[str] | None, rivals: Iterable[str], now: str,
+               on: Iterable[str] = (), augments: Iterable[str] = ()) -> Hand:
+    """命令行里的名字 → Hand。have、rivals 的写法是 英雄=几。on 是场上有谁，augments 是依次选了的海克斯（第一个是 2-1 选的）。"""
     snap = planner.snap
     built, parts = Counter[str](), Counter[str]()
-    usable = [i.id for i in snap.items.values() if i.kind in ("component", "craftable")]
+    usable = [i.id for i in snap.items.values() if i.kind in ("component", "craftable", "emblem")]
     for text in items:
         item = find(snap, usable, text)
         (parts if snap.items[item].kind == "component" else built)[item] += 1
     units = sorted(planner.usual, key=lambda u: -planner.usual[u])   # 同名的几个编号，取有人玩的那个
+    fielded = dict.fromkeys([*units, *(u for stats in planner.stats.values() for board in stats.early.values() for u in board), *snap.units])
 
     def counts(pairs: Iterable[str]) -> dict[str, int]:
         out = {}
@@ -82,7 +86,13 @@ def parse_hand(planner: Planner, items: Iterable[str], have: Iterable[str] | Non
         when = parse_round(now)
     except ValueError:
         raise NameProblem(f"“{now}”要写成 阶段-回合，比如 3-5") from None
-    return Hand(built, parts, None if have is None else counts(have), counts(rivals), when)
+    points, picked = pointers(snap), [find(snap, snap.augments, text) for text in augments]
+    early = [*picked, *built] if when < (3, 2) else picked[:1]                 # 二阶段就有的：第一个海克斯；还没到 3-2 时，手里的纹章也是
+    return Hand(
+        built, parts, None if have is None else counts(have), counts(rivals), when,
+        on=frozenset(find(snap, fielded, text) for text in on), augments=frozenset(picked),
+        toward=frozenset(t for x in (*picked, *built) for t in points.get(x, ())), led=frozenset(t for x in early for t in points.get(x, ())),
+    )
 
 
 def cmd_route(kit: Kit, a: argparse.Namespace) -> int:
@@ -100,40 +110,60 @@ def cmd_route(kit: Kit, a: argparse.Namespace) -> int:
     if a.cards:
         print(kit.header() + "\n" + cards_text(planner))
         return 0
-    if not a.items:
-        print("写上手里的装备，如 route 羊刀 无尽；或者用 --cards、--odds、--check", file=sys.stderr)
+    if not a.items and not a.on and not a.aug:
+        print("写上手里的装备，如 route 羊刀 无尽；加上 --on 场上有谁、--aug 选了的海克斯就用新选路；或者用 --cards、--odds、--check", file=sys.stderr)
         return 1
     try:
-        hand = parse_hand(planner, a.items, a.have, a.rival or (), a.round)
+        hand = parse_hand(planner, a.items, a.have, a.rival or (), a.round, a.on or (), a.aug or ())
     except NameProblem as exc:
         print(exc, file=sys.stderr)
         return 1
-    advice = planner.advise(hand, a.top)
+    newer = bool(a.on or a.aug)
+    advice = follow(planner, hand) if newer else planner.advise(hand, a.top)
+    words = headline(advice) if newer else planner.headline(advice, hand)
     if a.json:
         emit_json({
-            "headline": planner.headline(advice, hand),
+            "headline": words,
             "routes": [route_json(r, picked=r is advice.pick) for r in advice.routes],
             "doubted": [c.id for c in advice.doubted],
         })
         return 0
     print(kit.header())
-    print(f"{a.round}：{planner.headline(advice, hand)}")
+    print(f"{a.round}：{words}")
     if advice.doubted:
         print(f"没列 {'、'.join(c.name for c in advice.doubted)}：tactics.tools 的平均名次比 MetaTFT 差 {DOUBT} 以上，两家对不上")
-    if advice.routes:
+    if advice.routes and newer:
+        print("手里的东西最指着的在前（新选路，还在拿录像打分）；关键牌写的是 几张/别人拿走几张→从现在搜起追到的概率：")
+    elif advice.routes:
         print(f"预计名次只用来排先后，差 {TIE} 名以内当一样强；关键牌写的是 几张/别人拿走几张→追到的概率：")
     for route in advice.routes:
-        print(route_line(planner, route, picked=route is advice.pick))
+        print(follow_line(planner, hand, route, picked=route is advice.pick) if newer else route_line(planner, route, picked=route is advice.pick))
     return 0
 
 
-def route_line(planner: Planner, r: Route, *, picked: bool) -> str:
+def _keys(planner: Planner, r: Route) -> str:
+    """关键牌各几张、追到的概率，和要先解锁谁。"""
     name = planner.snap.name
     keys = " ".join(f"{name(k.key.unit)} {k.have}/{k.gone:.0f}→{k.chance:.0%}" for k in r.keys)
-    keys += "".join(f"｜{name(u)} 要先解锁{'，得攒几回合' if planner.slow(u) else ''}：{unlock_text(planner.snap, u)}" for u in planner.locked(r.comp))
-    items = "、".join(name(i) for i, _ in r.items)
+    return keys + "".join(f"｜{name(u)} 要先解锁{'，得攒几回合' if planner.slow(u) else ''}：{unlock_text(planner.snap, u)}" for u in planner.locked(r.comp))
+
+
+def follow_line(planner: Planner, hand: Hand, r: Route, *, picked: bool) -> str:
+    """新选路的一条：手里的什么指着它。"""
+    name, clue = planner.snap.name, dict(zip(FACTORS, r.clues))
+    stay = [name(u) for u in r.comp.units if u in hand.on]
+    why = [f"场上 {len(stay)} 个留到最后（{'、'.join(stay)}）"] if stay else []
+    why += [f"过渡 {clue['过渡']:+.1f}"] if hand.on else []
+    why += ["装备 " + "、".join(name(i) for i, _ in r.items)] if r.items else []
+    why += [f"海克斯、纹章指着它 {clue['海克斯和纹章']:.0f} 样"] if clue["海克斯和纹章"] else []
+    return (f"{'→' if picked else ' '} {r.score:.1f} 分 {r.comp.name}（{round_text(OPEN[r.level][0])} 起{'，到了' if r.ready else ''}）平时 {r.comp.avg:.2f}，"
+            f"同行 {r.crowd:+.2f}，{'，'.join(why) or '没什么指着它'} | {_keys(planner, r)}")
+
+
+def route_line(planner: Planner, r: Route, *, picked: bool) -> str:
+    items = "、".join(planner.snap.name(i) for i, _ in r.items)
     return (f"{'→' if picked else ' '} {r.place:.2f} {r.comp.name}（{round_text(r.lock_at)} 定{'，到了' if r.ready else ''}）平时 {r.comp.avg:.2f}，"
-            f"手牌 {r.cards:+.2f}，同行 {r.crowd:+.2f}，{items} 合适 {r.fit:.0%} | {keys}")
+            f"手牌 {r.cards:+.2f}，同行 {r.crowd:+.2f}，{items} 合适 {r.fit:.0%} | {_keys(planner, r)}")
 
 
 def route_json(r: Route, *, picked: bool) -> dict[str, object]:
@@ -141,6 +171,7 @@ def route_json(r: Route, *, picked: bool) -> dict[str, object]:
         "comp": r.comp.id, "name": r.comp.name, "picked": picked, "place": round(r.place, 3), "usual": r.comp.avg,
         "cards": round(r.cards, 3), "crowd": round(r.crowd, 3), "fit": round(r.fit, 3), "lock_at": round_text(r.lock_at), "ready": r.ready,
         "keys": [{"unit": k.key.unit, "have": k.have, "gone": round(k.gone, 1), "chance": round(k.chance, 3)} for k in r.keys],
+        **({"score": round(r.score, 2), "clues": dict(zip(FACTORS, r.clues))} if r.clues else {}),
     }
 
 

@@ -7,6 +7,7 @@ import json
 import pytest
 
 from vod_fake import en, item, table, trait_panel, unit, units, zh  # noqa: F401 — zh / en / table 是 fixture
+from tft_helper.dev.follow import emblem_traits
 from tft_helper.vod.board import TraitCount
 from tft_helper.vod.detail import story
 from tft_helper.vod.game import (
@@ -18,7 +19,6 @@ from tft_helper.vod.game import (
     _spare,
     build,
     choices,
-    emblem_traits,
     game_over,
     healths,
     item_events,

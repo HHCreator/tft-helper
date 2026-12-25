@@ -14,7 +14,8 @@ from statistics import mean
 from typing import TYPE_CHECKING, Iterable, Sequence
 
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.vod.game import Game, Round, emblem_traits, position
+from tft_helper.dev.follow import pointers
+from tft_helper.vod.game import Game, Round, position
 from tft_helper.vod.stock import Stock
 
 if TYPE_CHECKING:
@@ -36,25 +37,6 @@ class Nudge:
     source: str                         # 海克斯或者纹章
     toward: tuple[str, ...]             # 它指着的羁绊；说明里没提到羁绊的，指着的英雄
     kind: str = "augment"               # augment / emblem
-
-
-def pointers(snap: Snapshot) -> dict[str, tuple[str, ...]]:
-    """海克斯、纹章 → 它指着的羁绊；说明里没提到羁绊的，指着的英雄。
-
-    只认【】里的名字：“真实伤害”不括起来时是伤害的一种。训练假人这些没有羁绊的不是英雄，不算。"""
-    emblems = emblem_traits(snap)
-    traits = {t.name: t.id for t in snap.traits.values()} | {snap.name(i): t for i, t in emblems.items()}
-    units: dict[str, list[str]] = {}
-    for u in snap.units.values():
-        for name in {u.name, u.short_name} if u.traits else ():
-            units.setdefault(name, []).append(u.id)
-    out = {i: (t,) for i, t in emblems.items()}
-    for a in snap.augments.values():
-        said = re.findall("【(.+?)】", a.desc)
-        toward = [traits[x] for x in said if x in traits] or [u for x in said for u in units.get(x, ())]
-        if toward:
-            out[a.id] = tuple(dict.fromkeys(toward))
-    return out
 
 
 def sorts(snap: Snapshot) -> dict[str, str]:

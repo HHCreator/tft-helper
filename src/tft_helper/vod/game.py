@@ -14,8 +14,8 @@ from dataclasses import dataclass, field, replace
 from itertools import combinations
 from typing import Any, Callable, Collection, Iterable, Sequence
 
-from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
+from tft_helper.dev.follow import emblem_traits
 from tft_helper.vod.board import BoardGuess, Clue, TraitCount, TraitPanel, TraitTable, solve_game
 from tft_helper.vod.hud import TEAM_ROWS, TRAIT_ROWS
 from tft_helper.vod.icons import UNSURE
@@ -55,7 +55,6 @@ MIN_PAGED = 5                 # 场上至少这么多人，羁绊才可能多到
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
 COMP_LIKENESS = 0.5
 CARRY_COUNTS = 0.3            # 装备、伤害都在它的主 C、主坦身上时，像的程度多算这么多
-SAME_LINE = 0.65              # 主 C 一样、英雄重合到这个程度的两个阵容算同一条路
 ROLL_COST = 2
 LEAST_PAY = 5                 # 2-2 起每回合至少发这么多钱：回合开头多的比这少，就不是发的钱
 
@@ -638,21 +637,6 @@ def item_events(readings: Sequence[Reading], snap: Snapshot, end: float) -> list
     return out
 
 
-def emblem_traits(snap: Snapshot) -> dict[str, str]:
-    """纹章 → 它给的羁绊。"""
-    by_id = {t.id.lower(): t.id for t in snap.traits.values()}
-    out: dict[str, str] = {}
-    for item in snap.items.values():
-        if item.kind != "emblem":
-            continue
-        base = re.sub(r"_?emblem.*$", "", item.id.lower())
-        named = [t.id for t in snap.traits.values() if item.name.lower().startswith(t.name.lower())]
-        trait = by_id.get(base) or (max(named, key=lambda i: len(snap.name(i))) if named else None)
-        if trait:
-            out[item.id] = trait
-    return out
-
-
 # ---- 三选一 ------------------------------------------------------------------
 
 
@@ -856,16 +840,6 @@ def likely_comp(units: Iterable[str], snap: Snapshot, core: Iterable[str] = ()) 
             score += CARRY_COUNTS * len(core & set(comp.carries)) / len(core)
         best = max(best, (round(score, 4), hits, comp.id))
     return best[2], best[1]
-
-
-def same_line(a: Comp, b: Comp) -> bool:
-    """是不是同一条路：主 C 一样，而且名字里的羁绊一样，或者大部分英雄一样。同一套牌 MetaTFT 常常拆成好几个阵容。"""
-    if a.id == b.id:
-        return True
-    if a.units[0] != b.units[0]:
-        return False
-    one, two = set(a.units), set(b.units)
-    return bool((set(a.name_ids) - one) & (set(b.name_ids) - two)) or len(one & two) >= SAME_LINE * min(len(one), len(two))
 
 
 def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: float) -> list[Game]:

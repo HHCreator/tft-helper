@@ -16,15 +16,17 @@ from typing import Any, Iterable, Sequence
 
 from tft_helper.data.models import Comp, Unit
 from tft_helper.data.snapshot import Snapshot
+from tft_helper.dev.follow import follow, same_line
 from tft_helper.dev.routes import LOCK, TIE, Advice, Hand, Planner, round_text, strong_comps
 from tft_helper.vod.choice import SHOWN_ROUTES, Choice, Lead, choice, leads
-from tft_helper.vod.game import MIN_TURN, Game, Round, carousel, likely_comp, position, same_line, stage_key
+from tft_helper.vod.game import MIN_TURN, Game, Round, carousel, likely_comp, position, stage_key
 from tft_helper.vod.nudge import Nudge, fields, nudge_text, nudges, used_from
 from tft_helper.vod.stock import Stock, stocks
 from tft_helper.vod.truth import Check
 from tft_helper.vod.truth import text as check_text
 
 POINTS = tuple(round_text(start) for start, _ in LOCK.values())    # 3-2、3-5、4-2、5-1
+EARLY = ("2-2", "2-5")        # 追二费的 3-1 以前就定了：二阶段也给选路打两次分，只在汇总里写猜中几成，不列手里有什么
 SETTLED = 0.5                 # 场上一半以上是最后那一套的英雄，而且有 LEAST_SHARED 个，就算已经在走它
 LEAST_SHARED = 3
 MANY_DOUBTS, MANY_UNSURE = 4, 0.3     # 疑点到这么多处、或者棋盘没把握的回合到这么大比例的局，汇总时单独列出来
@@ -60,6 +62,7 @@ class Point:
     asked: bool = False                              # 和选路比过没有
     leads: tuple[Lead, ...] = ()                     # 不管强弱，只看手里的一样东西，他最后走的排第几
     choice: Choice | None = None                     # 所有的路按几样东西各打几分，第一条是他最后走的
+    guided: int | None = None                        # 他最后走的在新选路里排第几，前几条里没有是 0；没比过是 None
     kept: tuple[int, int] = (0, 0)                   # 这回合场上有几个留到了最后、一共几个
 
 
@@ -283,6 +286,7 @@ class Digest:
     fields: tuple[tuple[str, frozenset[str]], ...] = ()          # 每个推出来了棋盘的回合：场上有谁、激活了哪些羁绊
     nudges: tuple[Nudge, ...] = ()      # 拿到的指着一个羁绊、英雄的海克斯和纹章
     until: str = ""                     # 最后的阵容是哪回合的棋盘：后面还有棋盘、可是什么阵容都不像时才写，那几回合不算变阵
+    early: tuple[Point, ...] = ()       # 二阶段的两个点（EARLY），只拿来给选路打分
 
     @property
     def turns(self) -> tuple[Turn, ...]:
@@ -347,29 +351,34 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
     comp_id, hits, on_board, at = final_comp(game, snap)
     comp = snap.comp(comp_id) if comp_id else None
     rounds, later = game.rounds[:at + 1], any(r.board for r in game.rounds[at + 1:])       # 赢定以后有人会乱摆着玩：后面的不算变阵
-    points, held, top, since, before_on = [], stocks(game, snap), "", first_seen(game), ()
+    points, early, held, top, since, before_on = [], [], stocks(game, snap), "", first_seen(game), ()
     pointed = nudges(game, held, snap)
     ended = set(on_board) | (set() if later else set(game.final))
     for k, (r, stock) in enumerate(zip(game.rounds, held)):
         before, top = top, next(iter(r.fought), top)         # 选秀那回合不打，看再前一回合的
         on = r.board.units if r.board else ()
         had, before_on = before_on, on or before_on          # 这回合开始时场上还是上回合那些人
-        if r.stage not in POINTS:
+        if r.stage not in (*EARLY, *POINTS):
             continue
         point = Point(r.stage, r.level_start, r.gold_start, r.health, stock, r.comp, top=before, kept=(len(ended & set(on)), len(on)))
         # 解锁了就会出现在商店里：到这回合还一次都没见过的，当还没解锁
         sealed = frozenset(u for u, unit in snap.units.items() if unit.unlockable and since.get(u, k + 1) > k)
-        hand = Hand(Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage), sealed)
+        by_now = [n for n in pointed if position(n.stage) <= position(r.stage)]
+        hand = Hand(
+            Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage), sealed, frozenset(had),
+            frozenset(p.picked for p in game.picks if p.kind == "augment" and p.picked and position(p.stage) <= position(r.stage)),
+            frozenset(t for n in by_now for t in n.toward), frozenset(t for n in by_now if stage_key(n.stage)[0] <= 2 for t in n.toward),
+        )
         if planner is not None and comp is not None:
-            known = [p.picked for p in game.picks if p.kind == "augment" and p.picked and position(p.stage) <= position(r.stage)]
-            toward = {t for n in pointed if position(n.stage) <= position(r.stage) for t in n.toward}
-            found = choice(planner, hand, comp, had, known, toward)
+            found = choice(planner, hand, comp)
             point = replace(point, choice=found, leads=leads(found))
         if planner is not None and not old:
             advice = planner.advise(hand)
             locked = tuple(u for u in planner.locked(advice.pick.comp) if u in sealed) if advice.pick else ()
             point = replace(judge(point, advice, comp), locked=locked, sealed=tuple(c.id for c in advice.sealed))
-        points.append(point)
+            if comp is not None:
+                point = replace(point, guided=next((i for i, x in enumerate(follow(planner, hand).routes, 1) if same_line(x.comp, comp)), 0))
+        (points if r.stage in POINTS else early).append(point)
     seen = [r.board for r in game.rounds if r.board and r.board.seen]
     settled = settled_at(rounds, {*comp.units, *on_board}) if comp else ""            # 加上他自己最后的棋盘：阵容榜隔几小时更新一次，光看榜上的会跟着变
     return Digest(
@@ -383,7 +392,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         game.rounds[0].stage, game.over, old,
         tuple(Pick(p.stage, p.last, p.picked or "", p.rerolls, p.kind) for p in game.picks), game.last_rank,
         carry=_carried(game, held, comp, settled, planner) if planner and comp else None,
-        fields=fields(rounds, snap), nudges=pointed, until=rounds[-1].stage if later else "",
+        fields=fields(rounds, snap), nudges=pointed, until=rounds[-1].stage if later else "", early=tuple(early),
     )
 
 

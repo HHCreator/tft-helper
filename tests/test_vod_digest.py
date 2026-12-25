@@ -16,6 +16,7 @@ from tft_fake import ASHE, DRAVEN, QIYANA, THRESH, details, planner, snap  # noq
 from test_vod_game import Log, bench
 from vod_fake import FakeVideo, Painter, Script, en, item, pattern, table, units, zh  # noqa: F401 — zh / en / table 是 fixture
 from tft_helper.data.models import Augment
+from tft_helper.dev.follow import same_line
 from tft_helper.dev.routes import Hand
 from tft_helper.vod import choice as C
 from tft_helper.vod import cli
@@ -25,7 +26,7 @@ from tft_helper.vod import summary as S
 from tft_helper.vod import truth
 from tft_helper.vod.board import BoardGuess
 from tft_helper.vod.detail import _before_roll, story
-from tft_helper.vod.game import Round, Span, build, likely_comp, position, same_line, stage_at
+from tft_helper.vod.game import Round, Span, build, likely_comp, position, stage_at
 from tft_helper.vod.hud import Hud
 from tft_helper.vod.icons import IconFiles
 from tft_helper.vod.reader import VERSION, Reading

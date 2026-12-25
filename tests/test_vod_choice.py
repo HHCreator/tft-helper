@@ -9,7 +9,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from test_vod_digest import EDGE, played
+from test_vod_digest import EDGE, JAZZ, played
+from test_vod_game import Log
 from tft_fake import ASHE, DRAVEN, THRESH, details, planner, snap  # noqa: F401 — fixture
 from vod_fake import en, table, units, zh  # noqa: F401 — fixture
 from tft_helper.dev.routes import Hand
@@ -22,21 +23,22 @@ from tft_helper.vod.game import build
 def test_every_route_is_scored_by_what_is_in_hand(zh, planner):
     """第一行是他最后走的；装备用得上几件，关键牌凑齐几成，场上留得下几个，海克斯和纹章指着它几样，主要英雄解锁了没有。"""
     comp, ashe = zh.comp(DRAVEN), units("Ashe")[0]
-    hand = Hand(Counter([EDGE]), copies={units("Draven")[0]: 9}, sealed=frozenset(units("Thresh")))
     trait, helper = comp.name_ids[0], comp.augments[0].id if comp.augments else "没有"
-    found = C.choice(planner, hand, comp, on=[*comp.units[:3], ashe], augments=[helper], toward=[trait])
+    hand = Hand(Counter([EDGE]), copies={units("Draven")[0]: 9}, sealed=frozenset(units("Thresh")), on=frozenset([*comp.units[:3], ashe]),
+                augments=frozenset([helper]), toward=frozenset([trait]))
+    found = C.choice(planner, hand, comp)
     row = dict(zip(C.FACTORS, found.rows[0]))
     assert len(found.rows) == 4 and row["场上的人"] == 3 and row["海克斯和纹章"] == 1 + bool(comp.augments) and row["解锁了"] == 1
     assert row["装备"] == pytest.approx(planner.stats[DRAVEN].items[EDGE]) and row["关键牌"] >= 0.5 and row["平时名次"] <= -comp.avg + 0.5
-    rows = {c: dict(zip(C.FACTORS, C.choice(planner, hand, zh.comp(c), on=[ashe]).rows[0])) for c in (THRESH, ASHE)}
+    rows = {c: dict(zip(C.FACTORS, C.choice(planner, replace(hand, on=frozenset([ashe])), zh.comp(c)).rows[0])) for c in (THRESH, ASHE)}
     assert rows[THRESH]["解锁了"] == 0 and rows[ASHE]["场上的人"] == 1 and rows[THRESH]["关键牌"] == 0
     assert C.choice(planner, hand, zh.comps[-1]) is None                                    # 没有详情的阵容
 
 
 def test_the_route_he_took_gets_no_head_start(zh, planner):
     """他走的那条只是排在第一行：换谁当他走的，每条路的打分都一样，热门也不会因为是他走的就翻倍。"""
-    hand = Hand(Counter([EDGE]))
-    took = {c.id: C.choice(planner, hand, c, on=units("Ashe")) for c in planner.comps}
+    hand = Hand(Counter([EDGE]), on=frozenset(units("Ashe")))
+    took = {c.id: C.choice(planner, hand, c) for c in planner.comps}
     assert len({tuple(sorted(x.rows)) for x in took.values()}) == 1 and len({x.rows[0] for x in took.values()}) > 1
     hot = C.FACTORS.index("热门")
     assert sum(math.exp(row[hot]) for row in took[DRAVEN].rows) == pytest.approx(sum(c.share for c in planner.comps))
@@ -48,7 +50,7 @@ def test_learning_finds_what_the_choices_follow():
 
     def one() -> C.Choice:
         x = rng.normal(size=(30, len(C.FACTORS)))
-        first = int((x[:, 1] + x[:, 2] + rng.normal(scale=0.3, size=30)).argmax())
+        first = int((x[:, C.FACTORS.index("关键牌")] + x[:, C.FACTORS.index("场上的人")] + rng.normal(scale=0.3, size=30)).argmax())
         return C.Choice(tuple(map(tuple, x[[first, *(k for k in range(30) if k != first)]].tolist())))
 
     found = [one() for _ in range(40)]
@@ -59,20 +61,8 @@ def test_learning_finds_what_the_choices_follow():
     odd = [*found, *(C.Choice(x.rows[::-1]) for x in found[:12])]                 # 还有一位乱选的：不拿他自己的局去猜他
     together = C.study(odd, ["甲"] * 20 + ["乙"] * 20 + ["丙"] * 12).together
     assert together < report.together and C.study(found, ["甲"] * 40).together == report.together
-    first, second = C.said("3-5", report, 选路=0.5)
-    assert first.startswith("  3-5（40 局）只看装备 ") and first.endswith("，选路 50%，随便猜 10%") and second.startswith("    合起来时的分量：")
-
-
-def test_the_drafted_weights_are_scored_on_every_route():
-    """定死的分量：场上的人、装备都指着他走的那条就算猜中，都指着别的几条就没猜中；热门、平时名次不算分。"""
-    def one(on: float, items: float, hot: float) -> C.Choice:
-        mine = tuple({"场上的人": on, "装备": items, "热门": hot}.get(name, 0.0) for name in C.FACTORS)
-        other = tuple({"场上的人": 2.0, "装备": 1.0, "热门": -3.0}.get(name, 0.0) for name in C.FACTORS)
-        return C.Choice((mine, *[other] * 4, *[(0.0,) * len(C.FACTORS)] * 5))
-
-    for stage in C.DRAFT:
-        assert C.drafted(stage, one(5, 2, -9)) == 1 and C.drafted(stage, one(1, 0, 0)) == 0
-        assert C.drafted(stage, one(2, 1, -3)) == pytest.approx(3 / 5) and set(C.DRAFT[stage]) <= set(C.FACTORS)
+    first, second = C.said("3-5", report, 选路=(0.5, 0.25))
+    assert first.startswith("  3-5（40 局）只看装备 ") and first.endswith("，选路 50%（首选 25%），随便猜 10%") and second.startswith("    合起来时每多一份加几分（乘上平时的起伏）：")
 
 
 def test_the_summary_compares_each_clue_with_the_planner(zh, table, planner):
@@ -84,3 +74,20 @@ def test_the_summary_compares_each_clue_with_the_planner(zh, table, planner):
     said = S._guessed([d] * 10 + [replace(d, old="2026-12-10")])
     assert said[0].startswith("他最后走的那条，早早就排得进前 3 吗") and [line[:9] for line in said[1::2]] == ["  3-2（10 ", "  3-5（10 ", "  4-2（10 "]
     assert "，选路 " in said[1] and "，新选路 " in said[1] and S._guessed([d] * 5) == [] and said[1] in S.summary([d] * 10, zh, planner)
+
+
+def test_stage_two_is_scored_too(zh, table, planner):
+    """二阶段也打两次分：场上全是打工的人，看过渡阵容就知道他要走古典乐锤石。只写在汇总里，每局摘要里还是四个定阵点。"""
+    log = Log(zh, table)(0, bar=True, stage="2-1", level=4).shop(1, "Nasus Katarina RenataGlasc Samira -", 30)
+    stages = "2-1 2-2 2-3 2-5 2-6 3-1 3-2 3-3 3-5 4-1 4-2 4-3 5-1".split()
+    for i, stage in enumerate(stages):
+        log(40 * i, stage=stage).board(40 * i + 5, JAZZ if i >= stages.index("4-2") else "Katarina Nasus RenataGlasc Samira")
+    end = 40.0 * len(stages)
+    log(end - 3, bar=False)(end - 1, result={"place": 1})
+    d = D.digest(build(log.rows, zh, table, end)[0], zh, planner)
+    assert d.settled == "4-2" and [p.stage for p in d.early] == ["2-2", "2-5"] and [p.stage for p in d.points] == ["3-2", "3-5", "4-2", "5-1"]
+    rows = np.array(d.early[1].choice.rows)
+    assert rows[:, C.FACTORS.index("过渡")].argmax() == 0 and all(p.guided is not None for p in (*d.early, *d.points))
+    said = S._guessed([d] * 10)
+    assert [line[:9] for line in said[1::2]] == ["  2-2（10 ", "  2-5（10 ", "  3-2（10 ", "  3-5（10 ", "  4-2（10 "] and "过渡 100%" in said[3]
+    assert "2-5" not in D.text(d, zh).split("｜")[0].replace("2-5 升", "")
