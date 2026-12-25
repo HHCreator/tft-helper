@@ -72,7 +72,7 @@ def test_the_summary_compares_each_clue_with_the_planner(zh, table, planner):
     at = {p.stage: dict(zip(C.FACTORS, p.choice.rows[0])) for p in d.points}
     assert d.settled == "4-2" and at["4-2"]["手里的人"] == 1 and at["5-1"]["手里的人"] == 6      # 4-2 那回合才换上来的，开始时还是原来那几个
     said = S._guessed([d] * 10 + [replace(d, old="2026-12-10")])
-    assert said[0].startswith("他最后走的那条，早早就排得进前 3 吗") and [line[:9] for line in said[1::2]] == ["  3-2（10 ", "  3-5（10 ", "  4-2（10 "]
+    assert said[0].startswith("他最后走的那条，早早就排得进前 3 吗") and [line[:9] for line in said[1:-1:2]] == ["  3-2（10 ", "  3-5（10 ", "  4-2（10 "]
     assert "，选路 " in said[1] and "，新选路 " in said[1] and S._guessed([d] * 5) == [] and said[1] in S.summary([d] * 10, zh, planner)
 
 
@@ -89,5 +89,8 @@ def test_stage_two_is_scored_too(zh, table, planner):
     rows = np.array(d.early[1].choice.rows)
     assert rows[:, C.FACTORS.index("过渡")].argmax() == 0 and all(p.guided is not None for p in (*d.early, *d.points))
     said = S._guessed([d] * 10)
-    assert [line[:9] for line in said[1::2]] == ["  2-2（10 ", "  2-5（10 ", "  3-2（10 ", "  3-5（10 ", "  4-2（10 "] and "过渡 100%" in said[3]
+    assert [line[:9] for line in said[1:-1:2]] == ["  2-2（10 ", "  2-5（10 ", "  3-2（10 ", "  3-5（10 ", "  4-2（10 "] and "过渡 100%" in said[3]
+    points = [replace(p, listed=k == 0, guided=int(k > 1)) for k, p in enumerate((*d.early, *d.points))]     # 五个点里，选路只中第一个，新选路中后三个
+    said = S._guessed([replace(d, early=tuple(points[:2]), points=tuple(points[2:]))] * 10)
+    assert said[-1] == "  这几个点一共问了 50 次：选路 20%，新选路 60%；只有新选路排进去的 30 次，只有选路排进去的 10 次"
     assert "2-5" not in D.text(d, zh).split("｜")[0].replace("2-5 升", "")

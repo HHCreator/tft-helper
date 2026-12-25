@@ -253,18 +253,25 @@ def _leads(digests: Sequence[Digest]) -> list[str]:
 
 
 def _guessed(digests: Sequence[Digest]) -> list[str]:
-    """现在这个版本的录像，定下来以前每样东西能猜中几成他最后走哪条，合起来又是几成、各占多少分量，和两种选路比。"""
-    out = []
+    """现在这个版本的录像，定下来以前每样东西能猜中几成他最后走哪条，合起来又是几成、各占多少分量，和两种选路比。
+    最后一行把几个点加起来：两种选路各中几成，只有一种中的各几次，看得出新的是不是真的更准。"""
+    out, asked = [], []
     for stage in (*EARLY, *POINTS):
         found = [(d.player, p) for d in digests if not d.old and d.settled and position(stage) <= position(d.settled)
                  for p in (*d.early, *d.points) if p.stage == stage and p.choice]
         report = study([p.choice for _, p in found], [player for player, _ in found])
         if report:
             points = [p for _, p in found]
+            asked += points
             out += said(stage, report, 选路=(mean(p.listed for p in points), mean(p.verdict == "same" for p in points)),
                         新选路=(mean(bool(p.guided) for p in points), mean(p.guided == 1 for p in points)))
+    if not out:
+        return []
+    old, new = [p.listed for p in asked], [bool(p.guided) for p in asked]
     return [f"他最后走的那条，早早就排得进前 {SHOWN_ROUTES} 吗（定下来以前；合起来的那个每次拿别的选手学、猜这一位；"
-            "新选路是照 2026-12-25 以前认的 57 局定的，只有拿以后的录像比才算数）：", *out] if out else []
+            "新选路是照 2026-12-25 以前认的 57 局定的，只有拿以后的录像比才算数）：", *out,
+            f"  这几个点一共问了 {len(asked)} 次：选路 {mean(old):.0%}，新选路 {mean(new):.0%}；"
+            f"只有新选路排进去的 {sum(b and not a for a, b in zip(old, new))} 次，只有选路排进去的 {sum(a and not b for a, b in zip(old, new))} 次"]
 
 
 def _worn(digests: Sequence[Digest]) -> list[str]:
