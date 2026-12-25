@@ -21,6 +21,7 @@ import os
 import re
 import sys
 import time
+from collections import Counter
 from dataclasses import astuple, replace
 from itertools import islice
 from pathlib import Path
@@ -276,22 +277,30 @@ def saved_of(path: Path, args: argparse.Namespace) -> Path:
     return path if path.name.endswith(READINGS) else (args.out or path.parent) / f"{path.stem}{READINGS}"
 
 
+def _renew(path: Path, meta: Mapping[str, Any]) -> str:
+    """读数是以前认的、认法后来改过时，怎么换成新的。已经是新的是空。"""
+    version = meta.get("version", 1)
+    if version >= VERSION:
+        return ""
+    return "不加 --summary 再跑一次就补看" if stale(version) and not path.name.endswith(READINGS) else "要重认加 --again"
+
+
 def readings_of(session: Session, path: Path, args: argparse.Namespace, quiet: bool = False) -> tuple[list[Reading], dict[str, Any]]:
-    """认过的直接用存下来的读数，没认过的（或者要求看的不是同一段）从头认。"""
+    """认过的直接用存下来的读数，没认过的（或者要求看的不是同一段）从头认。认法后来改过一点的补看那几段；只要汇总的不去看录像。"""
     saved = saved_of(path, args)
     if path == saved or (saved.is_file() and not args.again):
         readings, meta = load_readings(saved)
         if path == saved or meta.get("asked", [0.0, None]) == [args.start, args.end]:
             kinds = stale(meta.get("version", 1))
-            if kinds and path != saved:
+            if kinds and path != saved and not args.summary:
                 began = time.monotonic()
                 print(f"{path.name}：认法后来改过一点，只重看用得着的那几段", file=sys.stderr, flush=True)
                 readings, meta = relook(session, path, readings, meta, kinds), {**meta, "version": VERSION}
                 save_readings(saved, readings, meta)
                 print(f"看完了，用了 {round(time.monotonic() - began)} 秒", file=sys.stderr)
             elif not quiet:
-                old = meta.get("version", 1) < VERSION
-                print(f"{path.name}：用存下来的读数" + ("；认法后来改过，要重认加 --again" if old else ""), file=sys.stderr)
+                how = _renew(path, meta)
+                print(f"{path.name}：用存下来的读数" + (f"；认法后来改过，{how}" if how else ""), file=sys.stderr)
             return readings, meta
     readings, meta = recognize(session, path, args)
     save_readings(saved, readings, meta)
@@ -314,7 +323,7 @@ def tapes(session: Session, paths: Sequence[Path], args: argparse.Namespace, nam
     给了 failed 的话，出错的记下来接着认下一个；按 Ctrl+C 也只是不再往下认，认完的照样给出来。"""
     held: Tape | None = None
     whole = not args.start and args.end is None          # 只看其中一段的，结尾不是文件的结尾
-    old = 0
+    old: Counter[str] = Counter()
     for i, path in enumerate(paths, 1):
         mark = f"[{i}/{len(paths)}]"
         try:
@@ -332,7 +341,7 @@ def tapes(session: Session, paths: Sequence[Path], args: argparse.Namespace, nam
             failed.append(f"{path.name}：{exc}")
             print(f"{mark} {path.name}：没认成，{exc}", flush=True)
             continue
-        old += tape.meta.get("version", 1) < VERSION
+        old[_renew(path, tape.meta)] += 1
         if held and whole and join(held, tape):
             print(f"{tape.name}：开头是 {held.name} 没打完的那一局，接上了", file=sys.stderr)
             if not tape.readings:          # 整个文件都是那一局，后面可能还有
@@ -342,8 +351,9 @@ def tapes(session: Session, paths: Sequence[Path], args: argparse.Namespace, nam
         held = tape
     if held:
         yield held
-    if old and len(paths) > 1:
-        print(f"有 {old} 个用的是以前认的读数，认法后来改过，要重认加 --again", file=sys.stderr)
+    for how, count in old.items():
+        if how and len(paths) > 1:
+            print(f"有 {count} 个用的是以前认的读数，认法后来改过，{how}", file=sys.stderr)
 
 
 def games_of(session: Session, tape: Tape) -> tuple[list[Any], list[Any]]:

@@ -686,21 +686,28 @@ def match_picks(picks: list[AugmentPick], readings: Sequence[Reading], end: floa
 
 
 def match_items(picks: Iterable[AugmentPick], readings: Iterable[Reading]) -> None:
-    """选装备选了哪件：面板关上以后，装备栏里多出来的、面板上又有的那件。有两种可能的不猜。
+    """选装备选了哪件：面板关上以后，装备栏里多出来的、面板上又有的那件。
 
     面板开着时装备栏也看得到，拿快关上时的那一眼来比：开着的时候用掉的、重铸出来的都不会弄混。只看到一眼、没把握的也算：
-    有人一拿到就拖给英雄。光明装备在装备栏里和普通的只差一圈金边，认成普通的也算。"""
-    seen = [(r.t, [i.removeprefix(UNSURE) for i in r.value]) for r in readings if r.kind == "items"]
+    有人一拿到就拖给英雄。有两种可能时先信有把握的，再信先出现的，一起出现的不猜。
+    光明装备在装备栏里和普通的只差一圈金边，认成普通的也算。"""
+    seen = [(r.t, r.value) for r in readings if r.kind == "items"]
+    plain = lambda items: Counter(i.removeprefix(UNSURE) for i in items)  # noqa: E731
     mine = [p for p in picks if p.kind == "item"]
     for pick, then in zip(mine, [*mine[1:], None]):
         shut = pick.t1 - 1                      # 装备飞过来比面板收下去快一点
         until = min(shut + TAKEN, then.t1 - 1 if then else math.inf)
         before = next((items for t, items in reversed(seen) if t <= shut), [])
-        cards = {plain: card for card in pick.last for plain in (card, re.sub(r"_?Radiant$", "", card))}
-        new = {cards[i] for t, items in seen if shut < t <= until and ("" not in before or len(items) > len(before))
-               for i in Counter(items) - Counter(before) if i in cards}
-        if len(new) == 1:
-            pick.picked = new.pop()
+        cards = {name: card for card in pick.last for name in (card, re.sub(r"_?Radiant$", "", card))}
+        new: dict[str, tuple[bool, float]] = {}         # 哪件 → (是不是一直没把握, 什么时候先看到的)
+        for t, items in seen:
+            if shut < t <= until and ("" not in before or len(items) > len(before)):
+                for i in (plain(items) - plain(before)).keys() & cards.keys():
+                    doubt, first = new.get(cards[i], (True, t))
+                    new[cards[i]] = doubt and i not in items, first
+        best = [card for card, rank in new.items() if rank == min(new.values())]
+        if len(best) == 1:
+            pick.picked = best[0]
 
 
 # ---- 拼起来 ------------------------------------------------------------------

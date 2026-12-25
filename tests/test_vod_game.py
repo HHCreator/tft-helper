@@ -375,6 +375,8 @@ def test_the_item_taken_is_the_one_that_appears_on_the_bench(zh, table):
     ({"0": "BFSword", "10": "-", "13": "BFSword"}, None),
     # 一下多了两件，面板上都有：不猜
     ({"0": "", "12.4": "BFSword GiantsBelt"}, None),
+    # 中间有一眼认错了，没把握；过了两秒又得到一件，面板上也有：是先出现的、有把握的那件
+    ({"0": "", "12.2": "?GiantsBelt", "12.6": "BFSword", "14.5": "BFSword TearOfTheGoddess"}, "BFSword"),
     # 隔了很久才多出来的是别的
     ({"0": "", "40": "BFSword"}, None),
 ])

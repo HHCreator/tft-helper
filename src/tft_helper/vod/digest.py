@@ -29,6 +29,7 @@ FIRST_LEVEL = 5               # 从升 5 开始写：前面的都是自动升的
 LATEST_FIRST = "3-1"          # 从这回合以后才看到的，算只录到半局：定阵点看不全
 BIG_ROLL = 3                  # 一回合搜这么多次以上才单独写出来
 UNLOCK_SOON = 2               # 换上来以后这么多回合里解锁了谁，就算这次变阵凑了它的条件
+XP_GIFT = 10                  # 一次给这么多经验的海克斯（时间跳跃给 32），一回合升两三级不奇怪
 PICKS = {"augment": "三选一", "item": "选装备"}
 EVEN = 0.1                    # 装备用得上几件、关键牌凑齐几成，差这么点的算一样
 
@@ -400,7 +401,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
     settled = settled_at(game.rounds, comp.units) if comp else ""
     return Digest(
         label, game.place, comp_id, hits, size, settled, game.rounds[-1].stage,
-        game.augments, tuple(points), moves(game, held, snap), tuple(doubts(game)),
+        game.augments, tuple(points), moves(game, held, snap), tuple(doubts(game, snap)),
         tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
         (len(seen), sum(b.agrees for b in seen)),
         tuple((u, game.final_stars.get(u, 1), game.final_worn.get(u, ())) for u in game.final),
@@ -416,10 +417,11 @@ def _unsure(r: Round) -> bool:
     return r.key >= (2, 1) and (r.board is None or not r.board.agrees or r.unseen > 0 or len(r.board.doubtful()) >= 2)
 
 
-def doubts(game: Game) -> list[str]:
+def doubts(game: Game, snap: Snapshot) -> list[str]:
     """前后对不上的地方。只列回合和原因，画面上再去核对。"""
     out: list[str] = []
     before: Round | None = None
+    gift = any(int(n) >= XP_GIFT for a in game.augments if a in snap.augments for n in re.findall(r"(\d+)\s*经验", snap.augments[a].desc))
     for r in game.rounds:
         why = []
         if before is not None:
@@ -428,7 +430,7 @@ def doubts(game: Game) -> list[str]:
                 why.append(f"前面缺 {missed} 回合")
             if None not in (before.health, r.health) and r.health > before.health:
                 why.append(f"血量从 {before.health} 变成 {r.health}")
-            if None not in (before.level, r.level) and r.level > before.level + 1:
+            if None not in (before.level, r.level) and r.level > before.level + 1 and not gift:
                 why.append(f"一回合升了 {r.level - before.level} 级")
         if len(r.items) > 2 * len({(e.kind, e.item) for e in r.items}):
             why.append("装备栏来回跳")

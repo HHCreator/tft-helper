@@ -15,6 +15,7 @@ from PIL import Image
 from tft_fake import ASHE, DRAVEN, QIYANA, THRESH, details, planner, snap  # noqa: F401 — fixture
 from test_vod_game import Log, bench
 from vod_fake import FakeVideo, Painter, Script, en, item, pattern, table, units, zh  # noqa: F401 — zh / en / table 是 fixture
+from tft_helper.data.models import Augment
 from tft_helper.dev.routes import Hand
 from tft_helper.vod import cli
 from tft_helper.vod import digest as D
@@ -352,10 +353,13 @@ def test_doubts_name_the_rounds_that_do_not_add_up(zh, table):
     log(40, stage="2-3", health=[95, 2], level=6)(80, stage="2-4")(81, traits={"rows": [], "hidden": 0, "missing": 9})
     log(82, units=[6, 6])
     game = build(log.rows, zh, table, 120.0)[0]
-    said = D.doubts(game)
+    said = D.doubts(game, zh)
     assert D.digest(game, zh).unsure[-1] == "2-4" and D.digest(game, zh).shaky          # 场上 6 个，只推出 3 个
     assert any(x.startswith("2-3 前面缺 1 回合") and "血量从 90 变成 95" in x and "升了 2 级" in x for x in said)
     assert len(said) == 2 and said[-1] == "没看到最后第几名"
+    skip = Augment("DA_TimeSkip", "时间跳跃", "gold", "在接下来的3个回合中禁用你的商店。然后获得32经验值。")
+    game.augments = ("DA_TimeSkip",)                                         # 一次给很多经验：升两级不奇怪
+    assert "升了" not in "".join(D.doubts(game, replace(zh, augments={**zh.augments, skip.id: skip})))
 
 
 # ---- 一回合的流水账 --------------------------------------------------------------
@@ -557,6 +561,22 @@ def test_old_readings_are_used_with_a_hint(folder, capsys):
     assert cli.main([str(place / "a.mp4")]) == 0
     assert asked == [] and "要重认加 --again" in capsys.readouterr().err
     assert cli.main([str(place / "a.mp4"), "--end", "2:00"]) == 0 and asked == ["a.mp4"]      # 要看的不是同一段
+
+
+def test_a_summary_never_opens_the_videos(folder, monkeypatch, capsys):
+    """只要汇总的：认法后来改过一点也不去补看录像，写一句怎么补；不加 --summary 才补。"""
+    place, asked = folder
+    assert cli.main([str(place)]) == 0
+    for name in "ac":
+        saved = place / f"{name}.readings.jsonl"
+        saved.write_text(saved.read_text(encoding="utf-8").replace(f'"version": {VERSION}', f'"version": {VERSION - 1}'), encoding="utf-8")
+    looked: list[str] = []
+    monkeypatch.setattr(cli, "relook", lambda session, path, readings, meta, kinds: looked.append(path.name) or readings)
+    asked.clear()
+    capsys.readouterr()
+    assert cli.main([str(place), "--summary"]) == 0
+    assert "有 2 个用的是以前认的读数，认法后来改过，不加 --summary 再跑一次就补看" in capsys.readouterr().err and looked == asked == []
+    assert cli.main([str(place / "a.mp4")]) == 0 and looked == ["a.mp4"] and "补看" not in capsys.readouterr().err.split("看完了")[1]
 
 
 def test_only_the_asked_rounds_are_printed(folder, capsys):
