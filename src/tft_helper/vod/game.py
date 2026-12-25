@@ -309,8 +309,9 @@ def healths(readings: Sequence[Reading], end: float) -> list[Span]:
 
 def _last_digit(found: Sequence[Span]) -> list[Span]:
     """只剩一位数的血时，那个数时不时会认成 1。这时候再输一次就出局了，不会真的又掉到 1：
-    最后一次看到两位数以后，2 到 9 里有哪个看到过两次以上，或者比 1 看到得久，那些 1 就都是它。"""
-    start = max((i + 1 for i, s in enumerate(found) if s.value[0] > max(STROKES)), default=0)
+    最后一次看到两位数以后，2 到 9 里有哪个看到过两次以上，或者比 1 看到得久，那些 1 就都是它。
+    出局那一下画面在变，会闪过 131 这种数：100 以上的不算两位数。"""
+    start = max((i + 1 for i, s in enumerate(found) if max(STROKES) < s.value[0] <= 100), default=0)
     times: Counter[int] = Counter(s.value[0] for s in found[start:] if 0 < s.value[0] < 10)
     long = {hp: sum(s.seconds for s in found[start:] if s.value[0] == hp) for hp in times}
     digit = max((hp for hp in times if hp > 1), key=lambda hp: (times[hp], long[hp]), default=None)
