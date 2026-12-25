@@ -17,7 +17,7 @@ from typing import Any, Callable, Collection, Iterable, Sequence
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod.board import BoardGuess, Clue, TraitCount, TraitPanel, TraitTable, solve_game
-from tft_helper.vod.hud import TEAM_ROWS
+from tft_helper.vod.hud import TEAM_ROWS, TRAIT_ROWS
 from tft_helper.vod.icons import UNSURE
 from tft_helper.vod.reader import Reading, clearness
 
@@ -43,6 +43,9 @@ SURE_AFTER = 2.0              # 秒：装备栏里没把握的图标，连着看
 PUT_BACK = 8.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过（实测拖着看最长 7 秒）
 WON = 1.0                     # 秒：伤害统计弹出来的前后这么久里多了 1 块，是打赢给的（真实录像里最多差 0.6 秒）
 MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就不拿来推棋盘
+MOST_HIDDEN = 12              # 羁绊栏 9 行以外写着还有这么多个以上的，是认错了
+FULL_PANELS = 6               # 满 9 行的羁绊栏看到过这么多种，读到过还有几个的不到 BOTTOM_READ，就是栏底一直被挡住
+BOTTOM_READ = 0.1
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
 MIN_FOREIGN = 4               # 伤害统计里至少认出这么多个英雄，才看是不是别人的
 MIN_PAGED = 5                 # 场上至少这么多人，羁绊才可能多到要翻页
@@ -719,8 +722,21 @@ def match_items(picks: Iterable[AugmentPick], readings: Iterable[Reading]) -> No
 # ---- 拼起来 ------------------------------------------------------------------
 
 
-def _panel(value: dict[str, Any]) -> TraitPanel:
-    return TraitPanel(tuple(TraitCount(t, c, bool(a)) for t, c, a in value["rows"]), int(value["hidden"]), int(value["missing"]))
+def _panel(value: dict[str, Any], covered: bool) -> TraitPanel:
+    """covered：这份录像的栏底一直被挡住。读到不像话的数（盖在上面的聊天里的），也当成没看到。"""
+    rows, hidden, missing = tuple(TraitCount(t, c, bool(a)) for t, c, a in value["rows"]), int(value["hidden"]), int(value["missing"])
+    unknown = len(rows) + missing >= TRAIT_ROWS and (hidden > MOST_HIDDEN or (covered and not hidden))
+    return TraitPanel(rows, 0 if unknown else hidden, missing, unknown)
+
+
+def _covered(found: Sequence[Span]) -> bool:
+    """羁绊栏底下的“3+”是不是一直被挡住（主播把聊天叠在左下角）：满 9 行的看到过好多种，却几乎没有一种读到过像样的数。"""
+    read: dict[frozenset[str], bool] = {}
+    for s in found:
+        if len(s.value["rows"]) + s.value["missing"] >= TRAIT_ROWS:
+            kind = frozenset(row[0] for row in s.value["rows"])
+            read[kind] = read.get(kind, False) or 0 < s.value["hidden"] <= MOST_HIDDEN
+    return len(read) >= FULL_PANELS and sum(read.values()) < BOTTOM_READ * len(read)
 
 
 def _second_page(value: dict[str, Any], crew: int, table: TraitTable) -> bool:
@@ -732,7 +748,7 @@ def _second_page(value: dict[str, Any], crew: int, table: TraitTable) -> bool:
     return 2 * value["missing"] + sum(n or (table.first.get(trait, 1) if active else 1) for trait, n, active in value["rows"]) <= crew
 
 
-def _panels(found: Sequence[Span], t0: float, t1: float, crew: int, table: TraitTable) -> tuple[tuple[TraitPanel, float], ...]:
+def _panels(found: Sequence[Span], t0: float, t1: float, crew: int, table: TraitTable, covered: bool = False) -> tuple[tuple[TraitPanel, float], ...]:
     """这回合最像“打的时候那一套”的羁绊栏：越靠后、停留越久的越可信，最多给两份。有完整的就不用缺行的，翻到第二页的不用。"""
     total: dict[TraitPanel, float] = {}
     middle = t0 + 0.4 * (t1 - t0)
@@ -745,7 +761,7 @@ def _panels(found: Sequence[Span], t0: float, t1: float, crew: int, table: Trait
             early = max(0.0, min(span.t1, middle) - max(span.t0, t0))
             weight = late + 0.1 * early
             if weight > 0:
-                panel = _panel(span.value)
+                panel = _panel(span.value, covered)
                 total[panel] = total.get(panel, 0.0) + weight
         if total:
             break
@@ -766,7 +782,7 @@ def _panels(found: Sequence[Span], t0: float, t1: float, crew: int, table: Trait
 def _together(a: TraitPanel, b: TraitPanel) -> TraitPanel | None:
     """两份羁绊栏只差在有的数字没读出来：互相补全。哪里真的不一样就是 None。"""
     other = {row.trait: row for row in b.rows}
-    if (a.hidden, a.missing, len(a.rows)) != (b.hidden, b.missing, len(b.rows)):
+    if (a.hidden, a.missing, a.covered, len(a.rows)) != (b.hidden, b.missing, b.covered, len(b.rows)):
         return None
     rows = []
     for row in a.rows:
@@ -774,7 +790,7 @@ def _together(a: TraitPanel, b: TraitPanel) -> TraitPanel | None:
         if twin is None or twin.active != row.active or (None not in (row.count, twin.count) and row.count != twin.count):
             return None
         rows.append(twin if row.count is None else row)
-    return TraitPanel(tuple(rows), a.hidden, a.missing)
+    return TraitPanel(tuple(rows), a.hidden, a.missing, a.covered)
 
 
 def likely_comp(units: Iterable[str], snap: Snapshot, core: Iterable[str] = ()) -> tuple[str, int]:
@@ -809,6 +825,7 @@ def same_line(a: Comp, b: Comp) -> bool:
 
 def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: float) -> list[Game]:
     readings = sorted(readings, key=lambda r: r.t)
+    covered = _covered(spans(readings, "traits", end))
     games = []
     timelines = split_rounds(readings, end)
     for i, timeline in enumerate(timelines):
@@ -820,7 +837,7 @@ def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: f
             timeline = [s for s in timeline if s.t0 < over] or timeline[:1]
             stop = over
             part = [r for r in part if r.kind == "result" or r.t <= over + AFTERMATH]
-        games.append(_build_one(timeline, part, snap, table, stop, over is not None))
+        games.append(_build_one(timeline, part, snap, table, stop, over is not None, covered))
     return games
 
 
@@ -891,7 +908,7 @@ def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]
     return out
 
 
-def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float, over: bool) -> Game:
+def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float, over: bool, covered: bool) -> Game:
     level = levels(readings, end)
     health, traits, bar = healths(readings, end), spans(readings, "traits", end), spans(readings, "bar", end)
     after_fight = teams(readings, timeline)
@@ -918,7 +935,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         t0, t1 = span.t0, timeline[k + 1].t0 if k + 1 < len(timeline) else end
         current, shown = longest(level, t0, t1), head_count(readings, t0, t1)
         # 选秀那回合不打，棋盘没动过
-        panels = () if carousel(span.value) else _panels(traits, t0, t1, shown[0] if shown else current or 0, table)
+        panels = () if carousel(span.value) else _panels(traits, t0, t1, shown[0] if shown else current or 0, table, covered)
         own = [x for x in after_fight[k] if not panels or any(is_mine(x, panel, table) for panel, _ in panels)]
         r = Round(span.value, t0, t1, fought=fighters(own, table.units), panel=panels[0][0] if panels else None)
         if current is not None:

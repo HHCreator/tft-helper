@@ -587,6 +587,33 @@ def test_the_second_page_of_traits_is_not_the_board(zh, table):
     assert early.rounds[0].board.units == units("Olaf")                                                     # 人少的时候本来就没几行
 
 
+def test_a_chat_box_over_the_bottom_of_the_traits(zh, table):
+    """主播把聊天叠在左下角：满 9 行的看到过好多种，“还有几个”却从来读不到，或者读到聊天里的数，都当成不知道；读到过的录像里，没写就是没有。"""
+    names, kinds_seen = [n for u in sorted(table.units) if (n := u[3:-2]) and unit(n) == u and len(table.units[u]) > 1], {}
+    for step in (1, 3, 5):                                                                                  # 挑 9 行各不一样的几套
+        for k in range(len(names)):
+            board = " ".join(dict.fromkeys(names[(k + step * i) % len(names)] for i in range(9)))
+            panel = trait_panel(units(board), zh, table)
+            if panel.hidden:
+                kinds_seen.setdefault(frozenset(r.trait for r in panel.rows), board)
+    boards, stages = list(kinds_seen.values())[:7], ("4-1", "4-2", "4-3", "4-5", "4-6", "4-7", "5-1")
+    assert len(boards) == 7
+
+    def game(bottom):
+        log = Log(zh, table)
+        for k, board in enumerate(boards):
+            panel = trait_panel(units(board), zh, table)
+            traits = {"rows": [[r.trait, r.count, r.active] for r in panel.rows], "hidden": bottom(k, panel.hidden), "missing": 0}
+            log(40 * k, stage=stages[k], bar=True, level=9, units=[9, 9], traits=traits).team(40 * k + 37, board)
+        return build(log.rows, zh, table, 280.0)[0]
+
+    chat = game(lambda k, n: 97 if k == 5 else 0)
+    assert all(r.panel.covered and not r.panel.hidden for r in chat.rounds)
+    assert [set(r.board.units) for r in chat.rounds] == [set(units(b)) for b in boards] and all(r.board.agrees for r in chat.rounds)
+    clear = game(lambda k, n: 0 if k == 3 else 97 if k == 5 else n)
+    assert [r.panel.covered for r in clear.rounds] == [k == 5 for k in range(7)] and [bool(r.panel.hidden) for r in clear.rounds] == [k not in (3, 5) for k in range(7)]
+
+
 def test_nobody_is_added_when_everyone_was_seen(zh, table):
     """伤害统计里的人数和场上人数一样多，羁绊栏里多出来的只能是纹章、海克斯给的，不再推出一个没上场的英雄。"""
     board, extra = "Olaf Taric Nasus Sett Kennen Annie", tuple(table.units[unit("Ashe")])       # 正好是艾希的两个羁绊

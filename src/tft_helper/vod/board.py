@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import reduce
 from itertools import combinations_with_replacement, product
 from operator import and_
@@ -33,6 +33,8 @@ MAX_SOLUTIONS = 600
 MAX_STEPS = 60_000
 STARS = 3
 MAX_ON_BOARD = 12          # 最高一档比这还多的羁绊，数的肯定不是人（K/DA 最高 21）
+MAX_HIDDEN = 8             # 羁绊栏 9 行以外最多还有几个：现在的阵容里最多 4 个，过渡的棋盘杂一点
+UNREAD = 0.2               # 栏底没读到还有几个，组合里却有没显示的羁绊：多半是被挡住了，也可能真的没有，可信度打这个折
 OLD_FIRST = 3              # 名字说明写一个人就激活、画面上却没激活的羁绊，是旧版本的录像：海之歌现在 1 个，19.1 的录像里要 3 个
 
 # 下面这些分数都是“对数几率”（几率取自然对数，0 = 一半一半），按 2026-12-21 的 8 局真实对局、约 3300 次
@@ -71,6 +73,7 @@ class TraitPanel:
     rows: tuple[TraitCount, ...]
     hidden: int = 0          # 9 行以外还有几个（“3+”）
     missing: int = 0         # 有几行看得见、但没认出是哪个羁绊
+    covered: bool = False    # 9 行以外还有没有、有几个，看不到（主播把聊天叠在栏底）
 
 
 @dataclass(frozen=True)
@@ -204,7 +207,8 @@ def _needs(panel: TraitPanel, table: TraitTable, emblems: Counter[str], misread:
         low[trait], high[trait] = a, b
     if any(e not in high for e in emblems):
         return None
-    return _Need(low, high, panel.hidden + panel.missing, panel.missing > 0 or all(row.active for row in panel.rows))
+    hidden = MAX_HIDDEN if panel.covered else panel.hidden
+    return _Need(low, high, hidden + panel.missing, panel.missing > 0 or all(row.active for row in panel.rows))
 
 
 def _search(need: _Need, table: TraitTable, size: int, owned: Collection[str], strangers: int,
@@ -332,7 +336,8 @@ def _candidates(panel: TraitPanel, table: TraitTable, size: int, owned: Collecti
             return
         used = tuple(sorted(extra.elements()))
         for units in _search(need, table, size + 1, owned, strangers, sure):
-            found.setdefault((units, used), Candidate(units, used, weight, agrees=not misread))
+            unread = panel.covered and any(t not in need.high and t not in table.loose for u in units for t in table.units[u])
+            found.setdefault((units, used), Candidate(units, used, weight * (UNREAD if unread else 1.0), agrees=not misread))
 
     def fits(owned_only: bool) -> bool:
         """有没有人数正好的。看到了伤害统计时，没看到的正好补上就行：带了两个同名的，不重复的英雄比人数少。"""
@@ -415,16 +420,19 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
                     last[at[same]] = now
                     fresh[at[same]] = True
         known |= Counter(table.alias.get(t, t) for t in clue.emblems)
-        sure = tuple(u for u in dict.fromkeys(clue.sure) if u in at)
-        maybe = {same for unit in (*clue.maybe, *sure) for same in table.same_name(unit)}
+        for clue in _readings(clue, table):
+            sure = tuple(u for u in dict.fromkeys(clue.sure) if u in at)
+            maybe = {same for unit in (*clue.maybe, *sure) for same in table.same_name(unit)}
+            owned = {names[i] for i in np.flatnonzero(copies)} | seen | hinted | maybe
+            found: dict[tuple[frozenset[str], tuple[str, ...]], Candidate] = {}
+            for panel, weight in clue.panels:
+                for c in candidates(panel, table, size=clue.size, owned=owned, emblems=known.elements(), weight=weight, sure=sure, spare=clue.spare):
+                    old = found.get((c.units, c.emblems))
+                    if old is None or (old.agrees, old.weight) < (c.agrees, c.weight):
+                        found[c.units, c.emblems] = c
+            if any(c.agrees and not _unseen(c.units, sure, table) and not _extra(c.units, clue, table) for c in found.values()):
+                break
         hinted |= maybe
-        owned = {names[i] for i in np.flatnonzero(copies)} | seen | hinted
-        found: dict[tuple[frozenset[str], tuple[str, ...]], Candidate] = {}
-        for panel, weight in clue.panels:
-            for c in candidates(panel, table, size=clue.size, owned=owned, emblems=known.elements(), weight=weight, sure=sure, spare=clue.spare):
-                old = found.get((c.units, c.emblems))
-                if old is None or (old.agrees, old.weight) < (c.agrees, c.weight):
-                    found[c.units, c.emblems] = c
         if sure and all(_unseen(c.units, sure, table) or _extra(c.units, clue, table) for c in found.values()):
             # 看到的英雄和羁绊栏怎么都说不通（都看到了，还得再多一个人才对得上，也算）：只信看到的
             found[frozenset(sure), ()] = Candidate(frozenset(sure), (), 1.0, agrees=False)
@@ -480,6 +488,18 @@ def solve_game(clues: Sequence[Clue | None], table: TraitTable) -> list[BoardGue
         out[now] = BoardGuess(tuple(order), {u: round(float(chance[at[u]]), 3) for u in order}, best.emblems,
                               len({c.units for c in options}), seen, best.agrees and not _unseen(best.units, sure, table))
     return out
+
+
+def _readings(clue: Clue, table: TraitTable) -> list[Clue]:
+    """看到了伤害统计，羁绊栏里又亮着一个人独有的羁绊，他却不在统计里：先当他在场、只是头像没认出来（升级以后换了头像的萨勒芬妮），
+    这样和羁绊栏还对不上，再照看到的来（羁绊栏是换人以前的）。"""
+    if not clue.sure:
+        return [clue]
+    lit = [{table.alias.get(row.trait, row.trait) for row in panel.rows} for panel, _ in clue.panels]
+    alone = Counter(t for traits in table.units.values() for t in traits)
+    there = [u for u, traits in sorted(table.units.items()) if any(alone[t] == 1 and all(t in rows for rows in lit) for t in traits)
+             and not any(same in clue.sure for same in table.same_name(u))]
+    return [replace(clue, sure=(*clue.sure, *there), spare=None if clue.spare is None else max(0, clue.spare - len(there))), clue] if there else [clue]
 
 
 def _unseen(units: Collection[str], sure: Iterable[str], table: TraitTable) -> int:

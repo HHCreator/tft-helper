@@ -230,14 +230,6 @@ def test_three_emblems_when_everyone_was_seen(zh, table):
     assert all(set(out.units) == set(board) and out.agrees for out in solve_game(parts, table))
 
 
-def test_a_trait_only_one_champion_has_is_not_an_emblem(zh, table):
-    """羁绊栏里有一个英雄独有的羁绊，伤害统计却没有他：说不通，照看到的写，标成对不上。"""
-    alone = next(u for u, traits in sorted(table.units.items()) if any(sum(t in x for x in table.units.values()) == 1 for t in traits) and table.cost[u] < 5)
-    board = [u for u in units("Olaf Taric Nasus Sett Kennen") if u != alone]
-    out = solve_game([clue([*board, alone], zh, table, sure=board, size=len(board), spare=0)], table)[0]
-    assert set(out.units) == set(board) and not out.agrees
-
-
 def test_a_misread_number_is_not_ten_emblems(zh, table):
     """羁绊栏的 3 读成了 13：不是多了十枚纹章，照看到的英雄写，标成对不上。"""
     board = units("Olaf Taric Nasus Sett Kennen")
@@ -245,3 +237,38 @@ def test_a_misread_number_is_not_ten_emblems(zh, table):
     wrong = replace(panel, rows=tuple(replace(row, count=13) if row.trait == "DA_Juggernaut19" else row for row in panel.rows))
     out = solve_game([Clue(((wrong, 1.0),), len(board), sure=tuple(board), spare=0)], table)[0]
     assert set(out.units) == set(board) and not out.emblems and not out.agrees
+
+
+def test_the_bottom_of_the_panel_is_covered(zh, table):
+    """羁绊多于 9 个，“还有几条”又被聊天挡住：不能当成一条也没有，看没看到伤害统计都要推得出来。"""
+    board = units("Jhin Mel Galio Nasus Lucian Olaf Taric Zac Annie")
+    whole = trait_panel(board, zh, table)
+    assert whole.hidden
+    cut = ((replace(whole, hidden=0, covered=True), 1.0),)
+    for spare, sure in ((0, board), (1, board[1:]), (None, ())):
+        out = solve_game([Clue(cut, len(board), dict.fromkeys(board, 1), sure=tuple(sure), spare=spare)], table)[0]
+        assert set(out.units) == set(board) and out.agrees and not out.emblems
+
+
+def test_a_lit_unique_trait_means_the_champion_is_there(zh, table):
+    """羁绊栏里亮着一个人独有的羁绊，伤害统计里没有他：是换了头像没认出来（升级以后的萨勒芬妮），他在场，不是对不上。
+
+    羁绊栏是换人以前的，加上他也说不通，就照看到的来。"""
+    others, star, other = units("Olaf Taric Nasus Sett"), unit("Amumu"), unit("Kennen")
+    lit = ((trait_panel([*others, star], zh, table), 1.0),)
+    for spare in (0, 1):
+        assert all(set(out.units) == {*others, star} and out.agrees and not out.emblems
+                   for out in solve_game([Clue(lit, 5, sure=tuple(others), spare=spare)] * 2, table))
+    out = solve_game([Clue(lit, 5, sure=(*others, other), spare=0)], table)[0]
+    assert set(out.units) == {*others, other} and not out.agrees
+
+
+def test_a_changed_name_of_a_unique_trait(zh, table):
+    """独特羁绊升级以后换了名字：还是那一个人的。"""
+    named = replace(table, alias={**table.alias, "DA_Amumu19_Later": "DA_Amumu19_UniqueTrait"})
+    others, star = units("Olaf Taric Nasus Sett"), unit("Amumu")
+    panel = trait_panel([*others, star], zh, table)
+    later = replace(panel, rows=tuple(replace(row, trait="DA_Amumu19_Later") if row.trait == "DA_Amumu19_UniqueTrait" else row for row in panel.rows))
+    assert later != panel
+    out = solve_game([Clue(((later, 1.0),), 5, sure=tuple(others), spare=0)], named)[0]
+    assert set(out.units) == {*others, star} and out.agrees
