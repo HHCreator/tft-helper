@@ -103,6 +103,20 @@ def test_a_finished_game_is_not_continued(whole):
     assert not T.join(tape((rows, end)), tape(rest)) and not T.join(tape(([], 100.0)), tape(rest)) and not T.join(tape((first, at)), tape(([], 9.0)))
 
 
+def test_only_files_in_one_folder_are_one_stream(whole):
+    """几位选手的文件夹一起给时，前一位最后没打完的那局，不会接上后一位开头的半局。"""
+    first, rest = cut(*whole, 325.0)
+    assert not T.join(tape(first, "甲/P1.mp4"), tape(rest, "乙/P2.mp4")) and T.join(tape(first, "甲/P1.mp4"), tape(rest, "甲/P2.mp4"))
+
+
+@pytest.mark.parametrize(("folder", "name"), [
+    ("某人", "某人"), ("某人-1220", "某人"), ("某人 2026-12-20", "某人"), ("some_one_20261220", "some_one"),
+    ("Player2", "Player2"), ("2026-12-20", "2026-12-20"),
+])
+def test_whose_recording_it_is(folder, name):
+    assert T.who(Path(folder) / "P1.mp4") == name
+
+
 def test_a_choice_left_open_ends_with_the_file(whole, zh, table):
     """选海克斯选到一半换的文件：那次选择到文件结尾为止，不会一直算到下一次。"""
     (first, at), rest = cut(*whole, 325.0)

@@ -1,7 +1,7 @@
-"""一局压成几行，很多局汇总成一张表。分析大量录像时先看这些，有疑问的回合再去看画面。
+"""一局压成几行，很多局再汇总成一张表（summary.py）。分析大量录像时先看这些，有疑问的回合再去看画面。
 
 每局只留四个定阵点（3-2、3-5、4-2、5-1）：这回合开始时手里有什么装备、几张牌，选路的思路（dev/routes.py）会选哪条，
-他最后走了哪条。选得一样的只计数，不一样的才列出来。他最后走的只按装备、只按关键牌各能排第几也写上：不管阵容强弱，
+他最后走了哪条。他最后走的只按装备、只按关键牌各能排第几也写上：不管阵容强弱，
 看得出他是跟着装备定的还是跟着牌定的。另外写上名次、哪回合升几级、搜了几次牌、从哪一回合起定下最后的阵容；
 每次大变阵和定下来的那回合，从什么换成什么、换之前刚升级、刚选海克斯、刚得到装备还是刚凑够两星；每次三选一没选的是哪几张；
 和程序自己查出来的疑点（回合缺了、血量变多……）、哪些回合的棋盘没把握：这些多的局先别拿来下结论。
@@ -12,13 +12,13 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import asdict, dataclass, replace
-from statistics import mean, median, median_low
+from statistics import mean
 from typing import Any, Iterable, Sequence
 
 from tft_helper.data.models import Comp, Unit
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.routes import LOCK, START, TIE, Advice, Hand, Planner, round_text, strong_comps
-from tft_helper.vod.game import MIN_TURN, Game, Round, likely_comp, position, same_line, stage_at, stage_key
+from tft_helper.dev.routes import LOCK, TIE, Advice, Hand, Planner, round_text, strong_comps
+from tft_helper.vod.game import MIN_TURN, Game, Round, likely_comp, position, same_line, stage_key
 from tft_helper.vod.stock import Stock, stocks
 
 POINTS = tuple(round_text(start) for start, _ in LOCK.values())    # 3-2、3-5、4-2、5-1
@@ -29,9 +29,7 @@ FIRST_LEVEL = 5               # 从升 5 开始写：前面的都是自动升的
 LATEST_FIRST = "3-1"          # 从这回合以后才看到的，算只录到半局：定阵点看不全
 BIG_ROLL = 3                  # 一回合搜这么多次以上才单独写出来
 UNLOCK_SOON = 2               # 换上来以后这么多回合里解锁了谁，就算这次变阵凑了它的条件
-TIERS = "SABCD"               # 海克斯、装备的档位，从高到低
 PICKS = {"augment": "三选一", "item": "选装备"}
-ANYTIME = ("升级", "刚选完海克斯", "刚得到装备")     # 没换人的回合也会有的事：变阵的回合比平时多见得多，才像是它引起的
 EVEN = 0.1                    # 装备用得上几件、关键牌凑齐几成，差这么点的算一样
 
 
@@ -69,6 +67,7 @@ class Point:
     sealed: tuple[str, ...] = ()                     # 到了定阵的回合、主要英雄还没解锁，选路没列的阵容
     asked: bool = False                              # 和选路比过没有
     leads: tuple[Lead, ...] = ()                     # 不管强弱，只看手里的一样东西，他最后走的排第几
+    kept: tuple[int, int] = (0, 0)                   # 这回合场上有几个留到了最后、一共几个
 
 
 def leads(planner: Planner, hand: Hand, comp: Comp) -> tuple[Lead, ...]:
@@ -128,16 +127,28 @@ def ladder(planner: Planner) -> list[Comp]:
 
 
 @dataclass(frozen=True)
+class Rolls:
+    """一回合里花钱搜了几次。"""
+
+    stage: str
+    times: int
+    level: int | None = None            # 这回合打的时候几级
+    gold: int | None = None             # 回合开始时有几块
+    left: int | None = None             # 回合结束时剩几块
+    health: int | None = None
+
+
+@dataclass(frozen=True)
 class Tempo:
     """升级、搜牌、存钱的节奏。"""
 
     levels: tuple[tuple[str, int], ...] = ()     # (回合, 这回合升到几级)
-    rolls: tuple[tuple[str, int], ...] = ()      # (回合, 花钱搜了几次)
+    rolls: tuple[Rolls, ...] = ()
     richest: tuple[str, int] | None = None       # 哪回合开始时金币最多、有多少
 
     @property
     def rolled(self) -> int:
-        return sum(n for _, n in self.rolls)
+        return sum(r.times for r in self.rolls)
 
     def reached(self, level: int) -> str:
         """哪回合升到 level 级以上；没升到、没看到是空。"""
@@ -163,7 +174,8 @@ def tempo(game: Game) -> Tempo:
                 levels.append((r.stage, r.level))
             now = r.level
     gold = [(r.stage, r.gold_start) for r in game.rounds if r.gold_start is not None]
-    return Tempo(tuple(levels), tuple((r.stage, r.rolls) for r in game.rounds if r.rolls), max(gold, key=lambda x: x[1], default=None))
+    rolls = tuple(Rolls(r.stage, r.rolls, r.level, r.gold_start, r.gold_end, r.health) for r in game.rounds if r.rolls)
+    return Tempo(tuple(levels), rolls, max(gold, key=lambda x: x[1], default=None))
 
 
 @dataclass(frozen=True)
@@ -303,6 +315,8 @@ class Digest:
     old: str = ""                       # 录像是哪天的，早于现在的版本才写：阵容强弱变了，不和选路比
     picks: tuple[Pick, ...] = ()        # 每次选海克斯、选装备
     rank: int | None = None             # 玩家列表里最后一眼排第几：没看到最后第几名时写出来，不当成名次
+    player: str = ""                    # 谁的录像
+    carry: tuple[str, int, int] | None = None     # (主 C, 定下来那回合开始时手里几张, 打完时几张)
 
     @property
     def turns(self) -> tuple[Turn, ...]:
@@ -351,15 +365,27 @@ def settled_at(rounds: Sequence[Round], units: Iterable[str]) -> str:
     return since
 
 
+def _carried(game: Game, held: Sequence[Stock], comp: Comp, settled: str, planner: Planner) -> tuple[str, int, int] | None:
+    """定下来那回合，主 C 手里从几张变成几张：看得出是先有了主 C 才定，还是先定下来再去找。"""
+    k = next((k for k, r in enumerate(game.rounds) if r.stage == settled), None)
+    if k is None or comp.id not in planner.stats:
+        return None
+    carry = planner.carry(comp)
+    unit = carry.unit if carry else comp.units[0]             # 主 C 是五费的，不用追，不在关键牌里
+    return unit, held[k].copies.get(unit, 0), held[min(k + 1, len(held) - 1)].copies.get(unit, 0)
+
+
 def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: str = "", old: str = "") -> Digest:
     comp_id, hits, size = final_comp(game, snap)
     comp = snap.comp(comp_id) if comp_id else None
     points, held, top, since = [], stocks(game, snap), "", first_seen(game)
+    ended = set(next((r.board.units for r in reversed(game.rounds) if r.board), ())) | set(game.final)
     for k, (r, stock) in enumerate(zip(game.rounds, held)):
         before, top = top, next(iter(r.fought), top)         # 选秀那回合不打，看再前一回合的
         if r.stage not in POINTS:
             continue
-        point = Point(r.stage, r.level_start, r.gold_start, r.health, stock, r.comp, top=before)
+        on = r.board.units if r.board else ()
+        point = Point(r.stage, r.level_start, r.gold_start, r.health, stock, r.comp, top=before, kept=(len(ended & set(on)), len(on)))
         # 解锁了就会出现在商店里：到这回合还一次都没见过的，当还没解锁
         sealed = frozenset(u for u, unit in snap.units.items() if unit.unlockable and since.get(u, k + 1) > k)
         hand = Hand(Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage), sealed)
@@ -382,6 +408,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         key_cards(game, [c for c in (comp, *(snap.comp(p.pick) for p in points if p.pick)) if c], planner) if planner else (),
         game.rounds[0].stage, game.over, old,
         tuple(Pick(p.stage, p.last, p.picked or "", p.rerolls, p.kind) for p in game.picks), game.last_rank,
+        carry=_carried(game, held, comp, settled, planner) if planner and comp else None,
     )
 
 
@@ -458,6 +485,8 @@ def line(d: Digest, snap: Snapshot) -> str:
     head = f"{d.label}：{place}，到 {d.last}"
     if comp:
         head += f"，最后是 {comp.name}（{d.size} 个里对上 {d.hits} 个）" + (f"，{d.settled} 起就在走" if d.settled else "")
+    if d.landed and d.carry:
+        head += "（那回合 {} 从 {} 张到 {} 张）".format(snap.short_name(d.carry[0]), *d.carry[1:])
     if d.half:
         head += f"，只录到半局（{d.first} 起）"
     if d.doubts:
@@ -469,7 +498,7 @@ def tempo_text(t: Tempo) -> str:
     """节奏一行：哪回合升几级、哪几回合大搜、最多存到多少。"""
     parts = ["、".join(f"{stage} 升 {level}" for stage, level in t.levels)]
     if t.rolls:
-        big = "、".join(f"{stage} {n} 次" for stage, n in t.rolls if n >= BIG_ROLL)
+        big = "、".join(f"{r.stage} {r.times} 次" for r in t.rolls if r.times >= BIG_ROLL)
         parts.append(f"一共搜 {t.rolled} 次" + (f"（{big}）" if big else ""))
     if t.richest:
         parts.append(f"最多有 {t.richest[1]} 金（{t.richest[0]}）")
@@ -548,170 +577,6 @@ def text(d: Digest, snap: Snapshot) -> str:
     return "\n".join(lines)
 
 
-# ---- 很多局 --------------------------------------------------------------------
-
-
-def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None = None, *, most: int = 30) -> str:
-    """很多局压成一张小表：名次、选得一样不一样、不一样的逐条列出、最后都是什么阵容、几张起步。"""
-    half = [d for d in digests if d.half]
-    digests = [d for d in digests if not d.half]
-    cut = [f"只录到半局、没算进去的 {len(half)} 局：" + "、".join(f"{d.label}（{d.first} 到 {d.last}）" for d in half)] if half else []
-    if not digests:
-        return "\n".join(["还没有认过完整的局。", *cut]) if cut else "还没有认过的局。"
-    comp = lambda i: snap.comp(i).name if i and snap.comp(i) else "没对上阵容"  # noqa: E731
-    places = [d.place for d in digests if d.place]
-    unknown = f"（{len(digests) - len(places)} 局没看到名次，不算）" if len(places) < len(digests) else ""
-    lines = [f"{len(digests)} 局" + (f"，平均第 {mean(places):.2f}{unknown}" if places else "")]
-
-    if old := [d for d in digests if d.old]:
-        lines.append(f"  {len(old)} 局是 {snap.patch} 以前录的，阵容强弱变了，没和选路比")
-
-    judged = [(d, p) for d in digests for p in d.points if p.verdict]
-    if judged:
-        count = Counter(p.verdict for _, p in judged)
-        lines[0] += f"。定阵点 {len(judged)} 个：和选路一样 {count['same']}，差不多 {count['near']}，不一样 {count['other']}"
-        lines.append(f"  他最后走的在选路前 {SHOWN_ROUTES} 条里：{sum(p.listed for _, p in judged)}/{len(judged)}；"
-                     f"不看手牌、直接推荐榜单前 {SHOWN_ROUTES} 名：{sum(d.ladder for d, _ in judged)}/{len(judged)}")
-        for verdict, words in (("same", "选得一样的"), ("other", "选得不一样的")):
-            got = [d.place for d, p in judged if p.verdict == verdict and d.place]
-            if got:
-                lines.append(f"  {words}定阵点，最后平均第 {mean(got):.2f}（{len(got)} 个）")
-        other = [(d, [p for p in d.points if p.verdict == "other"]) for d in digests]
-        other = [(d, points) for d, points in other if points]
-        if other:
-            lines.append("选得不一样的局（写第一次不一样时手里有什么）：")
-        for d, points in other[:most]:
-            p, later = points[0], [x.stage for x in points[1:]]
-            best = min(place for _, place in p.routes)
-            went = f"他走的预计 {p.went:.2f}" if p.went is not None else "他走的接不上这些装备，或者那时已经来不及"
-            lines.append(f"  {d.label}（第 {d.place or '?'}，走 {comp(d.comp)}{f'，{d.settled} 起' if d.settled else ''}）"
-                         f"{hand_text(p, snap)}｜选路要 {comp(p.pick)} {dict(p.routes).get(p.pick, best):.2f}，{went}"
-                         + (f"；{'、'.join(later)} 也不一样" if later else ""))
-        if len(other) > most:
-            lines.append(f"  还有 {len(other) - most} 局没列")
-
-    lines += _usual(digests) + _leads(digests)
-    groups: dict[str, list[Digest]] = {}
-    for d in digests:
-        groups.setdefault(d.comp, []).append(d)
-    lines.append("最后的阵容：")
-    for comp_id, group in sorted(groups.items(), key=lambda kv: -len(kv[1])):
-        got = [d.place for d in group if d.place]
-        since = Counter(d.settled for d in group if d.settled)
-        lines.append(f"  {comp(comp_id)}：{len(group)} 局" + (f"，平均第 {mean(got):.2f}" if got else "")
-                     + (f"，{'、'.join(f'{s} 起 {n} 局' if n > 1 else f'{s} 起' for s, n in since.most_common(3))}" if since else "")
-                     + _pace(group, snap, planner))
-    lines += _starts(digests, snap, planner) + _picked(digests, snap) + _reasons(digests)
-    seen, agreed = (sum(d.faces[k] for d in digests) for k in (0, 1))
-    if seen:
-        lines.append(f"自查：{seen} 回合看到了伤害统计里的英雄，和羁绊栏对得上 {agreed / seen:.0%}")
-    bad = [d for d in digests if d.shaky]
-    if bad:
-        lines.append(f"没看清的地方多、先别拿来下结论的 {len(bad)} 局：" + "、".join(
-            f"{d.label}（疑点 {len(d.doubts)} 处，{d.rounds} 回合里 {len(d.unsure)} 回合棋盘没把握）" for d in bad))
-    return "\n".join(lines + cut)
-
-
-def _usual(digests: Sequence[Digest]) -> list[str]:
-    """平时的样子：每级中位哪回合升，到每个定阵点手里有什么、最后的阵容走起来了没有。"""
-    middle = lambda values: f"{median(got):g}" if (got := [v for v in values if v is not None]) else "?"  # noqa: E731
-    rises: dict[int, list[int]] = {}
-    for d in digests:
-        for level, stage in d.tempo.rises.items():
-            rises.setdefault(level, []).append(position(stage))
-    out = ["升级（中位数）：" + "、".join(
-        f"{stage_at(median_low(when))} 升 {level}" + (f"（{len(when)} 局）" if len(when) < len(digests) else "")
-        for level, when in sorted(rises.items()))] if rises else []
-    for stage in POINTS:
-        got = [(d, p) for d in digests for p in d.points if p.stage == stage]
-        if got:
-            on = sum(bool(d.settled) and position(d.settled) <= position(stage) for d, _ in got)
-            out.append(f"  {stage} {middle(p.level for _, p in got)} 级 {middle(p.gold for _, p in got)} 金 {middle(p.health for _, p in got)} 血，"
-                       f"成装 {middle(len(p.stock.built) for _, p in got)} 件、散件 {middle(len(p.stock.parts) for _, p in got)} 件，"
-                       f"最后的阵容已经在走的 {on}/{len(got)} 局")
-    return out
-
-
-def _leads(digests: Sequence[Digest]) -> list[str]:
-    """定下来以前，只看装备、只看关键牌，最后走的那条有多大机会排进前几条：比碰运气大得多的，才像是跟着它定的。"""
-    seen: dict[str, dict[str, list[Lead]]] = {}
-    for d in digests:
-        for p in d.points:
-            if not d.settled or position(p.stage) <= position(d.settled):
-                for lead in p.leads:
-                    seen.setdefault(lead.name, {}).setdefault(p.stage, []).append(lead)
-    if not seen:
-        return []
-    said = "；".join(f"只看{name} " + "、".join(f"{stage} {mean(x.hit for x in got):.0%}（{len(got)} 局）" for stage, got in sorted(stages.items()))
-                    for name, stages in seen.items())
-    luck = mean(x.luck for stages in seen.values() for got in stages.values() for x in got)
-    return [f"定下来以前，不管强弱，他最后走的能排进前 {SHOWN_ROUTES} 的机会：{said}；碰运气是 {luck:.0%}"]
-
-
-def _picked(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
-    """选海克斯、选装备照不照网站的档位：选了几张里最高档的有几次，随便选大约会有几次。"""
-    out = []
-    for kind, word in PICKS.items():
-        hits, luck, count = 0, 0.0, 0
-        for p in (p for d in digests for p in d.picks if p.kind == kind and p.picked):
-            ranks = {a: TIERS.index(tier) for a in p.cards if (tier := snap.tier(a)) and tier in TIERS}
-            if len(ranks) < 2 or p.picked not in ranks or len(set(ranks.values())) < 2:       # 档位都一样，看不出来
-                continue
-            best = min(ranks.values())
-            count, hits, luck = count + 1, hits + (ranks[p.picked] == best), luck + sum(r == best for r in ranks.values()) / len(ranks)
-        if count:
-            out.append(f"{word}里档位有高有低的 {count} 次，选了最高档的 {hits} 次（随便选大约 {luck:.0f} 次；档位是 MetaTFT 现在的）")
-    return out
-
-
-def _reasons(digests: Sequence[Digest]) -> list[str]:
-    """大变阵、定下来都在什么时候，换之前刚发生了什么。一次可以有好几样。"""
-    count = lambda found, word: "，".join(  # noqa: E731
-        [f"{name} {n} {word}" for name, n in Counter(name for t in found for name in t.reasons).most_common()]
-        + ([f"都没看到 {none} {word}"] if (none := sum(not t.reasons for t in found)) else []))
-    turns = [t for d in digests for t in d.turns]
-    calm = [t for d in digests for t in d.moves if not t.big and not t.early]
-    out = []
-    if turns:
-        when = Counter(t.stage for t in turns).most_common(4)
-        out.append(f"大变阵 {len(turns)} 次：{count(turns, '次')}；回合 " + "、".join(f"{stage} {n} 次" for stage, n in when))
-    if turns and calm:
-        share = lambda found, name: f"{mean(name in t.reasons for t in found):.0%}"  # noqa: E731
-        out.append(f"  和没有大变阵的 {len(calm)} 回合比：" + "，".join(f"{name} {share(turns, name)} 比 {share(calm, name)}" for name in ANYTIME))
-    landed = [d.landed for d in digests if d.landed]
-    if landed:
-        out.append(f"定下来的那回合（{len(landed)} 局）：{count(landed, '局')}")
-    return out
-
-
-def _pace(group: Sequence[Digest], snap: Snapshot, planner: Planner | None) -> str:
-    """同一个阵容的几局，中位哪回合升到大搜的等级、一局搜几次。"""
-    comp = snap.comp(group[0].comp) if group[0].comp else None
-    if comp is None or planner is None or comp.id not in planner.stats:
-        return ""
-    level = planner.level(comp)
-    when = [position(stage) for d in group if (stage := d.tempo.reached(level))]
-    out = f"，{'中位 ' if len(when) > 1 else ''}{stage_at(median_low(when))} 升 {level}" if when else ""
-    return out + f"，一局搜 {median(d.tempo.rolled for d in group):g} 次"
-
-
-def _starts(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None) -> list[str]:
-    """追三星的阵容，到定阵的回合主 C 手里几张：拿来校准 routes.START。"""
-    if planner is None:
-        return []
-    seen: dict[int, list[int]] = {}
-    for d in digests:
-        comp = snap.comp(d.comp) if d.comp else None
-        if comp is None or d.comp not in planner.stats:
-            continue
-        carry, start = planner.carry(comp), round_text(LOCK[planner.level(comp)][0])
-        point = next((p for p in d.points if p.stage == start), None)
-        if carry is not None and carry.cost < 4 and point is not None:
-            seen.setdefault(carry.cost, []).append(point.stock.copies.get(carry.unit, 0))
-    return [f"追{'二三'[cost - 2]}费的到定阵回合时，主 C 手里中位 {median(n):g} 张（{len(n)} 局；选路按 {START[cost]} 张算）"
-            for cost, n in sorted(seen.items())]
-
-
 # ---- 存成文件 --------------------------------------------------------------------
 
 
@@ -727,8 +592,9 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
         } for t in d.turns],
         "doubts": list(d.doubts), "unsure": list(d.unsure), "rounds": d.rounds, "faces": list(d.faces),
         "cards": [{"name": snap.name(c.unit), "seen": c.seen, "since": c.since, "bought": c.bought, "first": c.first} for c in d.cards],
-        "levels": dict(d.tempo.levels), "rolls": dict(d.tempo.rolls), "richest": list(d.tempo.richest or ()),
+        "levels": dict(d.tempo.levels), "rolls": [asdict(r) for r in d.tempo.rolls], "richest": list(d.tempo.richest or ()),
         "landed": why_text(d.landed, snap) if d.landed else "",
+        "carry": [snap.name(d.carry[0]), *d.carry[1:]] if d.landed and d.carry else None,
         "calm": [list(t.reasons) for t in d.moves if not t.big and not t.early],
         "picks": [{"stage": p.stage, "kind": p.kind, "cards": [snap.name(a) for a in p.cards],
                    "picked": snap.name(p.picked) if p.picked else "", "rerolls": p.rerolls} for p in d.picks],
@@ -738,6 +604,6 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
             "copies": {snap.name(u): n for u, n in sorted(p.stock.copies.items(), key=lambda kv: -kv[1])},
             "top": snap.name(p.top) if p.top else None, "like": comp(p.like), "routes": [{"name": snap.comp(i).name, "place": place} for i, place in p.routes],
             "pick": comp(p.pick), "locked": [snap.name(u) for u in p.locked], "sealed": [comp(i) for i in p.sealed], "went": p.went, "verdict": p.verdict, "listed": p.listed,
-            "leads": [asdict(x) for x in p.leads],
+            "leads": [asdict(x) for x in p.leads], "kept": list(p.kept),
         } for p in d.points],
     }

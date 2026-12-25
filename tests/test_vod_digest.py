@@ -19,6 +19,7 @@ from tft_helper.dev.routes import Hand
 from tft_helper.vod import cli
 from tft_helper.vod import digest as D
 from tft_helper.vod import hud as H
+from tft_helper.vod import summary as S
 from tft_helper.vod.detail import _before_roll, story
 from tft_helper.vod.game import Span, build, likely_comp, position, same_line, stage_at
 from tft_helper.vod.hud import Hud
@@ -61,7 +62,7 @@ def test_the_last_rank_seen_is_not_the_final_place(game, zh, table):
     (blind,) = build([r for r in rows if r.kind != "result"], zh, table, end + 90)
     seen, unseen = D.digest(game, zh, label="甲"), D.digest(blind, zh, label="乙")
     assert blind.over and D.line(seen, zh).startswith("甲：第 2，") and D.line(unseen, zh).startswith("乙：没看到名次（最后一眼排第 3），")
-    assert D.summary([seen, unseen], zh).startswith("2 局，平均第 2.00（1 局没看到名次，不算）")
+    assert S.summary([seen, unseen], zh).startswith("2 局，平均第 2.00（1 局没看到名次，不算）")
 
 
 # ---- 手里有什么 ----------------------------------------------------------------
@@ -132,8 +133,8 @@ def test_augment_choices_are_compared_with_the_tier_list(zh, table):
     d = D.digest(build(log.rows, zh, table, 120.0)[0], zh)
     assert "  三选一 2-1 选 Drop S，没选 带之工匠 A、一二二三 C，换了 1 张；3-2 选 清晰头脑 C，没选 闪若金鳞 S、心之钢 B；" in D.text(d, zh)
     assert "4-2 没看清选了哪张：克隆 B、光明圣物 B、羁绊树 S" in D.text(d, zh)
-    assert D._picked([d, d], zh) == ["三选一里档位有高有低的 4 次，选了最高档的 2 次（随便选大约 1 次；档位是 MetaTFT 现在的）"]
-    assert D._picked([replace(d, picks=())], zh) == []
+    assert S._picked([d, d], zh) == ["三选一里档位有高有低的 4 次，选了最高档的 2 次（随便选大约 1 次；档位是 MetaTFT 现在的）"]
+    assert S._picked([replace(d, picks=())], zh) == []
     assert D.to_dict(d, zh)["picks"][0] == {"stage": "2-1", "kind": "augment", "cards": ["带之工匠", "Drop", "一二二三"], "picked": "Drop", "rerolls": 1}
 
 
@@ -158,10 +159,42 @@ def test_summary_says_what_is_usual(zh, table, planner):
     d = D.digest(build(rows, zh, table, end)[0], zh, planner, "对局 1")
     slow = replace(d, settled="5-1", tempo=D.Tempo((("2-5", 5), ("3-2", 6), ("4-1", 8))),
                    points=tuple(replace(p, level=5, gold=None, health=70) for p in d.points[:1]))
-    said = D.summary([d, d, slow], zh, planner)
+    said = S.summary([d, d, slow], zh, planner)
     assert "升级（中位数）：2-5 升 5（1 局）、3-2 升 6（1 局）、4-1 升 7（1 局）、4-2 升 8" in said     # 一上来就是 6 级的，不知道哪回合升的
-    assert "  3-2 6 级 34 金 88 血，成装 0 件、散件 2 件，最后的阵容已经在走的 0/3 局" in said
-    assert "  4-2 8 级 50 金 76 血，成装 0 件、散件 2 件，最后的阵容已经在走的 2/2 局" in said
+    assert "  3-2 6 级 34 金 88 血，成装 0 件、散件 2 件，场上的人 20% 留到最后，最后的阵容已经在走的 0/3 局" in said       # 五个里只有内瑟斯
+    assert "  4-2 8 级 50 金 76 血，成装 0 件、散件 2 件，场上的人 100% 留到最后，最后的阵容已经在走的 2/2 局" in said
+
+
+def test_summary_says_where_the_gold_went(game, zh):
+    """搜牌的钱花在几级；一回合搜五次以上的，手里有多少金币、搜到剩多少。"""
+    d = D.digest(game, zh)
+    rolled = replace(d, tempo=D.Tempo(rolls=(D.Rolls("3-2", 2, 6, 50, 46, 90), D.Rolls("4-1", 8, 7, 62, 20, 70), D.Rolls("4-2", 10, 8, 54, 10, 60))))
+    said = S.summary([rolled], zh).splitlines()
+    assert "搜牌花在几级：6 级 10%、7 级 40%、8 级 50%。一回合搜 5 次以上的有 2 个回合：中位从 58 金搜到剩 15 金，65 血；4-1 1 个、4-2 1 个" in said
+    assert not any("搜牌花在几级" in line for line in S.summary([d], zh).splitlines())
+
+
+def test_summary_compares_health_and_timing_with_the_place(zh, table, planner):
+    """血多的一半和血少的一半最后各第几；定下来比该定的回合早还是晚。局数太少时不分两半。"""
+    rows, end = played(zh, table)
+    d = D.digest(build(rows, zh, table, end)[0], zh, planner)                                  # 古典乐 锤石：8 级大搜，4-2 到 5-1 定
+    healthy = [replace(d, place=k % 2 + 1, settled="3-2") for k in range(4)]
+    hurt = [replace(d, place=5 + k % 2, points=tuple(replace(p, health=40) for p in d.points)) for k in range(4)]
+    said = S.summary([*healthy, *hurt], zh, planner)
+    assert "血量和名次：3-2 血比 40 多的 4 局平均第 1.50，别的 4 局第 5.50；" in said
+    assert "定下来的回合和选路里这类阵容该定的回合比：早 4 局（平均第 1.50）、正好 4 局（平均第 5.50）" in said
+    assert d.carry == (units("Jhin")[0], 0, 1) and "，4-2 起就在走（那回合 烬 从 0 张到 1 张）" in D.line(d, zh)     # 要追两星的是烬
+    assert "定下来那回合，主 C 手里（中位数）：4 费 0 张到 1 张（8 局）" in said and D.to_dict(d, zh)["carry"] == ["烬", 0, 1]
+    assert "血量和名次" not in S.summary(healthy, zh, planner) and "该定的回合" not in S.summary(hurt, zh)
+
+
+def test_several_players_get_a_line_each(game, zh):
+    d = D.digest(game, zh)
+    said = S.summary([replace(d, player="甲"), replace(d, player="甲", place=5), replace(d, player="乙", place=1)], zh).splitlines()
+    at = said.index("2 位选手（名次是平均，别的是中位数）：")
+    assert said[at + 1] == "  甲：2 局，平均第 3.50，4-2 8 级 50 金 76 血，4-2 升 8，4-2 定下来，一局搜 0 次、大变阵 1 次"
+    assert said[at + 2].startswith("  乙：1 局，平均第 1.00，")
+    assert not any("位选手" in line for line in S.summary([replace(d, player="甲")] * 2, zh).splitlines())
 
 
 def test_what_pointed_at_the_comp_he_ended_up_with(zh, planner):
@@ -184,7 +217,7 @@ def test_old_recordings_still_show_what_he_followed(zh, table, planner):
     d = D.digest(build(rows, zh, table, end)[0], zh, planner, "对局 1", old="2026-12-10")
     text = D.text(d, zh)
     assert "选路首选" not in text and text.count("｜他最后走的只看装备排第 2（2 条差不多）") == 4
-    said = D.summary([d, d], zh, planner)
+    said = S.summary([d, d], zh, planner)
     assert "他最后走的能排进前 3 的机会：只看装备 3-2 100%（2 局）、3-5 100%（2 局）、4-2 100%（2 局）；碰运气是 75%" in said      # 4-2 起就在走，5-1 不算
     assert D.to_dict(d, zh)["points"][0]["leads"] == [{"name": "装备", "rank": 2, "ties": 2, "hit": 1.0, "luck": 0.75}]
 
@@ -198,14 +231,14 @@ def test_the_tool_checks_itself_with_the_damage_numbers(zh, table):
     d = D.digest(build([*rows, *seen.rows], zh, table, end)[0], zh)
     assert d.faces == (8, 7) and "4-2" in d.unsure                       # 4-2 场上没有奥拉夫，头像认错了
     assert "  自查 8 回合看到了伤害统计里的英雄，7 回合和羁绊栏对得上" in D.text(d, zh).splitlines()
-    assert D.summary([d, d], zh).endswith("自查：16 回合看到了伤害统计里的英雄，和羁绊栏对得上 88%")
+    assert S.summary([d, d], zh).endswith("自查：16 回合看到了伤害统计里的英雄，和羁绊栏对得上 88%")
     assert D.to_dict(d, zh)["faces"] == [8, 7]
 
 
 def test_without_route_data_the_digest_still_works(game, zh):
     d = D.digest(game, zh, None, "对局")
     assert d.comp == THRESH and all(not p.routes and not p.verdict for p in d.points)
-    assert "和选路一样" not in D.summary([d], zh)
+    assert "和选路一样" not in S.summary([d], zh)
 
 
 def test_verdict_allows_a_route_that_is_as_good(zh):
@@ -242,7 +275,7 @@ def test_tempo_says_when_it_levels_and_rolls(zh, table):
     game = build(log.rows, zh, table, 120.0)[0]
     t = D.tempo(game)
     assert t.levels == (("3-2", 6),) and t.reached(6) == "3-2" and t.reached(7) == ""      # 一开始就是 5 级，不知道哪回合升的
-    assert t.rolls == (("3-2", 4),) and t.richest == ("3-2", 40)
+    assert t.rolls == (D.Rolls("3-2", 4, level=6, gold=40, left=32, health=90),) and t.richest == ("3-2", 40)
     assert D.tempo_text(t) == "3-2 升 6，一共搜 4 次（3-2 4 次），最多有 40 金（3-2）"
     assert D.tempo_text(D.Tempo()) == ""
     assert [stage_at(position(s)) for s in ("1-1", "1-4", "2-1", "2-7", "3-1", "6-3")] == ["1-1", "1-4", "2-1", "2-7", "3-1", "6-3"]
@@ -257,7 +290,7 @@ def test_a_big_change_says_what_just_happened(game, zh, table):
     said = D.turn_text(turn, zh)
     assert said.startswith("4-2 大变阵 ") and "→ 古典乐 锤石（8 级 50 金 76 血）上 " in said and said.endswith("｜升 8，锤石 刚解锁")
     assert "  " + said in D.text(d, zh).splitlines()
-    assert "大变阵 1 次：升级 1 次，刚解锁、凑解锁条件 1 次；回合 4-2 1 次" in D.summary([d], zh)
+    assert "大变阵 1 次：升级 1 次，刚解锁、凑解锁条件 1 次；回合 4-2 1 次" in S.summary([d], zh)
 
     log = Log(zh, table)(0, stage="3-1", bar=True, level=6, health=[90, 2]).board(5, "Olaf Taric Nasus Sett Kennen")
     for k in range(3):
@@ -279,7 +312,7 @@ def test_big_changes_are_compared_with_ordinary_rounds(game, zh):
              move("3-3", items=(SWORD,)), move("3-5"), move("4-2", True, 8))
     d = replace(D.digest(game, zh), moves=moves, settled="4-2", first="1-3")
     assert [t.stage for t in d.turns] == ["3-2", "4-2"] and d.landed.stage == "4-2"
-    said = D.summary([d], zh).splitlines()
+    said = S.summary([d], zh).splitlines()
     assert "大变阵 2 次：升级 2 次，刚得到装备 1 次；回合 3-2 1 次、4-2 1 次" in said
     assert "  和没有大变阵的 4 回合比：升级 100% 比 25%，刚选完海克斯 0% 比 0%，刚得到装备 50% 比 50%" in said
     assert "定下来的那回合（1 局）：升级 1 局" in said
@@ -368,7 +401,7 @@ def test_summary_lists_only_what_differs(zh, table, planner):
     games = [build(*(rows, zh, table, end))[0] for rows, end in (
         played(zh, table), played(zh, table, place=6), played(zh, table, final="Ashe Annie Lulu Taric Zac", place=1))]
     digests = [D.digest(g, zh, planner, f"对局 {i}") for i, g in enumerate(games, 1)]
-    said = D.summary(digests, zh, planner)
+    said = S.summary(digests, zh, planner)
     assert said.startswith("3 局，平均第 3.00。定阵点 ") and "最后的阵容：" in said
     assert "古典乐 锤石：2 局，平均第 4.00，4-2 起 2 局，中位 4-2 升 8，一局搜 0 次" in said and "主宰 艾希：1 局，平均第 1.00" in said
     differing = [d for d in digests if any(p.verdict == "other" for p in d.points)]
@@ -377,8 +410,8 @@ def test_summary_lists_only_what_differs(zh, table, planner):
     # 12 个定阵点里，对局 3 的 4-2、5-1 装备只接得上没解锁的锤石，比不了
     listed, ladder = (int(n) for n in re.search(r"选路前 3 条里：(\d+)/10；.*榜单前 3 名：(\d+)/10", said).groups())
     assert listed == sum(p.listed for d in digests for p in d.points) and ladder == 10      # 小份数据里最强的三条就有这两套
-    assert D.summary([], zh) == "还没有认过的局。"
-    assert "还有 1 局没列" in D.summary(digests, zh, planner, most=len(differing) - 1)
+    assert S.summary([], zh) == "还没有认过的局。"
+    assert "还有 1 局没列" in S.summary(digests, zh, planner, most=len(differing) - 1)
 
 
 # ---- 核对拼图 ------------------------------------------------------------------
@@ -478,6 +511,26 @@ def test_summary_only_uses_what_is_already_there(folder, capsys):
     asked.clear()
     assert cli.main([str(place), "--summary"]) == 0
     assert asked == [] and "还有 2 个录像没认过" in capsys.readouterr().out and not (place / "a.html").exists()
+
+
+def test_folders_of_several_players_go_into_one_summary(folder, tmp_path, capsys):
+    """每位选手一个文件夹，读数已经有了：一起汇总，每局前面写上是谁的，照着那个名字也找得到。"""
+    place, _ = folder
+    folders = [tmp_path / name for name in ("选手甲-1220", "选手乙")]
+    assert cli.main([str(place / "a.mp4")]) == 0
+    for k in folders:
+        k.mkdir()
+        (k / "2026-12-20 P01.readings.jsonl").write_bytes((place / "a.readings.jsonl").read_bytes())
+    capsys.readouterr()
+    assert cli.main([*map(str, folders), "--summary", "--out", str(tmp_path / "一起")]) == 0
+    said = capsys.readouterr().out
+    assert "[1/2] 选手甲 2026-12-20 P01：第 1" in said and "[2/2] 选手乙 2026-12-20 P01：第 1" in said
+    assert "2 位选手" in said and "\n  选手甲：1 局，" in said and "\n  选手乙：1 局，" in said
+    rows = json.loads((tmp_path / "一起" / "汇总.json").read_text(encoding="utf-8"))
+    assert [row["player"] for row in rows] == ["选手甲", "选手乙"]
+    assert cli.main([*map(str, folders), "--game", "选手乙 2026-12-20 P01"]) == 0
+    said = capsys.readouterr().out
+    assert "选手乙 2026-12-20 P01：第 1" in said and "选手甲" not in said
 
 
 def test_old_readings_are_used_with_a_hint(folder, capsys):

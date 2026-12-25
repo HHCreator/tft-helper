@@ -7,6 +7,7 @@
     python tools/vod.py 录像.readings.jsonl          # 认过一遍的录像：只重新拼回合、出网页，几秒就好
     python tools/vod.py 放录像的文件夹                 # 一个个认完（认过的不再认），最后出一张汇总；一局切在两个文件里的会接起来
     python tools/vod.py 放录像的文件夹 --summary        # 只汇总认过的
+    python tools/vod.py 选手甲的文件夹 选手乙的文件夹 --summary --out 放一起    # 几位选手一起汇总，每人一行
     python tools/vod.py 放录像的文件夹 --game "P03 第 2 局" --round 4-2     # 汇总里的这一局，这个回合怎么操作的
 
 说明见 docs/VOD-KIT.md。
@@ -43,7 +44,7 @@ from tft_helper.vod.icons import (
     item_order,
 )
 from tft_helper.vod.reader import VERSION, HudReader, Names, Reading, calibrate, look_away_again, scan, stale
-from tft_helper.vod.tape import READINGS, Tape, join, recorded, short_names, stem_of
+from tft_helper.vod.tape import READINGS, Tape, join, recorded, short_names, stem_of, who
 from tft_helper.vod.text import TextReader
 from tft_helper.vod.video import Video, VideoError
 
@@ -298,8 +299,12 @@ def readings_of(session: Session, path: Path, args: argparse.Namespace, quiet: b
 
 
 def names_of(paths: Sequence[Path]) -> dict[Path, str]:
-    """汇总里怎么叫这些录像。"""
-    return dict(zip(paths, short_names([stem_of(path) for path in paths])))
+    """汇总里怎么叫这些录像。几个文件夹一起给的，前面写上是谁的。"""
+    folders: dict[Path, list[Path]] = {}
+    for path in paths:
+        folders.setdefault(path.parent, []).append(path)
+    return {path: name if len(folders) == 1 else f"{who(path)} {name}"
+            for group in folders.values() for path, name in zip(group, short_names([stem_of(path) for path in group]))}
 
 
 def tapes(session: Session, paths: Sequence[Path], args: argparse.Namespace, names: Mapping[Path, str],
@@ -353,7 +358,8 @@ def games_of(session: Session, tape: Tape) -> tuple[list[Any], list[Any]]:
     games = build(tape.readings, snap, TraitTable.from_snapshot(snap), tape.end)
     day = recorded(tape.path)
     old = day if day and day < session.patch_day() else ""
-    return games, [digest(game, snap, session.planner(), name, old) for game, name in zip(games, tape.titles(len(games)))]
+    return games, [replace(digest(game, snap, session.planner(), name, old), player=who(tape.path))
+                   for game, name in zip(games, tape.titles(len(games)))]
 
 
 def write_games(session: Session, tape: Tape, games: Sequence[Any], digests: Sequence[Any], folder: Path) -> list[Path]:
@@ -473,7 +479,7 @@ def stories(session: Session, paths: Sequence[Path], args: argparse.Namespace) -
     called = {word for word in wanted if word not in ("第", "局") and not word.isdigit()}
     ready = [p for p in paths if saved_of(p, args).is_file()] if wanted else paths          # 汇总里有的都认过了
     for tape in tapes(session, ready, args, names_of(paths)):
-        own = set(stem_of(tape.path).split())
+        own = {*stem_of(tape.path).split(), *who(tape.path).split()}
         if called - own:
             continue
         for i, (game, d) in enumerate(zip(*games_of(session, tape)), 1):
@@ -489,6 +495,7 @@ def stories(session: Session, paths: Sequence[Path], args: argparse.Namespace) -
 def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> list[Path]:
     """一个个认，出错的跳过，每局只打一行；最后出一张汇总。随时可以按 Ctrl+C 停下，下次接着认。"""
     from tft_helper.vod import digest as D
+    from tft_helper.vod.summary import summary
 
     snap, found, files = session.snap("zh"), [], []
     failed: list[str] = []
@@ -515,7 +522,7 @@ def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> 
         if not games:
             print(f"{tape.mark} {path.name}：没有认出完整的回合", flush=True)
 
-    report = D.summary(found, snap, session.planner() if found else None)
+    report = summary(found, snap, session.planner() if found else None)
     if failed:
         report += f"\n没认成的 {len(failed)} 个：\n" + "\n".join(f"  {x}" for x in failed)
     if waiting:
@@ -525,7 +532,7 @@ def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> 
     everything = folder / f"{SUMMARY}.txt"
     everything.write_text(report + "\n\n" + "\n\n".join(D.text(d, snap) for d in found) + "\n", encoding="utf-8")
     data = folder / f"{SUMMARY}.json"
-    data.write_text(json.dumps([{"video": file, **D.to_dict(d, snap)} for file, d in zip(files, found)], ensure_ascii=False, indent=1),
+    data.write_text(json.dumps([{"video": file, "player": d.player, **D.to_dict(d, snap)} for file, d in zip(files, found)], ensure_ascii=False, indent=1),
                     encoding="utf-8")
     return [everything, data, *out]
 

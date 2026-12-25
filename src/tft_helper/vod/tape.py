@@ -30,6 +30,13 @@ def recorded(path: Path) -> str:
     return "-".join(found.groups()) if found else ""
 
 
+def who(path: Path) -> str:
+    """谁的录像：放录像的文件夹叫什么，最后带着日期的（“某某-1220”）去掉日期。"""
+    name = path.resolve().parent.name
+    short = re.sub(r"[ _-]+(?:20\d\d[._-]?)?[01]\d[._-]?[0-3]\d$", "", name)
+    return short if re.search(r"[^\d ._-]", short) else name         # 文件夹就叫一个日期的，不去
+
+
 def stem_of(path: Path) -> str:
     return path.name[:-len(READINGS)] if path.name.endswith(READINGS) else path.stem
 
@@ -151,7 +158,9 @@ def _edge(readings: Sequence[Reading], end: float, *, first: bool) -> tuple[_Edg
 
 
 def join(a: Tape, b: Tape) -> bool:
-    """b 的开头是 a 结尾没打完的那一局时，把那半局从 b 挪到 a 的后面。"""
+    """b 的开头是 a 结尾没打完的那一局时，把那半局从 b 挪到 a 的后面。不在一个文件夹里的不是同一场。"""
+    if a.path.parent != b.path.parent:
+        return False
     before, _ = _edge(a.readings, a.end, first=False)
     after, stop = _edge(b.readings, b.end, first=True)
     if not before or not after or not before.carries_on(after):
