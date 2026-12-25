@@ -23,8 +23,9 @@ from tft_helper.vod import digest as D
 from tft_helper.vod import hud as H
 from tft_helper.vod import summary as S
 from tft_helper.vod import truth
+from tft_helper.vod.board import BoardGuess
 from tft_helper.vod.detail import _before_roll, story
-from tft_helper.vod.game import Span, build, likely_comp, position, same_line, stage_at
+from tft_helper.vod.game import Round, Span, build, likely_comp, position, same_line, stage_at
 from tft_helper.vod.hud import Hud
 from tft_helper.vod.icons import IconFiles
 from tft_helper.vod.reader import VERSION, Reading
@@ -146,17 +147,28 @@ def test_augment_choices_are_compared_with_the_tier_list(zh, table):
 
 def test_settling_without_a_big_turn_is_written_too(zh, table):
     """一个一个换上来的，没有大变阵：也写明是哪回合定下来的、那时刚发生了什么。"""
-    boards = "Olaf Kennen Sett Nasus Galio Taric", "Olaf Kennen Jhin Mel Nasus Galio Taric", "Thresh Kennen Jhin Mel Nasus Galio KSante"
-    log = Log(zh, table)(0, bar=True, stage="3-1", level=6, gold=30, health=[80, 3]).board(3, boards[0])
-    log(40, stage="3-2", level=7, gold=12).board(45, boards[1]).team(75, boards[1])
+    boards = "Olaf Sett Nasus Taric", "Olaf Jhin Mel Nasus Taric", "Thresh Jhin Mel Nasus Galio"
+    log = Log(zh, table)(0, bar=True, stage="3-1", level=4, gold=30, health=[80, 3]).board(3, boards[0])
+    log(40, stage="3-2", level=5, gold=12).board(45, boards[1]).team(75, boards[1])
     log(80, stage="3-3").board(85, boards[2]).team(114, boards[2])(117, bar=False)(119, result={"place": 4})
     d = D.digest(build(log.rows, zh, table, 120.0)[0], zh)
     assert (d.settled, d.landed.stage, d.turns) == ("3-2", "3-2", ())
-    assert "  3-2 定下来（7 级 12 金 80 血）上 烬、梅尔，下 瑟提｜升 7" in D.text(d, zh) and D.to_dict(d, zh)["landed"] == "升 7"
+    assert "  3-2 定下来（5 级 12 金 80 血）上 烬、梅尔，下 瑟提｜升 5" in D.text(d, zh) and D.to_dict(d, zh)["landed"] == "升 5"
 
     # 一开始录就在走的，不知道是哪回合定下来的
     d = D.digest(build([r for r in log.rows if r.t >= 40], zh, table, 120.0)[0], zh)
     assert d.settled == d.first == "3-2" and "定下来" not in D.text(d, zh)
+
+
+def test_one_odd_round_is_not_a_change_of_mind(zh, table):
+    """从哪回合起一直在走：中间只断一回合不算换过路，断两回合就从后面重新算；场上才两三个人、碰巧有一半的不算。"""
+    mine, other = units("Thresh Jhin Mel Galio KSante Nasus"), units("Olaf Taric Sett Kennen Annie Zac")
+
+    def since(*boards):
+        return D.settled_at([Round(f"{2 + k // 7}-{k % 7 + 1}", 40.0 * k, 40.0 * k + 40, board=b and BoardGuess(tuple(b), {})) for k, b in enumerate(boards)], mine)
+
+    assert since(mine[:1], mine[:3], other, mine[:4], None, mine) == "2-2" and since(mine[:3], other, other, mine) == "2-4"
+    assert since(mine[:2], [*mine[:2], *other[:2]], [*mine[:3], *other[:3]], mine) == "2-3" and since(mine, mine, other) == "" == since(other, None)
 
 
 def test_summary_says_what_is_usual(zh, table, planner):

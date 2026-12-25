@@ -10,7 +10,7 @@ import math
 import re
 from bisect import bisect_right
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import combinations
 from typing import Any, Callable, Collection, Iterable, Sequence
 
@@ -723,10 +723,19 @@ def match_items(picks: Iterable[AugmentPick], readings: Iterable[Reading]) -> No
 
 
 def _panel(value: dict[str, Any], covered: bool) -> TraitPanel:
-    """covered：这份录像的栏底一直被挡住。读到不像话的数（盖在上面的聊天里的），也当成没看到。"""
-    rows, hidden, missing = tuple(TraitCount(t, c, bool(a)) for t, c, a in value["rows"]), int(value["hidden"]), int(value["missing"])
-    unknown = len(rows) + missing >= TRAIT_ROWS and (hidden > MOST_HIDDEN or (covered and not hidden))
-    return TraitPanel(rows, 0 if unknown else hidden, missing, unknown)
+    """covered：这份录像的栏底一直被挡住。读到不像话的数（盖在上面的聊天里的），也当成没看到；第 9 行的数字也常被盖住一半，不当真。"""
+    rows, hidden, missing = _lit([TraitCount(t, c, bool(a)) for t, c, a in value["rows"]]), int(value["hidden"]), int(value["missing"])
+    full = len(rows) + missing >= TRAIT_ROWS
+    if covered and full and not missing:
+        rows[-1] = replace(rows[-1], count=None)
+    unknown = full and (hidden > MOST_HIDDEN or (covered and not hidden))
+    return TraitPanel(tuple(rows), 0 if unknown else hidden, missing, unknown)
+
+
+def _lit(rows: list[TraitCount]) -> list[TraitCount]:
+    """亮着的总排在灰的上面。灰的下面还有亮的，就是有哪几行看错了（最高档的金色会看成灰的）：怎么分界看错的最少就怎么分，看错的那几行不知道是几。"""
+    cut = min(range(len(rows) + 1), key=lambda k: (sum(not r.active for r in rows[:k]) + sum(r.active for r in rows[k:]), -k))
+    return [r if r.active == (k < cut) else TraitCount(r.trait, None, k < cut) for k, r in enumerate(rows)]
 
 
 def _covered(found: Sequence[Span]) -> bool:
@@ -887,9 +896,11 @@ def is_mine(seen: Reading, panel: TraitPanel, table: TraitTable) -> bool:
 
 
 def _spare(found: Sequence[Reading], size: int) -> int | None:
-    """场上 size 个人，伤害统计里看得最全的那一份还差几个没认出来。两个同名的是两行。没看到伤害统计是 None。"""
-    seen = [(sum(bool(unit) for unit, _ in r.value), len(r.value)) for r in found]
-    return min((max(size, rows) - known for known, rows in seen if known), default=None)
+    """场上 size 个人，伤害统计里看得最全的那一份还差几个没认出来。两个同名的是两行。没看到伤害统计是 None。
+
+    不按行数算：有的羁绊自己也打伤害，占一行，头像的位置是羁绊的标志。"""
+    seen = [sum(bool(unit) for unit, _ in r.value) for r in found]
+    return min((max(0, size - known) for known in seen if known), default=None)
 
 
 def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]:

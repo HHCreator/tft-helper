@@ -25,7 +25,8 @@ from tft_helper.vod.truth import Check
 from tft_helper.vod.truth import text as check_text
 
 POINTS = tuple(round_text(start) for start, _ in LOCK.values())    # 3-2、3-5、4-2、5-1
-SETTLED = 0.5                 # 场上一半以上是最后那个阵容的英雄，就算已经在走它
+SETTLED = 0.5                 # 场上一半以上是最后那一套的英雄，而且有 LEAST_SHARED 个，就算已经在走它
+LEAST_SHARED = 3
 MANY_DOUBTS, MANY_UNSURE = 4, 0.3     # 疑点到这么多处、或者棋盘没把握的回合到这么大比例的局，汇总时单独列出来
 FIRST_LEVEL = 5               # 从升 5 开始写：前面的都是自动升的
 LATEST_FIRST = "3-1"          # 从这回合以后才看到的，算只录到半局：定阵点看不全
@@ -319,16 +320,17 @@ def final_comp(game: Game, snap: Snapshot) -> tuple[str, int, tuple[str, ...], i
 
 
 def settled_at(rounds: Sequence[Round], units: Iterable[str]) -> str:
-    """从哪一回合起，场上一直有一半以上是这个阵容的英雄。"""
-    mine, since = set(units), ""
+    """从哪一回合起，场上一直有一半以上是这一套的英雄。中间只断一回合的不算换过路。"""
+    mine, since, slipped = set(units), "", False
     for r in rounds:
-        if r.board and r.board.units:
-            on = r.board.units
-            if len(mine & set(on)) < SETTLED * len(on):
-                since = ""
-            elif not since:
-                since = r.stage
-    return since
+        if r.board and (on := set(r.board.units)):
+            if len(mine & on) >= max(LEAST_SHARED, SETTLED * len(on)):
+                since, slipped = since or r.stage, False
+            elif slipped or not since:
+                since, slipped = "", False
+            else:
+                slipped = True
+    return "" if slipped else since
 
 
 def _carried(game: Game, held: Sequence[Stock], comp: Comp, settled: str, planner: Planner) -> tuple[str, int, int] | None:
@@ -369,7 +371,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
             point = replace(judge(point, advice, comp), locked=locked, sealed=tuple(c.id for c in advice.sealed))
         points.append(point)
     seen = [r.board for r in game.rounds if r.board and r.board.seen]
-    settled = settled_at(rounds, comp.units) if comp else ""
+    settled = settled_at(rounds, {*comp.units, *on_board}) if comp else ""            # 加上他自己最后的棋盘：阵容榜隔几小时更新一次，光看榜上的会跟着变
     return Digest(
         label, game.place, comp_id, hits, len(on_board) if comp else 0, settled, game.rounds[-1].stage,
         game.augments, tuple(points), moves(game, held, snap)[:sum(r.board is not None for r in rounds)], tuple(doubts(game, snap)),

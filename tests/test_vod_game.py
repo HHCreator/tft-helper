@@ -7,11 +7,13 @@ import json
 import pytest
 
 from vod_fake import en, item, table, trait_panel, unit, units, zh  # noqa: F401 — zh / en / table 是 fixture
+from tft_helper.vod.board import TraitCount
 from tft_helper.vod.detail import story
 from tft_helper.vod.game import (
     AugmentPick,
     ShopEvent,
     Span,
+    _panel,
     _panels,
     _spare,
     build,
@@ -612,6 +614,35 @@ def test_a_chat_box_over_the_bottom_of_the_traits(zh, table):
     assert [set(r.board.units) for r in chat.rounds] == [set(units(b)) for b in boards] and all(r.board.agrees for r in chat.rounds)
     clear = game(lambda k, n: 0 if k == 3 else 97 if k == 5 else n)
     assert [r.panel.covered for r in clear.rounds] == [k == 5 for k in range(7)] and [bool(r.panel.hidden) for r in clear.rounds] == [k not in (3, 5) for k in range(7)]
+
+
+def test_a_golden_row_read_as_grey(zh, table):
+    """亮着的总排在灰的上面：灰的下面还有亮的，就是最高档的金色看成了灰的，数字也没读准；混进灰的里面一行亮的，是那一行看错了。"""
+    board = "Thresh Jhin Mel Galio KSante Nasus"
+    rows = [[r.trait, r.count, r.active] for r in trait_panel(units(board), zh, table).rows]
+    lit = sum(active for *_, active in rows)
+    assert 2 <= lit <= len(rows) - 3
+
+    def panel(k, count, active, hidden=0, covered=False):
+        wrong = [list(row) for row in rows]
+        wrong[k][1:] = count, active
+        return _panel({"rows": wrong, "hidden": hidden, "missing": 0}, covered)
+
+    top = panel(0, 1, False)
+    assert (top.rows[0].active, top.rows[0].count) == (True, None) and [r.active for r in top.rows] == [k < lit for k in range(len(rows))]
+    low = panel(len(rows) - 1, 5, True)
+    assert (low.rows[-1].active, low.rows[-1].count) == (False, None) and low.rows[:-1] == tuple(TraitCount(*row) for row in rows[:-1])
+    nine = {"rows": [*rows, *([f"T{k}", 1, False] for k in range(9 - len(rows)))][:9], "hidden": 0, "missing": 0}
+    assert _panel(nine, True).rows[-1].count is None and _panel(nine, True).covered and _panel(nine, False).rows[-1].count == 1      # 聊天也盖住第 9 行一半
+
+
+def test_a_trait_with_its_own_row_in_the_damage_stats(zh, table):
+    """伤害统计 7 行、场上 6 个人：没认出来的那一行是羁绊自己打的伤害，不是还有一个没看到的英雄。"""
+    board = "Thresh Jhin Mel Galio KSante Nasus"
+    log = Log(zh, table)(0, stage="4-1", bar=True, level=6).board(5, board).team(37, "Thresh Jhin ? Mel Galio KSante Nasus")
+    (game,) = build(log(40, stage="4-2").rows, zh, table, 60.0)
+    assert set(game.rounds[0].board.units) == set(units(board)) and game.rounds[0].board.agrees
+    assert _spare([r for r in log.rows if r.kind == "team"], 6) == 0 and _spare([r for r in log.rows if r.kind == "team"], 8) == 2
 
 
 def test_nobody_is_added_when_everyone_was_seen(zh, table):
