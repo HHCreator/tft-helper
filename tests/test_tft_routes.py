@@ -241,18 +241,19 @@ def run(fake, details, tmp_path, monkeypatch, capsys):
     return call
 
 
-def test_command_line_routes(run):
-    code, out, _ = run("无尽", "--have", "德莱文=7", "--rival", "德莱文=0", "--round", "3-5")
+def test_command_line_old_routes(run):
+    """原来的选路留着对照。"""
+    code, out, _ = run("无尽", "--have", "德莱文=7", "--rival", "德莱文=0", "--round", "3-5", "--old")
     assert code == 0 and "锁 花式射手 德莱文" in out and "德莱文 7/0→" in out
     assert "｜锤石 要先解锁，得攒几回合：敌人因【古典乐】" in out and "烬 要先解锁" not in out           # 没解锁就搜不到，锁之前要看一眼
-    code, out, _ = run("无尽之刃", "--json", "--top", "1")
+    code, out, _ = run("无尽之刃", "--json", "--top", "1", "--old")
     assert code == 0 and '"picked": true' in out
-    code, out, _ = run("暴风大剑", "拳套")
+    code, out, _ = run("暴风大剑", "拳套", "--old")
     assert code == 0 and "无尽之刃 合适 " in out
 
 
 def test_command_line_follows_the_board(run):
-    """写了场上有谁、选了什么海克斯就用新选路：打工的人指着哪条路，装备只加分。二阶段手里的纹章把它那条提到最前。"""
+    """打工的人指着哪条路，装备只加分。二阶段手里的纹章把它那条提到最前。"""
     early = ["--on", "卡特琳娜", "内瑟斯", "烈娜塔", "莎弥拉", "奎桑提"]
     code, out, _ = run("无尽", *early, "--round", "2-5")
     assert code == 0 and "先照 古典乐 锤石 走，3-5 起认真搭架子。" in out and "，过渡 +" in out and "，手里 2 个留到最后（奎桑提、内瑟斯），" in out
@@ -262,6 +263,8 @@ def test_command_line_follows_the_board(run):
     assert second["name"] == "古典乐 锤石" and second["score"] > first["score"]
     code, out, _ = run("--on", "艾希", "--rival", "艾希=6", "--round", "2-2", "--have", "艾希=3")
     assert code == 0 and "可是有人抢，预计只有第 " in out
+    code, out, _ = run("--have", "德莱文=7", "--round", "3-5")
+    assert code == 0 and "照 花式射手 德莱文 搭" in out and "这个等级常上 " in out
 
 
 def test_command_line_reference_tables(run):
@@ -286,7 +289,7 @@ def test_other_site_being_down_is_only_a_note(run, monkeypatch):
 
     monkeypatch.setattr(routes_load, "place_gaps", down)
     code, out, err = run("无尽")
-    assert code == 0 and "没和 tactics.tools 核对" in err and "花式射手 德莱文" in out
+    assert code == 0 and "没和 tactics.tools 核对" in err and "→ " in out
 
 
 def test_command_line_needs_no_gui_and_the_public_part_no_dev_code():
@@ -341,7 +344,12 @@ def test_the_public_window_has_four_pages(qapp):
     window.close()
 
 
-def test_page_follows_the_items_page(qapp, window, snap, name):
+def unit(names: str) -> list[str]:
+    return [f"DA_{n}19" for n in names.split()]
+
+
+def test_page_follows_the_hand(qapp, window, snap, name):
+    """点了手里有谁、装备，就照新选路排；点的时候格子不挪位置。"""
     page = window.dev.routes
     assert [b.text() for b in window.tab_buttons][-1] == "选路"
     window.show()
@@ -349,22 +357,75 @@ def test_page_follows_the_items_page(qapp, window, snap, name):
     assert "还没下载好" in page.text()
     window.store.loaded.emit(snap)
     wait_for(qapp, lambda: page.planner is not None)
-    assert "先写上手里的装备" in page.text() and not page.cards
-    window.items_page.set_counts({}, {name["无尽之刃"]: 1})
-    assert {c.key for c in page.cards} == {THRESH, ASHE, DRAVEN}
-    assert "追到的概率" in page.text() and "锤石 要先解锁，得攒几回合：敌人因【古典乐】" in page.text()
-    # 点张数和同行：格子不挪位置，路重新排
+    assert "先写上手里有谁" in page.text() and not page.cards and page.crowd_box.isHidden()
+    order = [t.unit_id for t in page.tiles]
+    early = unit("Katarina Nasus RenataGlasc Samira KSante")
+    for u in early[:4]:
+        page._step_copies(u, 1)
+    assert [t.unit_id for t in page.tiles] == order and page.hand().copies == dict.fromkeys(early[:4], 1)
+    assert early[4] not in order                                                    # 这个等级不常见的，按“全部英雄”才有；点过的一直列着
+    page.everything.click()
+    assert len(page.tiles) > len(order)
+    page._step_copies(early[4], 1)
+    page.everything.click()
+    assert {t.unit_id for t in page.tiles} == {*order, early[4]}
+    assert page.advice.pick.comp.id == THRESH and "先照它走，3-5 起认真搭" in page.cards[0].label.text() and "备选" in page.cards[1].label.text()
+    assert "手里 2 个留到最后（奎桑提、内瑟斯）" in page.text() and "追到的概率" in page.text() and "锤石 要先解锁，得攒几回合：敌人因【古典乐】" in page.text()
+    assert set(page.cards[0].fillers) & set(early) and "4 级常上" in page.text()
     page.rounds.button(2).click()
-    draven = name["德莱文"]
-    order = [t.key.unit for t in page.tiles]
-    for _ in range(6):
-        page._step_copies(draven, 1)
-    page._step_rivals(draven, -1)
-    assert [t.key.unit for t in page.tiles] == order
-    assert page.hand().copies == {draven: 6} and page.hand().rivals == {draven: 0} and page.now == (3, 5)
-    assert page.advice.lock.comp.id == DRAVEN and "现在锁" in page.cards[0].label.text()
+    assert page.now == (3, 5) and "照它搭" in page.cards[0].label.text() and "6 级常上" in page.text()
+    window.items_page.set_counts({}, {name["无尽之刃"]: 1})
+    assert [i for i, _ in page.advice.pick.items] == [name["无尽之刃"]]
+    assert next(t for t in page.tiles if t.unit_id == early[0]).copies == 1
+    page._step_copies(early[0], -1)
+    assert early[0] not in page.hand().copies
     page.clear.click()
-    assert page.hand().copies is None and page.hand().rivals == {}
+    assert page.hand().copies is None and page.hand().rivals == {} and page.cards          # 装备在“装备”页清
+
+
+def test_page_counts_rivals(qapp, window, snap):
+    """几家在抢：点最下面那一排。"""
+    page = window.dev.routes
+    window.store.loaded.emit(snap)
+    window.show()
+    window.show_tab(4)
+    wait_for(qapp, lambda: page.planner is not None)
+    page._step_copies("DA_Ashe19", 1)
+    crowd = lambda: next(b for b in page.crowds if b.unit == "DA_Ashe19")  # noqa: E731
+    assert crowd().text().startswith("艾希 约 ") and not crowd().isChecked()
+    for _ in range(6):
+        crowd().stepped.emit("DA_Ashe19", 1)
+    assert crowd().text() == "艾希 6 家" and page.hand().rivals == {"DA_Ashe19": 6} and "同行让它差" in page.text()
+
+
+def test_page_takes_the_chosen_augments(qapp, window, snap):
+    """局内刚认出来的三张列成按钮，点选了的那张；也能搜名字。二阶段的指路海克斯把它那条提到最前。"""
+    from tft_helper.vision.screen import Rect
+    from tft_helper.vision.watcher import AugmentView, SeenCard
+
+    page, picker = window.dev.routes, window.dev.routes.picker
+    window.store.loaded.emit(snap)
+    window.show()
+    window.show_tab(4)
+    wait_for(qapp, lambda: page.planner is not None)
+    three = list(snap.augments.values())[:3]
+    box = Rect(0, 0, 10, 10)
+    window.set_live(AugmentView(Rect(0, 0, 1920, 1080), tuple(SeenCard(a, box, 1.0, a.name) for a in three)))
+    window.set_live(AugmentView())                                                    # 选完卡片就收起来了，按钮还留着
+    assert [b.text() for b in picker.buttons] == [f"+ {a.name}" for a in three]
+    picker.buttons[1].click()
+    assert page.hand().augments == {three[1].id} and [b.text() for b in picker.buttons] == [f"{three[1].name} ×"]
+    picker.search.setText(three[2].name)
+    next(b for b in picker.buttons if b.text() == f"+ {three[2].name}").click()
+    assert picker.picked == [three[1].id, three[2].id] and not picker.search.text()
+    picker.buttons[0].click()
+    assert picker.picked == [three[2].id]
+    pointer = next(a for a, toward in page._points.items() if a in snap.augments and set(toward) & set(snap.comp(QIYANA).name_ids))
+    picker.picked = [pointer]
+    page.refresh()
+    assert page.hand().led and page.cards[0].key == QIYANA and "海克斯、纹章指着它" in page.cards[0].why.text()
+    page.clear.click()
+    assert not picker.picked and not picker.buttons and picker.box.isHidden()
 
 
 def test_page_buttons_lead_to_the_other_pages(qapp, window, snap, name):
@@ -396,6 +457,23 @@ def test_page_says_why_it_failed_and_can_retry(qapp, window, snap, planner):
     page._load = works
     page.retry.click()
     wait_for(qapp, lambda: page.planner is planner)
+
+
+def test_mouse_buttons_add_and_remove(qapp, snap):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from tft_helper.dev.routes_page import HandTile, RivalButton
+    from tft_helper.ui.icons import IconCache
+
+    for widget in (HandTile(IconCache(), snap, "DA_Ashe19"), RivalButton("艾希", "DA_Ashe19", None, 1.2)):
+        got = []
+        widget.stepped.connect(lambda unit, delta, got=got: got.append((unit, delta)))
+        widget.show()
+        for button, spot in ((Qt.MouseButton.LeftButton, QPoint(5, 5)), (Qt.MouseButton.RightButton, QPoint(5, 5)), (Qt.MouseButton.LeftButton, QPoint(-9, 5))):
+            QTest.mouseClick(widget, button, pos=spot)
+        assert got == [("DA_Ashe19", 1), ("DA_Ashe19", -1)]                                # 按下以后拖出去再松开的不算
+        widget.close()
 
 
 def test_clicking_steps_through_unset():

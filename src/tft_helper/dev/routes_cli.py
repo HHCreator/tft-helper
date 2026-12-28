@@ -1,7 +1,8 @@
 """“选路”的命令行：tools/mtft.py route（开发者功能，公开版的 exe 里没有）。
 
+    python tools/mtft.py route 无尽 --on 内瑟斯 卡特琳娜 莎弥拉 --aug 化痛苦为激情 --round 2-5     # 手里的东西最指着哪几条路
     python tools/mtft.py route 羊刀 无尽 --have 德莱文=3 卡莎=3 --rival 德莱文=1 --round 3-5
-    python tools/mtft.py route 无尽 --on 内瑟斯 卡特琳娜 莎弥拉 --aug 化痛苦为激情 --round 2-5     # 新选路：看场上有谁、选了什么海克斯
+    python tools/mtft.py route 羊刀 无尽 --old   # 原来的选路：先按装备筛，再按预计名次排，留着对照
     python tools/mtft.py route --cards          # 每个强阵容一张路线卡：先合什么、起步几张、走不成换谁
     python tools/mtft.py route --odds           # 追到的概率表
     python tools/mtft.py route --check          # 算出来的和 MetaTFT 实测对一遍，换版本先跑它
@@ -17,7 +18,7 @@ from statistics import correlation, mean
 
 from tft_helper.advisor import unlock_text
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.follow import FACTORS, OPEN, follow, headline, held, pointers
+from tft_helper.dev.follow import FACTORS, OPEN, fillers, follow, headline, held, pointed, pointers
 from tft_helper.dev.routes import (
     COPIES,
     DOUBT,
@@ -86,12 +87,11 @@ def parse_hand(planner: Planner, items: Iterable[str], have: Iterable[str] | Non
         when = parse_round(now)
     except ValueError:
         raise NameProblem(f"“{now}”要写成 阶段-回合，比如 3-5") from None
-    points, picked = pointers(snap), [find(snap, snap.augments, text) for text in augments]
-    early = [*picked, *built] if when < (3, 2) else picked[:1]                 # 二阶段就有的：第一个海克斯；还没到 3-2 时，手里的纹章也是
+    picked = [find(snap, snap.augments, text) for text in augments]
+    toward, led = pointed(pointers(snap), picked, built, when)
     return Hand(
         built, parts, None if have is None else counts(have), counts(rivals), when,
-        on=frozenset(find(snap, fielded, text) for text in on), augments=frozenset(picked),
-        toward=frozenset(t for x in (*picked, *built) for t in points.get(x, ())), led=frozenset(t for x in early for t in points.get(x, ())),
+        on=frozenset(find(snap, fielded, text) for text in on), augments=frozenset(picked), toward=toward, led=led,
     )
 
 
@@ -110,17 +110,16 @@ def cmd_route(kit: Kit, a: argparse.Namespace) -> int:
     if a.cards:
         print(kit.header() + "\n" + cards_text(planner))
         return 0
-    if not a.items and not a.on and not a.aug:
-        print("写上手里的装备，如 route 羊刀 无尽；加上 --on 场上有谁、--aug 选了的海克斯就用新选路；或者用 --cards、--odds、--check", file=sys.stderr)
+    if not a.items and not a.on and not a.aug and not a.have:
+        print("写上手里的装备，如 route 羊刀 无尽；加上 --on 场上有谁、--have 手里几张、--aug 选了的海克斯排得更准；或者用 --cards、--odds、--check", file=sys.stderr)
         return 1
     try:
         hand = parse_hand(planner, a.items, a.have, a.rival or (), a.round, a.on or (), a.aug or ())
     except NameProblem as exc:
         print(exc, file=sys.stderr)
         return 1
-    newer = bool(a.on or a.aug)
-    advice = follow(planner, hand) if newer else planner.advise(hand, a.top)
-    words = headline(advice) if newer else planner.headline(advice, hand)
+    advice = planner.advise(hand, a.top) if a.old else follow(planner, hand)
+    words = planner.headline(advice, hand) if a.old else headline(advice)
     if a.json:
         emit_json({
             "headline": words,
@@ -132,12 +131,12 @@ def cmd_route(kit: Kit, a: argparse.Namespace) -> int:
     print(f"{a.round}：{words}")
     if advice.doubted:
         print(f"没列 {'、'.join(c.name for c in advice.doubted)}：tactics.tools 的平均名次比 MetaTFT 差 {DOUBT} 以上，两家对不上")
-    if advice.routes and newer:
-        print("手里的东西最指着的在前（新选路，还在拿录像打分）；关键牌写的是 几张/别人拿走几张→从现在搜起追到的概率：")
-    elif advice.routes:
+    if advice.routes and a.old:
         print(f"预计名次只用来排先后，差 {TIE} 名以内当一样强；关键牌写的是 几张/别人拿走几张→追到的概率：")
+    elif advice.routes:
+        print("手里的东西最指着的在前；关键牌写的是 几张/别人拿走几张→从现在搜起追到的概率：")
     for route in advice.routes:
-        print(follow_line(planner, hand, route, picked=route is advice.pick) if newer else route_line(planner, route, picked=route is advice.pick))
+        print(route_line(planner, route, picked=route is advice.pick) if a.old else follow_line(planner, hand, route, picked=route is advice.pick))
     return 0
 
 
@@ -149,15 +148,16 @@ def _keys(planner: Planner, r: Route) -> str:
 
 
 def follow_line(planner: Planner, hand: Hand, r: Route, *, picked: bool) -> str:
-    """新选路的一条：手里的什么指着它。"""
+    """一条路：手里的什么指着它，这个等级先上谁过渡。"""
     name, clue = planner.snap.name, dict(zip(FACTORS, r.clues))
     stay = [name(u) for u in r.comp.units if u in held(hand)]
     why = [f"过渡 {clue['过渡']:+.1f}"] if held(hand) else []
     why += [f"手里 {len(stay)} 个留到最后（{'、'.join(stay)}）"] if stay else []
     why += ["装备 " + "、".join(name(i) for i, _ in r.items)] if r.items else []
     why += [f"海克斯、纹章指着它 {clue['海克斯和纹章']:.0f} 样"] if clue["海克斯和纹章"] else []
+    team = "、".join(name(u) for u in fillers(planner, hand, r.comp))
     return (f"{'→' if picked else ' '} {r.score:.1f} 分 {r.comp.name}（{round_text(OPEN[r.level][0])} 起{'，到了' if r.ready else ''}）平时 {r.comp.avg:.2f}，"
-            f"同行 {r.crowd:+.2f}，{'，'.join(why) or '没什么指着它'} | {_keys(planner, r)}")
+            f"同行 {r.crowd:+.2f}，{'，'.join(why) or '没什么指着它'}；这个等级常上 {team} | {_keys(planner, r)}")
 
 
 def route_line(planner: Planner, r: Route, *, picked: bool) -> str:

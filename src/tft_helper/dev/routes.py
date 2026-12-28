@@ -1,6 +1,7 @@
-"""选路：先按装备留几条路，到了定阵的回合条件够才锁，不够就换（开发者功能，公开版没有）。
+"""每条路的数据、追到的概率、预计名次，和原来的选路 Planner.advise（开发者功能，公开版没有）。
 
-思路来自一个讲定阵的视频，用 MetaTFT 的数据核对过，说明见 docs/ROUTES.md。这里是算法，不联网、不碰界面
+现在用的选路在 follow.py，也用这里的数。原来的留着对照（命令行加 --old）：先按装备留几条路，到了定阵的回合条件够才锁，不够就换；
+思路来自一个讲定阵的视频，用 MetaTFT 的数据核对过，说明见 docs/ROUTES.md。不联网、不碰界面
 （取数在 routes_load.py，界面在 routes_page.py，命令行在 routes_cli.py）：
 
 1. 接得上手里装备的阵容各是一条路。强度只看一眼：平均名次差 TIE 以内当一样强。
@@ -173,7 +174,7 @@ class Hand:
     rivals: Mapping[str, float] = field(default_factory=dict)    # 英雄 → 另外几家在用；没写的按平时几家算
     now: Round = (3, 2)
     sealed: frozenset[str] = frozenset()                         # 知道还没解锁的英雄；看录像时填，小窗和命令行只提醒要解锁
-    # 下面这些只有新选路（follow.py）看
+    # 下面这些只有 follow.py 看
     on: frozenset[str] = frozenset()                             # 场上有谁
     augments: frozenset[str] = frozenset()                       # 选了哪些海克斯
     toward: frozenset[str] = frozenset()                         # 拿到的海克斯、纹章指着的羁绊和英雄
@@ -207,8 +208,8 @@ class Route:
     fit: float                               # 它们顶得上这个阵容最想要的同样几件的几成
     keys: tuple[KeyState, ...]
     ready: bool                              # 到定阵的回合了
-    score: float = 0.0                       # 新选路（follow.py）打的分
-    clues: tuple[float, ...] = ()            # 新选路看的每样东西（follow.FACTORS）各是多少
+    score: float = 0.0                       # follow.py 打的分
+    clues: tuple[float, ...] = ()            # follow.py 看的每样东西（follow.FACTORS）各是多少
 
     @property
     def use(self) -> float:
@@ -223,7 +224,7 @@ class Route:
 
 @dataclass(frozen=True)
 class Advice:
-    routes: tuple[Route, ...]        # 预计名次好的在前；新选路的是手里的东西最指着它的在前
+    routes: tuple[Route, ...]        # 手里的东西最指着它的在前；原来的选路是预计名次好的在前
     pick: Route | None               # 现在最该走的那条
     doubted: tuple[Comp, ...]        # 接得上、但两家网站的数据对不上，所以没列
     sealed: tuple[Comp, ...] = ()    # 接得上、定阵的回合也到了，但主要英雄还没解锁，来不及了，所以没列
