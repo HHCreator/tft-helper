@@ -123,6 +123,7 @@ def test_selling_covers_the_shop(film):
     before = marks(film.play(2, *cards))
     covered = film.play(2, *cards, selling=True)
     assert not covered.shown and not covered.cards and covered.collab == (SETT.unit,)
+    assert covered.next_poll == S.POLL_S < film.play(1, *cards, away=True).next_poll      # 盖住只是一会儿，接着快快地看
     assert marks(film.play(0.2, *cards)) == before                   # 放开手马上就回来
 
 

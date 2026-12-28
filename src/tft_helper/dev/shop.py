@@ -269,15 +269,11 @@ class ShopView:
     note: str = ""
     shown: bool = False                   # 看得见购买框
     unknown: int = 0                      # 有几张牌没认出来
+    next_poll: float = field(default=AWAY_POLL_S, compare=False)      # 隔几秒再看下一眼
 
     @property
     def marked(self) -> tuple[ShopCard, ...]:
         return tuple(c for c in self.cards if c.collab or c.owned)
-
-    @property
-    def next_poll(self) -> float:
-        """隔几秒再看下一眼。"""
-        return POLL_S if self.shown else HIDDEN_POLL_S if self.game else AWAY_POLL_S
 
 
 # ---- 一直看着 ------------------------------------------------------------------
@@ -355,7 +351,7 @@ class ShopWatcher:
             elif now - self._gone_at >= RELEASE_S:
                 self._release()
                 self._new_game()
-            return self._away(None, NOTE_NO_WINDOW)
+            return self._away(None, NOTE_NO_WINDOW, AWAY_POLL_S)
         self._gone_at = None
         game = window.rect
         if window.client != CLIENT_TFT:
@@ -379,14 +375,14 @@ class ShopWatcher:
         except NoPicture as exc:
             return self._away(game, f"截图失败：{exc}")
         if not self._look(shot, now, index, engine):
-            return self._away(game, NOTE_HIDDEN)
+            return self._away(game, NOTE_HIDDEN, POLL_S)             # 一会儿就好：翻完牌、放开手
         self._seen_at = self._shop_at = now
         unknown = sum(card is not None and not card.unit for card in self._cards)
-        return ShopView(game, tuple(self._shown(game, shot, index)), tuple(self._game.collab), NOTE_SHOP, True, unknown)
+        return ShopView(game, tuple(self._shown(game, shot, index)), tuple(self._game.collab), NOTE_SHOP, True, unknown, POLL_S)
 
-    def _away(self, game: Rect | None, note: str) -> ShopView:
+    def _away(self, game: Rect | None, note: str, next_poll: float = HIDDEN_POLL_S) -> ShopView:
         self._seen_at = None
-        return ShopView(game, (), tuple(self._game.collab), note)
+        return ShopView(game, (), tuple(self._game.collab), note, next_poll=next_poll)
 
     def _shown(self, game: Rect, shot: Shot, index: ShopIndex) -> Iterator[ShopCard]:
         for slot, card in enumerate(self._cards):
