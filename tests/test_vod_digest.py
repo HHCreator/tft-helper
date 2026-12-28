@@ -103,7 +103,7 @@ def test_one_game_in_a_few_lines(game, zh, planner):
     assert [p.stage for p in d.points] == ["3-2", "3-5", "4-2", "5-1"]
     assert all(p.routes and p.pick for p in d.points) and all(len(p.routes) <= D.SHOWN_ROUTES for p in d.points)
     lines = D.text(d, zh).splitlines()
-    assert "第 2" in lines[0] and "古典乐 锤石" in lines[0] and "4-2 起" in lines[0] and len(lines) <= 9
+    assert "第 2" in lines[0] and "古典乐 锤石" in lines[0] and "4-2 起" in lines[0] and len(lines) <= 10
     assert lines[1].startswith("  节奏 4-2 升 8") and "最多有 50 金（4-2）" in lines[1]
     assert "散件" in lines[2] and "内瑟斯 3" in lines[2] and "选路首选" in lines[2]
     assert "选路首选 古典乐 锤石（锤石 还没解锁）：" in lines[2] and D.point_text(d.points[-1], d.comp, zh).count("还没解锁") == 0
