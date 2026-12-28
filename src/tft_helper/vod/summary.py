@@ -18,6 +18,7 @@ from tft_helper.vod.choice import SHOWN_ROUTES, Lead, said, study
 from tft_helper.vod.digest import EARLY, PICKS, POINTS, Digest, hand_text
 from tft_helper.vod.game import position, stage_at, stage_key
 from tft_helper.vod.nudge import SORTS, followed, sorts
+from tft_helper.vod.prep import prepared
 from tft_helper.vod.truth import total
 
 TIERS = "SABCD"               # 海克斯、装备的档位，从高到低
@@ -70,7 +71,7 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
             lines.append(f"  还有 {len(other) - most} 局没列")
 
     lines += _players(digests, snap) + _usual(digests) + _spent(digests) + _health(digests)
-    lines += _timing(digests, snap, planner) + _framed(digests, snap) + _carried(digests, snap) + _leads(digests) + _guessed(digests) + followed(digests, snap) + _worn(digests)
+    lines += _timing(digests, snap, planner) + _framed(digests, snap) + _carried(digests, snap) + _leads(digests) + _guessed(digests) + prepared(digests, snap) + followed(digests, snap) + _worn(digests)
     groups: dict[str, list[Digest]] = {}
     for d in digests:
         groups.setdefault(d.comp, []).append(d)
@@ -223,7 +224,7 @@ def _carried(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
 
 
 def _framed(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
-    """主 C 几费、哪回合定下来，最后各平均第几：四费的早早搭好架子，是不是真的比到了 4-1 才换好。"""
+    """主 C 几费、哪回合定下来，最后各平均第几：早早搭好架子，是不是真的比到了 4-1 才换好。"""
     seen: dict[int, dict[str, list[int]]] = {}
     for d in digests:
         if d.settled and d.carry and d.place:
@@ -269,7 +270,7 @@ def _guessed(digests: Sequence[Digest]) -> list[str]:
         return []
     old, new = [p.listed for p in asked], [bool(p.guided) for p in asked]
     return [f"他最后走的那条，早早就排得进前 {SHOWN_ROUTES} 吗（定下来以前；合起来的那个每次拿别的选手学、猜这一位；"
-            "新选路是照 2026-12-25 以前认的 57 局定的，只有拿以后的录像比才算数）：", *out,
+            "新选路是照 2026-12-25 以前认的录像定的，只有拿以后的比才算数）：", *out,
             f"  这几个点一共问了 {len(asked)} 次：选路 {mean(old):.0%}，新选路 {mean(new):.0%}；"
             f"只有新选路排进去的 {sum(b and not a for a, b in zip(old, new))} 次，只有选路排进去的 {sum(a and not b for a, b in zip(old, new))} 次"]
 

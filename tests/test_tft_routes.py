@@ -96,7 +96,7 @@ def test_only_comps_that_use_the_items_are_routes(planner, name):
 
 
 def test_more_items_do_not_close_every_route(planner, name):
-    """高手 4-2 手里常有八九件：后几件本来就只有三四成的人出，纹章和神器哪个阵容都出得少，不能因为这些就说哪条路都接不上。"""
+    """4-2 手里常有八九件：后几件本来就只有三四成的人出，纹章和神器哪个阵容都出得少，不能因为这些就说哪条路都接不上。"""
     many = ("无尽之刃", "最后的轻语", "死亡之刃", "朔极之矛", "蓝霸符", "窃贼手套")
     rare = {i.id: 1 for i in planner.snap.items.values() if i.kind in ("emblem", "artifact")}
     assert len(rare) >= 3

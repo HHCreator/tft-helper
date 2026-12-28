@@ -19,12 +19,13 @@ import numpy as np
 
 from tft_helper.data.models import Comp
 from tft_helper.dev import follow
-from tft_helper.dev.routes import Hand, Planner
+from tft_helper.dev.routes import Hand, Planner, Round
 
 SHOWN_ROUTES = 3              # 前几条里有它就算猜中；和选路列几条一样
 EVEN = 0.1                    # 装备用得上几件、关键牌凑齐几成，差这么点的算一样
 FACTORS = (*follow.FACTORS, "平时名次", "热门")
 ALONE = tuple(name for name in FACTORS if name != "解锁了")     # 能单独拿来猜的：解锁了的一大堆，单看它猜不出来
+TOGETHER = "合起来"             # 照新选路的分量加起来
 RIDGE = 1.0                   # 局数不多，分量往 0 收一点，免得把凑巧当规律
 MIN_GAMES = 10                # 至少这么多局才学分量
 
@@ -70,6 +71,18 @@ def leads(found: Choice | None) -> tuple[Lead, ...]:
         hits = [_hit(*place) for place in places]
         out.append(Lead(name, places[0][0] + 1, places[0][1], round(hits[0], 3), round(mean(hits), 3)))
     return tuple(out)
+
+
+def pointing(found: Choice | None, now: Round) -> tuple[str, ...]:
+    """这时单看哪几样，他最后走的那条多半排得进前几条；照新选路的分量加起来也排得进的，最后写上 TOGETHER。"""
+    if found is None:
+        return ()
+    weights = next(w for since, w in reversed(follow.WEIGHTS) if now >= since)
+    names, rows = follow.FACTORS, [row[:len(follow.FACTORS)] for row in found.rows]
+    seen = {name: (scores, EVEN if k < 2 else 1e-9) for k, (name, scores) in enumerate(zip(names, zip(*rows))) if name in ALONE}
+    seen[TOGETHER] = [sum(weights.get(name, 0.0) * x for name, x in zip(names, row)) for row in rows], 1e-9
+    return tuple(name for name, (scores, even) in seen.items()
+                 if max(scores) - min(scores) > even and _hit(*_place(scores, scores[0], even)) >= 0.5)      # 条条一样的看不出方向
 
 
 def _place(scores: Iterable[float], mine: float, even: float = EVEN) -> tuple[int, int]:

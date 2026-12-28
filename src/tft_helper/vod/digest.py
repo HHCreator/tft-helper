@@ -18,15 +18,16 @@ from tft_helper.data.models import Comp, Unit
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.follow import follow, same_line
 from tft_helper.dev.routes import LOCK, TIE, Advice, Hand, Planner, round_text, strong_comps
-from tft_helper.vod.choice import SHOWN_ROUTES, Choice, Lead, choice, leads
+from tft_helper.vod.choice import SHOWN_ROUTES, Choice, Lead, choice, leads, pointing
 from tft_helper.vod.game import MIN_TURN, Game, Round, carousel, likely_comp, position, stage_key
 from tft_helper.vod.nudge import Nudge, fields, nudge_text, nudges, used_from
+from tft_helper.vod.prep import Prep, arrivals, came, pieces_text, prepare, windfalls
 from tft_helper.vod.stock import Stock, stocks
 from tft_helper.vod.truth import Check
 from tft_helper.vod.truth import text as check_text
 
 POINTS = tuple(round_text(start) for start, _ in LOCK.values())    # 3-2、3-5、4-2、5-1
-EARLY = ("2-2", "2-5")        # 追二费的 3-1 以前就定了：二阶段也给选路打两次分，只在汇总里写猜中几成，不列手里有什么
+EARLY = ("2-2", "2-5")        # 有的路二阶段就定了，这时也给选路打两次分：只在汇总里写猜中几成，不列手里有什么
 SETTLED = 0.5                 # 场上一半以上是最后那一套的英雄，而且有 LEAST_SHARED 个，就算已经在走它
 LEAST_SHARED = 3
 MANY_DOUBTS, MANY_UNSURE = 4, 0.3     # 疑点到这么多处、或者棋盘没把握的回合到这么大比例的局，汇总时单独列出来
@@ -163,6 +164,10 @@ class Turn:
     big: bool = True                    # 是不是大变阵
     early: bool = False                 # 上一个棋盘人太少，换得再多也不算大变阵
     stayed: int = 0                     # 留下几个原来的人
+    came: tuple[tuple[str, str, int], ...] = ()      # 新上场的各是怎么到手的、在备战席上放了几回合（当场到手的是 0）
+    windfall: tuple[str, ...] = ()      # 商店刚自动刷出来、买下的四费五费
+    rolled: int = 0                     # 花钱搜了几次
+    gear: tuple[float, float] | None = None          # 换了一条路的：手里的装备，原来那条用得上几件、新的那条用得上几件
 
     @property
     def reasons(self) -> tuple[str, ...]:
@@ -179,10 +184,11 @@ def moves(game: Game, held: Sequence[Stock], snap: Snapshot) -> tuple[Turn, ...]
     used = {u for r in game.rounds for u in (*(e.unit for e in r.bought), *(r.board.units if r.board else ()))}
     # 解锁了但是从来没买的，只是碰巧凑够了条件
     opened = {u: k for u, k in first_seen(game).items() if u in used and u in snap.units and snap.units[u].unlockable}
+    got = arrivals(game, held)
     for k, r in enumerate(game.rounds):
         if r.board is None:
             continue
-        since = game.rounds[last].set_at
+        since, until = game.rounds[last].set_at, min(r.set_at, r.t1)
         before = game.rounds[k - 1].level if k else None
         helpers = ((u, _helpers(snap.units[u], r.entered, snap)) for u, j in opened.items() if k <= j <= k + UNLOCK_SOON and u not in r.entered)
         out.append(Turn(
@@ -194,6 +200,9 @@ def moves(game: Game, held: Sequence[Stock], snap: Snapshot) -> tuple[Turn, ...]
             unlocked=tuple(u for u in r.entered if k - 1 <= opened.get(u, -9) <= k),
             toward=tuple((u, who) for u, who in helpers if who),
             big=r.turn, early=size < MIN_TURN, stayed=len(r.board.units) - len(r.entered),
+            came=tuple((u, *how) for u in r.entered if (how := came(got, u, k, since, until))),
+            windfall=windfalls(got, snap, since, until),
+            rolled=sum(o.kind == "roll" and since < o.t <= until for x in game.rounds[last:k + 1] for o in x.offers),
         ))
         last, like, size = k, r.comp, len(r.board.units)
     return tuple(out)
@@ -287,6 +296,7 @@ class Digest:
     nudges: tuple[Nudge, ...] = ()      # 拿到的指着一个羁绊、英雄的海克斯和纹章
     until: str = ""                     # 最后的阵容是哪回合的棋盘：后面还有棋盘、可是什么阵容都不像时才写，那几回合不算变阵
     early: tuple[Point, ...] = ()       # 二阶段的两个点（EARLY），只拿来给选路打分
+    prep: Prep | None = None            # 最后那套的人什么时候到手、怎么来的，什么时候开始看得出来
 
     @property
     def turns(self) -> tuple[Turn, ...]:
@@ -352,15 +362,14 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
     comp = snap.comp(comp_id) if comp_id else None
     rounds, later = game.rounds[:at + 1], any(r.board for r in game.rounds[at + 1:])       # 赢定以后有人会乱摆着玩：后面的不算变阵
     points, early, held, top, since, before_on = [], [], stocks(game, snap), "", first_seen(game), ()
+    in_hand: list[Hand] = []            # 每回合开始时手里有什么
+    clues: list[tuple[str, ...]] = []
     pointed = nudges(game, held, snap)
     ended = set(on_board) | (set() if later else set(game.final))
     for k, (r, stock) in enumerate(zip(game.rounds, held)):
         before, top = top, next(iter(r.fought), top)         # 选秀那回合不打，看再前一回合的
         on = r.board.units if r.board else ()
         had, before_on = before_on, on or before_on          # 这回合开始时场上还是上回合那些人
-        if r.stage not in (*EARLY, *POINTS):
-            continue
-        point = Point(r.stage, r.level_start, r.gold_start, r.health, stock, r.comp, top=before, kept=(len(ended & set(on)), len(on)))
         # 解锁了就会出现在商店里：到这回合还一次都没见过的，当还没解锁
         sealed = frozenset(u for u, unit in snap.units.items() if unit.unlockable and since.get(u, k + 1) > k)
         by_now = [n for n in pointed if position(n.stage) <= position(r.stage)]
@@ -369,8 +378,13 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
             frozenset(p.picked for p in game.picks if p.kind == "augment" and p.picked and position(p.stage) <= position(r.stage)),
             frozenset(t for n in by_now for t in n.toward), frozenset(t for n in by_now if stage_key(n.stage)[0] <= 2 for t in n.toward),
         )
-        if planner is not None and comp is not None:
-            found = choice(planner, hand, comp)
+        in_hand.append(hand)
+        found = choice(planner, hand, comp) if planner is not None and comp is not None else None
+        clues.append(pointing(found, hand.now))
+        if r.stage not in (*EARLY, *POINTS):
+            continue
+        point = Point(r.stage, r.level_start, r.gold_start, r.health, stock, r.comp, top=before, kept=(len(ended & set(on)), len(on)))
+        if found is not None:
             point = replace(point, choice=found, leads=leads(found))
         if planner is not None and not old:
             advice = planner.advise(hand)
@@ -381,10 +395,14 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
                 point = replace(point, guided=0 if not any(same_line(x.comp, comp) for x in newer.routes) else 1 if same_line(newer.pick.comp, comp) else 2)
         (points if r.stage in POINTS else early).append(point)
     seen = [r.board for r in game.rounds if r.board and r.board.seen]
-    settled = settled_at(rounds, {*comp.units, *on_board}) if comp else ""            # 加上他自己最后的棋盘：阵容榜隔几小时更新一次，光看榜上的会跟着变
+    line = {*comp.units, *on_board} if comp else set()       # 加上他自己最后的棋盘：阵容榜隔几小时更新一次，光看榜上的会跟着变
+    settled = settled_at(rounds, line) if comp else ""
+    turns = moves(game, held, snap)[:sum(r.board is not None for r in rounds)]
+    if planner is not None and not old:
+        turns = _geared(turns, game, held, in_hand, planner, snap)
     return Digest(
         label, game.place, comp_id, hits, len(on_board) if comp else 0, settled, game.rounds[-1].stage,
-        game.augments, tuple(points), moves(game, held, snap)[:sum(r.board is not None for r in rounds)], tuple(doubts(game, snap)),
+        game.augments, tuple(points), turns, tuple(doubts(game, snap)),
         tuple(r.stage for r in game.rounds if _unsure(r)), len(game.rounds), tempo(game),
         (len(seen), sum(b.agrees for b in seen)),
         game.final_board,
@@ -394,7 +412,23 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         tuple(Pick(p.stage, p.last, p.picked or "", p.rerolls, p.kind) for p in game.picks), game.last_rank,
         carry=_carried(game, held, comp, settled, planner) if planner and comp else None,
         fields=fields(rounds, snap), nudges=pointed, until=rounds[-1].stage if later else "", early=tuple(early),
+        prep=prepare(game, held, snap, line, on_board, clues) if comp else None,
     )
+
+
+def _geared(turns: Sequence[Turn], game: Game, held: Sequence[Stock], in_hand: Sequence[Hand], planner: Planner, snap: Snapshot) -> tuple[Turn, ...]:
+    """换了一条路的回合，写上手里的装备（算上这回合得到的）原来那条、新的那条各用得上几件。"""
+    order = {r.stage: k for k, r in enumerate(game.rounds)}
+    out = []
+    for t in turns:
+        pair = [snap.comp(i) if i in planner.stats else None for i in (t.before, t.after)]
+        if None not in pair and not same_line(*pair):
+            k = order[t.stage]
+            stock = held[min(k + 1, len(held) - 1)]
+            hand = replace(in_hand[k], built=Counter(stock.built), parts=Counter(stock.parts))
+            t = replace(t, gear=tuple(round(sum(min(1.0, rate) for _, rate in planner.items(c, hand)), 2) for c in pair))
+        out.append(t)
+    return tuple(out)
 
 
 def _unsure(r: Round) -> bool:
@@ -553,6 +587,8 @@ def text(d: Digest, snap: Snapshot) -> str:
     lines += ["  " + turn_text(t, snap) for t in d.turns]
     if d.landed and not d.landed.big:
         lines.append("  " + turn_text(d.landed, snap, landed=True))
+    if d.prep and d.prep.pieces:
+        lines.append("  最后那套的人 " + pieces_text(d.prep, snap))
     if d.cards:
         lines.append("  关键牌 " + "；".join(card_text(c, snap) for c in d.cards))
     if d.final:
@@ -590,6 +626,7 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
         "landed": why_text(d.landed, snap) if d.landed else "",
         "carry": [snap.name(d.carry[0]), *d.carry[1:]] if d.landed and d.carry else None,
         "calm": [list(t.reasons) for t in d.moves if not t.big and not t.early],
+        "prep": asdict(d.prep) if d.prep else None,
         "picks": [{"stage": p.stage, "kind": p.kind, "cards": [snap.name(a) for a in p.cards],
                    "picked": snap.name(p.picked) if p.picked else "", "rerolls": p.rerolls} for p in d.picks],
         "nudges": [{"stage": n.stage, "kind": n.kind, "source": snap.name(n.source), "toward": [snap.name(i) for i in n.toward],
