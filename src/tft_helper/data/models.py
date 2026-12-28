@@ -85,6 +85,8 @@ class Augment:
     rarity: str = ""     # Silver / Gold / Prismatic
     desc: str = ""
     tier: str = ""       # MetaTFT 海克斯强度榜的档位（S/A/B/C），不在榜上是空
+    kinds: tuple[str, ...] = ()     # 主类：装备、经济、战力、特殊，最主要的在前（见 augtags.py）
+    details: tuple[str, ...] = ()   # 细标注：大量经济、延迟战力、优质装备……
 
     @property
     def rarity_label(self) -> str:
