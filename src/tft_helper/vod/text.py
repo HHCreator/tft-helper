@@ -8,15 +8,12 @@
 from __future__ import annotations
 
 import re
-import unicodedata
-from dataclasses import dataclass
-from difflib import SequenceMatcher
-from typing import Any, Collection, Iterable, Sequence
+from typing import Sequence
 
 import numpy as np
 from PIL import Image
 
-from tft_helper.vision.augments import normalize_name
+from tft_helper.vision.names import NameIndex, NameMatch  # noqa: F401  （别的文件从这里拿）
 from tft_helper.vision.ocr import OcrEngine, OcrLine, create_engine
 
 # 数字的高度（1080p 像素）：太矮的是标点、杂点，太高的是边框
@@ -30,21 +27,15 @@ class TextReader:
 
     def __init__(self, engine: OcrEngine | None = None) -> None:
         self.engine = engine or create_engine()
-        rapid: Any = getattr(self.engine, "_ocr", None)
-        # RapidOCR 1.4.x 叫 text_rec，1.2.x 叫 text_recognizer
-        self._rec = getattr(rapid, "text_rec", None) or getattr(rapid, "text_recognizer", None)
 
     def lines(self, image: np.ndarray) -> list[OcrLine]:
         return self.engine.recognize(Image.fromarray(image))
 
     def texts(self, crops: Sequence[np.ndarray]) -> list[tuple[str, float]]:
-        if not crops:
-            return []
-        if self._rec is None:   # 别的识别引擎：退回“先找再认”
+        read = getattr(self.engine, "read_rows", None)
+        if read is None:        # 别的识别引擎：退回“先找再认”
             return [max(((l.text, l.score) for l in self.lines(c)), key=lambda x: x[1], default=("", 0.0)) for c in crops]
-        result = self._rec([np.ascontiguousarray(c) for c in crops])[0]
-        # 字隔得开时会认成全角的“１０／１０”，一律换成半角
-        return [(unicodedata.normalize("NFKC", str(r[0])), float(r[1])) for r in result]
+        return read(crops)
 
     def numbers(self, crops: Sequence[np.ndarray]) -> list[int | None]:
         """每张小图里的一个整数。"""
@@ -107,61 +98,3 @@ def negative(crop: np.ndarray) -> bool:
     x0, y0, _, tall = digits[0]
     return any(w >= 1.5 * h and w >= 4 and h <= 0.35 * tall and 0 <= x0 - (x + w) <= 0.6 * tall
                and abs(y + h / 2 - (y0 + tall / 2)) <= 0.2 * tall for x, y, w, h, _ in _blobs(crop))
-
-
-@dataclass(frozen=True)
-class NameMatch:
-    id: str
-    score: float   # 1.0 = 归一化后完全一样
-    text: str
-
-
-class NameIndex:
-    """名字 → id。认错一两个字也能对上；allow 限定只在这些 id 里找（比如商店里已经知道是几费）。
-
-    两个字的中文名认错一个字，相似度只剩 0.5：short 是这种名字的最低要求（默认和别的一样，认错就不算）。"""
-
-    def __init__(self, names: Iterable[tuple[str, str]], floor: float = 0.6, short: float | None = None) -> None:
-        self.floor = floor
-        self.short = floor if short is None else short
-        self._names: dict[str, list[str]] = {}
-        for name, ident in names:
-            key = normalize_name(name)
-            if key and ident not in self._names.setdefault(key, []):
-                self._names[key].append(ident)
-        self._memo: dict[tuple[str, frozenset[str] | None], NameMatch | None] = {}
-
-    def __len__(self) -> int:
-        return len(self._names)
-
-    def match(self, text: str, allow: Collection[str] | None = None) -> NameMatch | None:
-        limit = frozenset(allow) if allow is not None else None
-        key = (text, limit)
-        if key not in self._memo:
-            if len(self._memo) > 20000:
-                self._memo.clear()
-            self._memo[key] = self._match(text, limit)
-        return self._memo[key]
-
-    def _match(self, text: str, allow: frozenset[str] | None) -> NameMatch | None:
-        wanted = normalize_name(text)
-        if not wanted:
-            return None
-        scored: list[tuple[float, str, str]] = []
-        for name, idents in self._names.items():
-            usable = [i for i in idents if allow is None or i in allow]
-            if not usable:
-                continue
-            if name == wanted:
-                return NameMatch(usable[0], 1.0, text)
-            scored.append((SequenceMatcher(None, wanted, name, autojunk=False).ratio(), usable[0], name))
-        if not scored:
-            return None
-        scored.sort(reverse=True)
-        score, ident, name = scored[0]
-        if score < (self.short if len(name) <= 2 and not name.isascii() else self.floor):
-            return None
-        # 差一点就分不清的不猜
-        if len(scored) > 1 and score - scored[1][0] < 0.08:
-            return None
-        return NameMatch(ident, round(score, 3), text)

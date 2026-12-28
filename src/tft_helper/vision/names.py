@@ -5,13 +5,17 @@ OCR 会出现错字、漏字、多出标点或空格，所以名称先归一化�
 中文和英文的名称可以放在同一张表里（玩英文客户端时认英文名）：中文的字只和中文名比，英文的只和英文名比。
 英文只有二十几个字母，不相干的两个词也有不少字母一样，局内识别时要更像才算（MIN_SCORE_EN：
 2026-12-24 拿全部英文名试，认错两个字母还有九成以上对得上，界面上别的英文词基本够不着）。
+
+NameIndex 是另一种比法，录像识别和开发者功能的购买框标记用：已经知道这里写的一定是个英雄名（甚至知道是几费），
+只差是哪一个，所以两个字的名字认错一个也能对上，两个名字差不多像时宁可不认。
 """
 
 from __future__ import annotations
 
 import unicodedata
+from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import Callable, Generic, Iterable, TypeVar
+from typing import Callable, Collection, Generic, Iterable, TypeVar
 
 # 归一化时去掉的字符：空白和常见中英文标点（名称里的“！”“：”有时被 OCR 漏掉）。“+”不去：认知税 和 认知税+ 是两张卡
 _DROP = set(" \t\r\n　:：·・!！?？,，.。、-—–_'\"“”‘’()（）[]【】「」《》")
@@ -82,3 +86,61 @@ class NameTable(Generic[T]):
         if best is None or best[0] < lowest:
             return None
         return self._by_norm[best[2]], round(best[0], 3)
+
+
+@dataclass(frozen=True)
+class NameMatch:
+    id: str
+    score: float   # 1.0 = 归一化后完全一样
+    text: str
+
+
+class NameIndex:
+    """名字 → id。认错一两个字也能对上；allow 限定只在这些 id 里找（比如商店里已经知道是几费）。
+
+    两个字的中文名认错一个字，相似度只剩 0.5：short 是这种名字的最低要求（默认和别的一样，认错就不算）。"""
+
+    def __init__(self, names: Iterable[tuple[str, str]], floor: float = 0.6, short: float | None = None) -> None:
+        self.floor = floor
+        self.short = floor if short is None else short
+        self._names: dict[str, list[str]] = {}
+        for name, ident in names:
+            key = normalize_name(name)
+            if key and ident not in self._names.setdefault(key, []):
+                self._names[key].append(ident)
+        self._memo: dict[tuple[str, frozenset[str] | None], NameMatch | None] = {}
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+    def match(self, text: str, allow: Collection[str] | None = None) -> NameMatch | None:
+        limit = frozenset(allow) if allow is not None else None
+        key = (text, limit)
+        if key not in self._memo:
+            if len(self._memo) > 20000:
+                self._memo.clear()
+            self._memo[key] = self._match(text, limit)
+        return self._memo[key]
+
+    def _match(self, text: str, allow: frozenset[str] | None) -> NameMatch | None:
+        wanted = normalize_name(text)
+        if not wanted:
+            return None
+        scored: list[tuple[float, str, str]] = []
+        for name, idents in self._names.items():
+            usable = [i for i in idents if allow is None or i in allow]
+            if not usable:
+                continue
+            if name == wanted:
+                return NameMatch(usable[0], 1.0, text)
+            scored.append((SequenceMatcher(None, wanted, name, autojunk=False).ratio(), usable[0], name))
+        if not scored:
+            return None
+        scored.sort(reverse=True)
+        score, ident, name = scored[0]
+        if score < (self.short if len(name) <= 2 and not name.isascii() else self.floor):
+            return None
+        # 差一点就分不清的不猜
+        if len(scored) > 1 and score - scored[1][0] < 0.08:
+            return None
+        return NameMatch(ident, round(score, 3), text)
