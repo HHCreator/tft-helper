@@ -554,6 +554,14 @@ def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> 
     return [everything, data, *out]
 
 
+def stay_awake() -> None:
+    """成批认要一两个小时：告诉 Windows 这段时间别自己睡着（屏幕照样会关）。程序一结束就不算数了，不改系统设置。"""
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)      # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -571,6 +579,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise VideoError(f"这个文件夹里没有录像：{args.video[0]}")
         if args.out:
             args.out.mkdir(parents=True, exist_ok=True)
+        stay_awake()
         if args.round or args.game:
             stories(session, paths, args)
             return 0

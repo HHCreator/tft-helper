@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -243,3 +245,13 @@ def test_long_names_are_short_in_the_summary(whole, folder, capsys):
     said = capsys.readouterr().out
     assert said.startswith("\n2026-12-20 P11：第 2") and "节奏" in said and "P01" not in said
     assert cli.main([str(folder), "--game", "P01 第 2 局"]) == 2 and "没有叫“P01 第 2 局”的局" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("platform, asked", [("win32", [0x80000001]), ("linux", [])])
+def test_windows_does_not_fall_asleep_while_it_works(monkeypatch, platform, asked):
+    """成批认要一两个小时，没人碰电脑会自己睡着，认到一半就断了。"""
+    said = []
+    monkeypatch.setattr(cli.sys, "platform", platform)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=SimpleNamespace(SetThreadExecutionState=said.append)), raising=False)
+    cli.stay_awake()
+    assert said == asked
