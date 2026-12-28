@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -29,7 +30,7 @@ from typing import Any, Iterator, Mapping, Sequence
 
 from tft_helper.data.metatft import MetaTftError
 from tft_helper.data.snapshot import Snapshot, load_snapshot
-from tft_helper.kit.cache import CachingClient, cache_dir
+from tft_helper.kit.cache import CachingClient, cache_dir, read_cache, write_cache
 from tft_helper.vision import ocr
 from tft_helper.vod.align import Ruler
 from tft_helper.vod.hud import STRAIGHT, Frame, Hud, Place
@@ -55,6 +56,7 @@ LANGS = {"zh": "zh_cn", "en": "en_us"}
 CALIBRATE_FRAMES = 60
 SHEET_ROUNDS = 30
 NEXT_LOOK = 0.2               # 秒：重看某一帧时没看到，再往后看这么久
+PATCH_DAYS = {"19.2b": "2026-12-18"}      # 版本 → 哪天开始的。MetaTFT 只记得最近一周，满一周还没跑过这个工具的才要写在这里
 
 
 def parse_time(text: str) -> float:
@@ -117,6 +119,7 @@ class Session:
         self.ruler: Ruler | None = None                   # 上一个录像是照着什么对准的
         self._snaps: dict[str, Snapshot] = {}
         self._planner: Any = None
+        self._patch_day: str | None = None
         self._asked = False
 
     def snap(self, lang: str) -> Snapshot:
@@ -139,11 +142,22 @@ class Session:
         return self._planner
 
     def patch_day(self) -> str:
-        """现在的版本是哪天开始的（年-月-日），取不到是空。"""
-        try:
-            return str(self.client.patch().get("start") or "")[:10]
-        except MetaTftError:
-            return ""
+        """现在的版本是哪天开始的（年-月-日），取不到是空。
+
+        MetaTFT 只说最近 7 天里最早的一天：版本满一周以后它一天天往后挪，所以见过的最早那天要自己记着。"""
+        if self._patch_day is None:
+            try:
+                patch = self.client.patch()
+            except MetaTftError:
+                return ""
+            name = f"{patch.get('patch') or ''}{patch.get('b_patch_version') or ''}"
+            saved = cache_dir() / "patch-days.json"
+            seen = read_cache(saved, math.inf) or {}
+            days = (str(patch.get("start") or "")[:10], seen.get(name, ""), PATCH_DAYS.get(name, ""))
+            self._patch_day = min((d for d in days if d), default="")
+            if self._patch_day and self._patch_day != seen.get(name):
+                write_cache(saved, {**seen, name: self._patch_day})
+        return self._patch_day
 
     def text(self) -> TextReader:
         # 离线分析，不和游戏抢 CPU，可以多用几个线程

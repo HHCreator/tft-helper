@@ -205,6 +205,20 @@ def test_recordings_from_an_older_patch_are_not_compared(folder, capsys):
     assert [T.recorded(Path(x)) for x in ("20261210_1.mp4", "对局 2026.mp4", "BV1202612109.mp4")] == ["2026-12-10", "", ""]
 
 
+def test_the_first_day_of_a_patch_is_remembered(monkeypatch, tmp_path):
+    """MetaTFT 只往回看 7 天：版本满一周以后，它说的开始那天一天天往后挪，头几天的录像就全成了旧版本的。见过的最早那天要记着。"""
+    monkeypatch.setenv("TFT_KIT_CACHE", str(tmp_path))
+    patch = {"patch": "20.1", "b_patch_version": None}
+    monkeypatch.setattr(cli.CachingClient, "patch", lambda self: patch)
+    for start, day in (("2027-01-13T19:02:11Z", "2027-01-13"), ("2027-01-15T00:00:00.085Z", "2027-01-13"), (None, "2027-01-13")):
+        patch["start"] = start
+        assert cli.Session().patch_day() == day
+    patch |= {"patch": "20.2", "start": "2027-01-27T00:00:00.085Z"}
+    assert cli.Session().patch_day() == "2027-01-27"
+    patch |= {"patch": "19.2", "b_patch_version": "b", "start": "2026-12-21T00:00:00.085Z"}
+    assert cli.Session().patch_day() == "2026-12-18"
+
+
 # ---- 名字很长的录像 ----------------------------------------------------------------
 
 
