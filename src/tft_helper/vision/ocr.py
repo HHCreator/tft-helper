@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import inspect
 import sys
+import threading
 import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -26,6 +27,8 @@ from PIL import Image
 OCR_THREADS = 2
 # 检测时图片最长边的上限：不放大，只有超过这个尺寸（比如 4K 屏）才缩小
 DET_MAX_SIDE = 2000
+# 创建时要临时换掉 RapidOCR 的两个函数（见 _tuned_rapidocr）：两个线程同时创建会互相把对方的设置换回去
+_creating = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -151,7 +154,7 @@ class RapidOcrEngine:
             raise OcrUnavailable("没有安装文字识别（rapidocr_onnxruntime）") from exc
         limit_opencv_threads()
         try:
-            with _tuned_rapidocr(RapidOCR):
+            with _creating, _tuned_rapidocr(RapidOCR):
                 self._ocr = RapidOCR()
         except Exception as exc:  # noqa: BLE001 — 模型文件缺了、onnxruntime 加载失败等
             raise OcrUnavailable(f"文字识别加载失败：{type(exc).__name__}: {exc}") from exc

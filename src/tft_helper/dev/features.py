@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import QApplication
 
 from tft_helper.dev.routes_page import RoutesPage
 from tft_helper.dev.shop_marks import ShopFeature
@@ -58,7 +57,6 @@ class DevFeatures(QObject):
         self.routes.open_comp.connect(window.open_comp)
         self.routes.edit_items.connect(lambda: window.show_tab(1))
         self.shop = ShopFeature(window)
-        QApplication.instance().aboutToQuit.connect(self.close)
 
     def close(self) -> None:
         """退出前停下后台线程，收起购买框上的标记。"""

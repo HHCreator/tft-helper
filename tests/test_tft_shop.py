@@ -137,6 +137,14 @@ def test_bright_spot_is_not_a_trait(film):
     assert not marks(film.play(3, YONE, GALIO, replace(SETT, spot=True), LUX, SENNA))
 
 
+def test_mouse_on_the_name_strip(film):
+    """鼠标挡住了看亮度的那一小块：没有的不能标成已有，有的还标着。"""
+    assert not marks(film.play(5, *OTHERS, mouse=2))
+    film.play(1, *PLAIN)
+    film.play(1, YONE, GALIO, owned(SETT), LUX, SENNA)
+    assert marks(film.play(5, YONE, GALIO, owned(SETT), LUX, SENNA, mouse=2)) == {SETT.unit: "已有"}
+
+
 def test_known_collab_is_marked_at_once(film):
     film.play(2, YONE, GALIO, collab(SETT), LUX, SENNA)
     film.play(1, *PLAIN)
@@ -219,9 +227,9 @@ def test_names_and_the_lowest_row(snap):
     assert index.unit("Yome", None) == "" and index.unit("", 4) == ""
     assert index.rows[KAYN.unit] == 2 and index.rows[ANNIE.unit] == 3
     assert index.collab == COLLAB and index.always == {SONA}
-    # 录像上读错过一两个字的样子；“合成器浪潮”那样只有一个字一样的不算
-    assert [index.says_collab(KAYN.unit, text) for text in ("合奏", "合泰", "Collab", "Collabi", "舞者", "Slayer", "合成器浪潮", "")] == \
-        [True, True, True, True, False, False, None, None]
+    # 录像上读错过一两个字的样子；凯隐自己的羁绊，读错一个字也不算；别的羁绊要读得清清楚楚才说不是
+    said = {True: ("合奏", "合泰", "Collab", "Collabi"), False: ("舞者", "舞昔", "Slayer", "古典乐", "Classical"), None: ("看不清", "")}
+    assert all(index.says_collab(KAYN.unit, text) is answer for answer, texts in said.items() for text in texts)
 
 
 @pytest.mark.parametrize("stage, expected", [("1-3", 1), ("2-1", 2), ("4-7", 4), ("", None)])

@@ -240,4 +240,4 @@ class Controller(QObject):
             self.worker.stop(timeout=2.0)
         self._hide_badges()
         if self.dev is not None:
-            self.dev.set_enabled(False)
+            self.dev.close()

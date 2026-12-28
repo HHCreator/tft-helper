@@ -321,6 +321,7 @@ def window(qapp, snap, planner):
     page = window.dev.routes
     page._load = lambda client, snap, progress=None: (planner, "")
     yield window
+    window.dev.close()
     window.close()
 
 
@@ -343,7 +344,7 @@ def test_the_public_window_has_four_pages(qapp):
 
 def test_page_follows_the_items_page(qapp, window, snap, name):
     page = window.dev.routes
-    assert [b.text() for b in window.tab_buttons][-1] == "选路"
+    assert window.tab_buttons[4].text() == "选路"
     window.show()
     window.show_tab(4)
     assert "还没下载好" in page.text()

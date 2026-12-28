@@ -136,8 +136,10 @@ class ShopPainter:
             ImageDraw.Draw(image).rectangle([6, 925 - 920, 35, 955 - 920], fill=(62, 127, 88), outline=(112, 165, 136), width=2)
         return image
 
-    def __call__(self, cards: Sequence[Card | None], *, t: float = 10.0, stage: str = "2-1", away: bool = False, selling: bool = False) -> Image.Image:
-        """cards：五格，None 是空格。t：这批牌出现几秒了。away：在看别人、三选一；selling：正拖着棋子，商店盖上了“出售”。"""
+    def __call__(self, cards: Sequence[Card | None], *, t: float = 10.0, stage: str = "2-1", away: bool = False, selling: bool = False,
+                 mouse: int | None = None) -> Image.Image:
+        """cards：五格，None 是空格。t：这批牌出现几秒了。away：在看别人、三选一；selling：正拖着棋子，商店盖上了“出售”；
+        mouse：鼠标停在第几格的名字条上。"""
         image = self.arena.copy()
         d = ImageDraw.Draw(image)
         d.rectangle([self._x(700), 0, self._x(1220), 36], fill=(18, 26, 30))
@@ -152,6 +154,9 @@ class ShopPainter:
                 if card is not None:
                     left = round(x + B.SHOP_X0 + k * B.SHOP_PITCH)
                     image.paste(self.card(card, white(t) if card.owned or card.planned else 0.0, t), (left, 920))
+            if mouse is not None:
+                left = x + B.SHOP_X0 + mouse * B.SHOP_PITCH
+                d.polygon([(left + 134, 1040), (left + 172, 1062), (left + 150, 1080), (left + 136, 1080)], fill=(214, 186, 120))
             if selling:
                 d.rectangle([x + B.SHOP_X0 - 11, 919, x + B.SHOP_X0 + 5 * B.SHOP_PITCH, 1080], fill=(29, 40, 52))
                 self._write(d, x + 990, 1000, "Sell for 3g", 40, at="mm")

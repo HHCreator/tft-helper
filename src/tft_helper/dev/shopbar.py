@@ -107,12 +107,12 @@ def shop_costs_of(colors: np.ndarray) -> np.ndarray:
     return out
 
 
-def shop_cost(color: np.ndarray) -> int | None:
+def shop_cost(color: np.ndarray, lit_tolerance: float = LIT_TOLERANCE) -> int | None:
     cost = int(shop_costs_of(color)[0])
-    return cost if cost >= 0 else _lit_cost(np.asarray(color, dtype=float))
+    return cost if cost >= 0 else _lit_cost(np.asarray(color, dtype=float), lit_tolerance)
 
 
-def _lit_cost(color: np.ndarray) -> int | None:
+def _lit_cost(color: np.ndarray, tolerance: float) -> int | None:
     """带高亮的卡是几费。"""
     best: tuple[float, int] | None = None
     mine = color - color.mean()
@@ -122,7 +122,7 @@ def _lit_cost(color: np.ndarray) -> int | None:
         light = float(np.clip(mine @ tint / (tint @ tint), *LIT_LIGHT))
         white = color.mean() - light * base.mean()
         distance = float(np.linalg.norm(mine - light * tint))
-        if distance <= LIT_TOLERANCE and LIT_WHITE[0] <= white <= LIT_WHITE[1] and (best is None or distance < best[0]):
+        if distance <= tolerance and LIT_WHITE[0] <= white <= LIT_WHITE[1] and (best is None or distance < best[0]):
             best = (distance, cost)
     return best[1] if best else None
 

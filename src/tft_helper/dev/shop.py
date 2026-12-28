@@ -21,7 +21,7 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Sequence
+from typing import Callable, Iterator, Sequence
 
 import numpy as np
 from PIL import Image
@@ -68,10 +68,11 @@ ROW_TEXT = (34, 145)                     # 图标右边的羁绊名字
 PLAN_MARK = (9, 930, 35, 955)            # 阵容规划器的绿方块
 PLAN_SHARE = 0.15                        # 有绿方块时至少 26% 是绿的，没有时最多 3%
 LIT = 18                                 # 名字条最暗的通道比平时亮这么多就是在泛白：平时最多 +13，泛白时至少 +23
+LIT_OFF = 14.0                           # 泛白最亮的时候还有一道白光跑过，颜色会偏这么多，离别的费用还远（至少 23）
 SEVEN = 7                                # 7 费：名字条是流动的蓝紫色
-SEVEN_BLUE, SEVEN_EVEN = 150, 15         # 蓝至少这么亮，红和绿最多差这么多
-FLOOR = (60, 940, 140, 1034)             # 画的中间：里面最暗的 5% 平时是黑的（最多 12，变灰的 33），泛白时至少 40
-FLOOR_LIT = 36
+SEVEN_BLUE, SEVEN_EVEN, SEVEN_DARK = 150, 15, 50     # 蓝至少这么亮，红和绿最多差这么多，最暗的通道至少这么亮
+FLOOR = (60, 940, 140, 1034)             # 画的中间：里面最暗的 5% 平时接近黑（最多 10，变灰的最多 32），泛白最亮时 50 上下
+FLOOR_LIT = 38
 
 # ---- 时间（秒） ----
 POLL_S, HIDDEN_POLL_S, AWAY_POLL_S = 0.2, 0.5, 1.0
@@ -81,7 +82,7 @@ GLINT_S = 0.6          # 只亮了一眼、后面这么久都没再亮的，是�
 GONE_POLLS = 2         # 一格空了、别的牌都没变，连着看到这么多次，就是买走了
 ASK_AGAIN_S = 1.0      # 没认出来的字隔多久再认一次
 AIM_S, AIM_AGAIN_S = 0.5, 2.0       # 还没对准、对准过但现在看不见时，隔多久找一次底部那一条
-STAGE_SOON_S, STAGE_S = 1.0, 5.0    # 隔多久看一眼回合数：还不确定是第几阶段时、确定以后
+STAGE_SOON_S, STAGE_S = 1.0, 5.0    # 隔多久看一眼回合数：还不确定是第几阶段时、确定以后。像是往回走了，马上再看一眼
 BREAK_S = 20.0         # 商店这么久没出现，回来时先看一眼是不是新的一局
 
 SURE_LOOKS = 5         # 字看不清时，连着看到这么多次多出一行，也算合奏；反过来也一样
@@ -141,6 +142,14 @@ def take(grab: Callable[[Rect], Image.Image], game: Rect, box: Box) -> Shot:
     return Shot(np.asarray(image), box.x0, box.y0)
 
 
+def card_rect(game: Rect, slot: int, bar_dx: float) -> Rect:
+    """第几张牌在屏幕上的位置：从画的上沿到名字条的下沿。"""
+    scale = game.height / REF_H
+    left = SHOP_X0 + slot * SHOP_PITCH + bar_dx
+    return Rect(game.left + round(game.width / 2 + (left - REF_W / 2) * scale), game.top + round(CARD_TOP * scale),
+                round(CARD_W * scale), round((CARD_BOTTOM - CARD_TOP) * scale))
+
+
 def strip_box(game: Rect) -> Box:
     """底部那一条：整个画面那么宽。"""
     beyond = (game.width * REF_H / game.height - REF_W) / 2      # 画面比 16:9 宽出去的，左右各一半
@@ -161,8 +170,8 @@ def trait_rows(card: np.ndarray) -> int:
 
 def card_cost(color: np.ndarray) -> int | None:
     """名字条是这个颜色的牌几费：0 是空格，None 是对不上（正在翻牌）。"""
-    cost = shop_cost(color)
-    if cost is None and color[2] > SEVEN_BLUE and abs(color[0] - color[1]) < SEVEN_EVEN:
+    cost = shop_cost(color, LIT_OFF)
+    if cost is None and color[2] > SEVEN_BLUE and abs(color[0] - color[1]) < SEVEN_EVEN and color.min() > SEVEN_DARK:
         return SEVEN
     return cost
 
@@ -218,6 +227,7 @@ class ShopIndex:
             most[u.name] = max(most.get(u.name, 0), len(u.traits))
         self.rows = {u.id: most[u.name] for u in units}                               # 平时牌上有几行羁绊
         self._lowest: dict[str, NameIndex] = {}
+        self._traits = NameIndex([(name, t) for t in snap.traits for name in self._called(t)])
 
     def _called(self, ident: str) -> tuple[str, str]:
         return self._snap.name(ident), self._snap.en_names.get(ident, "")
@@ -231,11 +241,11 @@ class ShopIndex:
         return found.id if found else ""
 
     def says_collab(self, unit: str, text: str) -> bool | None:
-        """最下面那行写的是不是合奏：是它本来就有的羁绊时是 False，看不清是 None。"""
+        """最下面那行写的是不是合奏：是它本来就有的羁绊、或者清清楚楚是别的羁绊时是 False，看不清是 None。"""
         if unit not in self._lowest:
             traits = (self.collab, *self._snap.units[unit].traits)
             self._lowest[unit] = NameIndex([(name, t) for t in traits for name in self._called(t)], floor=0.5)
-        found = self._lowest[unit].match(text)
+        found = self._lowest[unit].match(text) or self._traits.match(text)
         return found.id == self.collab if found else None
 
 
@@ -378,15 +388,11 @@ class ShopWatcher:
         self._seen_at = None
         return ShopView(game, (), tuple(self._game.collab), note)
 
-    def _shown(self, game: Rect, shot: Shot, index: ShopIndex):
-        scale = game.height / REF_H
+    def _shown(self, game: Rect, shot: Shot, index: ShopIndex) -> Iterator[ShopCard]:
         for slot, card in enumerate(self._cards):
-            if card is None or not card.unit:
-                continue
-            left = SHOP_X0 + slot * SHOP_PITCH + shot.bar_dx
-            rect = Rect(game.left + round(game.width / 2 + (left - REF_W / 2) * scale), game.top + round(CARD_TOP * scale),
-                        round(CARD_W * scale), round((CARD_BOTTOM - CARD_TOP) * scale))
-            yield ShopCard(slot, card.unit, rect, collab=card.unit in index.always or card.unit in self._game.collab, owned=self._owned(card))
+            if card is not None and card.unit:
+                yield ShopCard(slot, card.unit, card_rect(game, slot, shot.bar_dx),
+                               collab=card.unit in index.always or card.unit in self._game.collab, owned=self._owned(card))
 
     # ---- 底部那一条在哪 ----
 
@@ -435,7 +441,9 @@ class ShopWatcher:
             card.age += passed
             if card.age < FRESH_S:
                 continue
-            self._watch_light(card, is_lit(cards[slot], colors[slot], index.cost[card.unit]), passed)
+            cost = index.cost[card.unit]
+            if costs[slot] == cost:                                   # 颜色不对是有东西挡着（鼠标、提示框），亮不亮说不准
+                self._watch_light(card, is_lit(cards[slot], colors[slot], cost), passed)
             card.planned = card.planned or has_plan_mark(cards[slot])
             self._watch_traits(card, slot, rows[slot], shot, now, index, engine)
         return True
@@ -543,8 +551,8 @@ class ShopWatcher:
         """回合数往回走了，就是新的一局。"""
         if now - self._shop_at >= BREAK_S:
             self._stage_read = 0
-        sure = self._stage_read and self._stage_read == self._game.stage
-        if now - self._stage_at < (STAGE_S if sure else STAGE_SOON_S):
+        read, known = self._stage_read, self._game.stage
+        if now - self._stage_at < (0.0 if 0 < read < known else STAGE_S if read == known > 0 else STAGE_SOON_S):
             return
         self._stage_at = now
         shot = take(self._grab, game, Box(STAGE.x0, STAGE.y0, STAGE_ONE.x1, STAGE.y1))

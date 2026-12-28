@@ -102,10 +102,13 @@ class FakeWorker(AugmentWorker):
 
 class FakeDev:
     def __init__(self) -> None:
-        self.calls: list[bool] = []
+        self.calls: list[object] = []
 
     def set_enabled(self, on: bool) -> None:
         self.calls.append(on)
+
+    def close(self) -> None:
+        self.calls.append("close")
 
 
 @pytest.fixture
@@ -388,7 +391,7 @@ def test_dev_features_only_when_given(qapp):
     window.dev_action.setChecked(True)
     window.dev_action.setChecked(False)
     c.shutdown()
-    assert dev.calls == [True, False, False]
+    assert dev.calls == [True, False, "close"]
     window.close()
 
 
