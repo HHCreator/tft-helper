@@ -24,7 +24,7 @@ from tft_helper import __version__, update  # noqa: E402
 from tft_helper.data.models import Augment  # noqa: E402
 from tft_helper.settings import Settings  # noqa: E402
 from tft_helper.ui import controller as controller_mod  # noqa: E402
-from tft_helper.ui.badges import LABEL_H, LABEL_W, AugmentBadges, ItemBadges, label_rects  # noqa: E402
+from tft_helper.ui.badges import LABEL_H, LABEL_W, AugmentBadges, ItemBadges, label_rects, label_text  # noqa: E402
 from tft_helper.ui.controller import Controller  # noqa: E402
 from tft_helper.ui.icons import IconCache  # noqa: E402
 from tft_helper.ui.live import AugmentWorker  # noqa: E402
@@ -249,6 +249,23 @@ def test_badge_positions_sit_above_each_title():
     # 屏幕缩放 150%：逻辑坐标除以 1.5
     scaled, _ = label_rects(view, 1.5)
     assert scaled[0].center().x() == pytest.approx((494 + 60) / 1.5)
+
+
+def test_badge_shows_kind_and_as_many_details_as_fit(qapp):
+    aug = replace(LOTUS, kinds=("经济",), details=("大量经济", "要连败", "持续经济", "给刷新"))
+    text, width = label_text(aug, 1000)
+    assert text == "大量经济 · 要连败 · 持续经济" and width > LABEL_W        # 最多三个
+    short, narrow = label_text(aug, width - 1)
+    assert short == "大量经济 · 要连败" and narrow < width
+    assert label_text(aug, 0)[0] == ""                                       # 再窄也有强度档和主类
+    assert label_text(replace(aug, tier=""), 1000)[0].startswith("未上榜 · 大量经济")
+    assert label_text(NEW, 1000) == ("未上榜", LABEL_W) and label_text(LOTUS, 1000) == ("强度档", LABEL_W)
+    # 三张都写满也不会挨到一起
+    view = seen_view()
+    view = replace(view, cards=tuple(replace(c, augment=aug) for c in view.cards))
+    for dpr in (1.0, 1.5, 2.0):
+        labels, _ = label_rects(view, dpr)
+        assert all(a.right() < b.left() for a, b in zip(labels, labels[1:]))
 
 
 def test_badges_window_paints(setup, qapp):

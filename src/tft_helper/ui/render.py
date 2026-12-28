@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Sequence
 
 from tft_helper import advisor, itemplan
+from tft_helper.data.augtags import DETAILS, KINDS
 from tft_helper.data.models import (
     ITEM_KIND_LABELS,
     Augment,
@@ -26,11 +27,13 @@ from tft_helper.ui.theme import (
     LINK,
     RARITY_COLORS,
     STAR,
+    TEXT,
     TIER_COLORS,
     WARN,
     dim,
     e,
     keep,
+    kind_badge,
     p,
     pct,
     span,
@@ -161,8 +164,15 @@ def traits_html(snap: Snapshot, comp: Comp) -> str:
 def augments_html(snap: Snapshot, comp: Comp, title: str = "推荐海克斯") -> str:
     if not comp.augments:
         return ""
-    augs = "、".join(f"{e(snap.name(a.id))}{dim(a.tier, 10)}" for a in comp.augments)
-    return section(title) + p(augs, top=2)
+    # 按主类分行（有两类的放在主要的那类里）：看得出这个阵容偏经济还是偏装备。还没有分类的放最后，不写类别
+    rows: dict[str, list[str]] = {kind: [] for kind in (*KINDS, "")}
+    for a in comp.augments:
+        aug = snap.augments.get(a.id)
+        rows[aug.kinds[0] if aug and aug.kinds else ""].append(f"{e(snap.name(a.id))}{dim(a.tier, 10)}")
+    known = sorted((k for k in KINDS if rows[k]), key=lambda k: -len(rows[k]))
+    hint = " · ".join(f"{k} {len(rows[k])}" for k in known)
+    return section(title, hint) + "".join(
+        p((f"{kind_badge(k)} " if k else "") + "、".join(rows[k]), top=2) for k in (*known, "") if rows[k])
 
 
 def stars_html(snap: Snapshot, detail: CompDetail) -> str:
@@ -366,17 +376,38 @@ def missing_html(count: int, unit: str = "件") -> str:
 # 海克斯
 # ---------------------------------------------------------------------------
 
-def augment_row_html(aug: Augment, *, comp_tier: str = "") -> str:
+def augment_head_html(aug: Augment) -> str:
+    """强度档、名字、品质、主类，一行。"""
     color = RARITY_COLORS.get(aug.rarity, DIM)
     head = f'{tier_badge(aug.tier) if aug.tier else dim("未上榜", 10)}&nbsp; {span(aug.name, color, bold=True)}'
     if aug.rarity_label:
         head += f" {dim(aug.rarity_label, 10)}"
-    if comp_tier:
-        head += f"&nbsp; {span('目标阵容推荐', GOOD, size=10)}"
+    return head + "".join(f"&nbsp; {kind_badge(k)}" if i == 0 else f" {kind_badge(k)}" for i, k in enumerate(aug.kinds))
+
+
+def augment_desc_html(aug: Augment) -> str:
+    """细标注和说明的开头。都没有时是空的。"""
     desc = aug.desc.replace("\n", " ")
     if len(desc) > 60:
         desc = desc[:59] + "…"
-    return p(head) + p(dim(desc, 10), top=1)
+    out = [p(span(" · ".join(aug.details), TEXT, size=10), top=1)] if aug.details else []
+    if desc:
+        out.append(p(dim(desc, 10), top=1))
+    return "".join(out)
+
+
+def augment_row_html(aug: Augment, *, comp_tier: str = "") -> str:
+    head = augment_head_html(aug)
+    if comp_tier:
+        head += f"&nbsp; {span('目标阵容推荐', GOOD, size=10)}"
+    return p(head) + augment_desc_html(aug)
+
+
+def augment_tooltip(aug: Augment) -> str:
+    """名字、完整说明，每个细标注是什么意思。"""
+    lines = [f"<b>{e(aug.name)}</b>", e(aug.desc).replace("\n", "<br>")]
+    lines += [f"<b>{e(d)}</b>：{e(DETAILS[d])}" for d in aug.details if d in DETAILS]
+    return "<br>".join(line for line in lines if line)
 
 
 # ---------------------------------------------------------------------------
@@ -384,7 +415,7 @@ def augment_row_html(aug: Augment, *, comp_tier: str = "") -> str:
 # ---------------------------------------------------------------------------
 
 LIVE_TITLE = "刚认出的海克斯"
-LIVE_HINT = "局内自动认出，只显示 MetaTFT 强度档"
+LIVE_HINT = "局内自动认出，只显示 MetaTFT 强度档和分类"
 
 
 def live_augments_html(view: AugmentView) -> str:
@@ -392,15 +423,7 @@ def live_augments_html(view: AugmentView) -> str:
         return p(dim("局内评级：" + (view.note or "等游戏开始"), 10))
     rows = [p(f"<b>{e(LIVE_TITLE)}</b>&nbsp; {dim(LIVE_HINT, 10)}")]
     for card in view.cards:
-        aug = card.augment
-        color = RARITY_COLORS.get(aug.rarity, DIM)
-        head = f'{tier_badge(aug.tier) if aug.tier else dim("未上榜", 10)}&nbsp; {span(aug.name, color, bold=True)}'
-        if aug.rarity_label:
-            head += f" {dim(aug.rarity_label, 10)}"
-        desc = aug.desc.replace("\n", " ")
-        if len(desc) > 60:
-            desc = desc[:59] + "…"
-        rows.append(p(head, top=4) + (p(dim(desc, 10), top=1) if desc else ""))
+        rows.append(p(augment_head_html(card.augment), top=4) + augment_desc_html(card.augment))
     if view.missing:
         rows.append(p(dim(f"还有 {len(view.missing)} 张没认出来", 10), top=4))
     return "".join(rows)

@@ -48,6 +48,7 @@ Windows `%LOCALAPPDATA%\tft-helper\kit-cache`）。加 `--fresh` 重新下载。
 | `items [--kind 神器] [--tier S] [-q 光明]` | 装备榜：成装、神器、光明装备、纹章的评级、平均名次、出场率、谁常带。档位和网页一样（算法见 `tft_helper/data/ratings.py`） |
 | `craft 暴风大剑 拳套 拳套 [--built 莫雷洛秘典 狂徒铠甲] [--comp 锤石]` | 这些散件（和已经合好的装备）能合成什么、推荐哪些阵容，每个阵容现在合什么、哪些散件留着、剩下的合什么过渡装；`--comp` 再看指定阵容（小窗“装备”页同样的算法，见 [TFT-HELPER.md](TFT-HELPER.md#装备页怎么推荐阵容)） |
 | `augs [--tier S] [--rarity 金] [-q 金币]` | 海克斯强度榜（MetaTFT 人工整理） |
+| `augs --kind [经济 延迟经济]` | 按分类列海克斯：装备 / 经济 / 战力 / 特殊和细标注（怎么来的见 [TFT-HELPER.md](TFT-HELPER.md#海克斯分类)），没上榜的也算；`aug` 也会写分类 |
 | `aug 闪若金鳞` | 海克斯：品质、档位、说明、推荐它的阵容 |
 | `check [--all] [--top 20]` / `check 锤石` | 和 tactics.tools、TFT Academy 互相核对：总表，或者一个阵容的详细对照，见下面“和别的网站核对” |
 | `route 羊刀 无尽 --have 德莱文=3 --rival 德莱文=1 --round 3-5` | 选路（开发者功能）：按手里的装备、几张关键牌、几家在抢排出几条路。`--on 场上的英雄`、`--aug 选了的海克斯` 改用新选路，`--cards` 路线卡，`--odds` 概率表，`--check` 和实测对一遍，见 [ROUTES.md](ROUTES.md) |

@@ -403,6 +403,23 @@ def test_augment_search(window, qapp):
     assert page.count_label.text().startswith("0")
 
 
+def test_augments_filter_by_kind_and_search_by_label(window, qapp):
+    page = window.augments_page
+    names = lambda: [lb.text() for lb in page.rows_box.findChildren(QtWidgets.QLabel) if lb.parent() is not None]  # noqa: E731
+    everything = len(names())
+    page._set_kind("装备")
+    gear = names()
+    assert 0 < len(gear) < everything and all("装备" in text for text in gear)
+    assert any("闪若金鳞" in text for text in gear)             # 又给装备又给钱的，两类里都有
+    page._set_kind("经济")
+    assert any("闪若金鳞" in text for text in names())
+    page._set_kind("")
+    page.search.setText("要连败")
+    page.rebuild()
+    (only,) = names()
+    assert "存心失利" in only and "大量经济" in only
+
+
 def test_clicking_a_row_or_its_icons_opens_the_comp(window, qapp):
     row = rows(window)[1]
     QTest.mouseClick(row.strip.tiles[0], Qt.MouseButton.LeftButton)

@@ -23,9 +23,10 @@ from dataclasses import asdict
 from typing import Any, Sequence
 
 from tft_helper import advisor, itemplan
+from tft_helper.data import augtags
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.metatft import LANGS, MetaTftError
-from tft_helper.data.models import ITEM_KIND_LABELS, Comp, CompDetail
+from tft_helper.data.models import ITEM_KIND_LABELS, Augment, Comp, CompDetail
 from tft_helper.data.ratings import RATED_KINDS, best_fits, item_fits
 from tft_helper.data.snapshot import Snapshot, build_snapshot, parse_comp_detail
 from tft_helper.kit.cache import CachingClient
@@ -362,21 +363,45 @@ def cmd_items(kit: Kit, a: argparse.Namespace) -> int:
     return 0
 
 
+def _labels(aug: Augment) -> str:
+    """分类，如“经济：大量经济 持续经济”。"""
+    return "/".join(aug.kinds) + ("：" + " ".join(aug.details) if aug.details else "")
+
+
+def _wanted(aug: Augment, a: argparse.Namespace) -> bool:
+    """符不符合命令行里写的档位、品质、名字、分类。"""
+    q = advisor._norm(" ".join(a.q or []))
+    return ((not a.tier or bool(aug.tier) and aug.tier in a.tier.upper())
+            and (not a.rarity or a.rarity.lower() in (aug.rarity_label, aug.rarity.lower()))
+            and (not q or q in advisor._norm(aug.name) or q in advisor._norm(aug.desc))
+            and all(word in (*aug.kinds, *aug.details) for word in a.kind or ()))
+
+
+def _augs_by_kind(kit: Kit, a: argparse.Namespace) -> int:
+    """按分类列海克斯（没上榜的也算）：换赛季以后用来看一遍标得对不对。"""
+    groups: dict[str, list[str]] = {}
+    for aug in kit.snap.augments.values():
+        if _wanted(aug, a):
+            groups.setdefault(_labels(aug) or "没有分类", []).append(f"{aug.name}({aug.rarity_label}{aug.tier})")
+    if a.json:
+        emit_json(groups)
+        return 0
+    print(kit.header())
+    print("海克斯分类（主类来自游戏和 MetaTFT 的标签，细标注是推算和人工改的，见 data/augtags.py；括号里是品质和强度档）")
+    for label, names in sorted(groups.items(), key=lambda x: (x[0].split("：")[0], -len(x[1]))):
+        print(f"【{label}】{len(names)} 个：" + "、".join(names[: a.top] if a.top else names))
+    return 0
+
+
 def cmd_augs(kit: Kit, a: argparse.Namespace) -> int:
     s = kit.snap
-    tiers = set(a.tier.upper().replace(",", "")) if a.tier else None
-    q = advisor._norm(" ".join(a.q or []))
+    if a.kind is not None:
+        return _augs_by_kind(kit, a)
     out: dict[str, list[str]] = {}
     for label, ids in s.augment_tiers.items():
-        if tiers and label not in tiers:
-            continue
         for aid in ids:
             aug = s.augments.get(aid)
-            if not aug:
-                continue
-            if a.rarity and aug.rarity_label != a.rarity and aug.rarity.lower() != a.rarity.lower():
-                continue
-            if q and q not in advisor._norm(aug.name) and q not in advisor._norm(aug.desc):
+            if not aug or not _wanted(aug, a):
                 continue
             out.setdefault(label, []).append(f"{aug.name}({aug.rarity_label})" if aug.rarity_label else aug.name)
     if a.json:
@@ -401,6 +426,8 @@ def cmd_aug(kit: Kit, a: argparse.Namespace) -> int:
         return 0
     print(kit.header())
     print(f"【{aug.name}】{aug.rarity_label or aug.rarity} · 强度榜 {aug.tier or '未上榜'}  ({aug.id})")
+    if aug.kinds:
+        print("分类：" + _labels(aug))
     print("说明：" + aug.desc.replace("\n", " "))
     if comps:
         print("推荐它的阵容：" + "；".join(f"{c.name}({t})" for c, t in comps))
@@ -616,6 +643,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--tier", help="只看这些档，如 S 或 SA")
     sp.add_argument("--rarity", help="银 / 金 / 彩（或 Silver / Gold / Prismatic）")
     sp.add_argument("-q", nargs="*", help="名字或说明里含这些字")
+    sp.add_argument("--kind", nargs="*", choices=[*augtags.KINDS, *augtags.DETAILS], metavar="标注",
+                    help="按分类列；后面可以写 装备 / 经济 / 战力 / 特殊 和细标注（延迟经济、优质装备……），都有的才列")
     sp.set_defaults(fn=cmd_augs)
 
     sp = sub.add_parser("craft", parents=[common], help="散件（和已经合好的装备）推荐哪些阵容、散件怎么分")

@@ -5111,14 +5111,29 @@
 "name": "闪若金鳞",
 "rarity": "Gold",
 "desc": "选择一个生成金币的神器。获得1个【装备拆卸器】。",
-"curveValues": {}
+"curveValues": {},
+"tags": [
+"Augment.Variant.AllThatShimmers"
+],
+"manual_tags": [
+"items",
+"econ"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_AugmentedPower",
 "name": "强化之能量",
 "rarity": "Silver",
 "desc": "你的下一个强化符文级别提高一级。",
-"curveValues": {}
+"curveValues": {},
+"tags": [
+"Augment.Variant.AugmentedPower"
+],
+"manual_tags": [
+"misc"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_BoxingLessons",
@@ -5132,7 +5147,15 @@
 30
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.BoxingLessons",
+"Augment.Category.Positioning.Line"
+],
+"manual_tags": [
+"combat"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_CalculatedLoss",
@@ -5146,7 +5169,16 @@
 2
 ]
 ]
-}
+},
+"tags": [
+"Augment.Category.Economic",
+"Augment.Mode.ExcludeTockers",
+"Augment.Variant.CalculatedLoss"
+],
+"manual_tags": [
+"econ"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_CapitalGainsI",
@@ -5178,7 +5210,15 @@
 1
 ]
 ]
-}
+},
+"tags": [
+"Augment.Category.Economic",
+"Augment.Mode.ExcludeTockers"
+],
+"manual_tags": [
+"econ"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_BeltSmith1",
@@ -5192,7 +5232,15 @@
 1
 ]
 ]
-}
+},
+"tags": [
+"Augment.Category.GrantsItems",
+"Augment.Variant.Beltsmith"
+],
+"manual_tags": [
+"items"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_CelestialBlessingI",
@@ -5212,7 +5260,14 @@
 200
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.CelestialBlessing"
+],
+"manual_tags": [
+"combat"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_ClearMind",
@@ -5226,7 +5281,17 @@
 3
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.ClearMind",
+"Augment.Property.GrantsXP",
+"Augment.Category.Economic",
+"Augment.Mode.ExcludeDoubleUp"
+],
+"manual_tags": [
+"econ"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_ClockworkAccelerator",
@@ -5254,7 +5319,12 @@
 3
 ]
 ]
-}
+},
+"tags": [],
+"manual_tags": [
+"combat"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_Cloning",
@@ -5268,7 +5338,15 @@
 3
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.Cloning"
+],
+"manual_tags": [
+"econ",
+"scaling"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_Corrosion",
@@ -5288,7 +5366,14 @@
 2
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.Corrosion"
+],
+"manual_tags": [
+"combat"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_EarlyLearnings",
@@ -5308,7 +5393,17 @@
 1
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.EarlyLearnings",
+"Augment.Category.Reroll"
+],
+"manual_tags": [
+"combat",
+"scaling",
+"misc"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_EpicRolldown",
@@ -5328,7 +5423,16 @@
 20
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.EpicRolldown",
+"Augment.Category.Economic"
+],
+"manual_tags": [
+"econ",
+"scaling"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_FourFourTime",
@@ -5366,7 +5470,16 @@
 4
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.CommonTime",
+"Augment.Mode.ExcludeDoubleUp",
+"Augment.Mode.ExcludeTockers"
+],
+"manual_tags": [
+"econ"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_NoScoutNoPivot",
@@ -5386,14 +5499,31 @@
 0.01
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.NOSCOUTNOPIVOT",
+"Augment.Complexity.Complex",
+"Augment.Category.Reroll",
+"Augment.Mode.ExcludeDoubleUp"
+],
+"manual_tags": [
+"combat",
+"scaling",
+"misc"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_OneTwosThree",
 "name": "一二二三",
 "rarity": "Silver",
 "desc": "获得2个1费弈子、2个2费弈子和1个3费弈子。",
-"curveValues": {}
+"curveValues": {},
+"tags": [],
+"manual_tags": [
+"econ"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_RollingForDays",
@@ -5407,7 +5537,15 @@
 10
 ]
 ]
-}
+},
+"tags": [
+"Augment.Category.Economic",
+"Augment.Variant.RollingForDays"
+],
+"manual_tags": [
+"econ"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_SliceOfLife",
@@ -5427,7 +5565,17 @@
 5
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.SliceofLife",
+"Augment.Category.Economic",
+"Augment.Mode.ExcludeTockers"
+],
+"manual_tags": [
+"econ",
+"scaling"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_TheDrop",
@@ -5453,7 +5601,14 @@
 0.08
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.TheDrop"
+],
+"manual_tags": [
+"combat"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_TheTraitTree",
@@ -5473,7 +5628,17 @@
 2
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.TheTraitTree",
+"Augment.Category.GrantsItems"
+],
+"manual_tags": [
+"items",
+"econ",
+"trait"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_Expedition",
@@ -5487,7 +5652,17 @@
 33
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.Expedition",
+"Augment.Complexity.Complex",
+"Augment.Mode.ExcludeDoubleUp"
+],
+"manual_tags": [
+"econ",
+"misc"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_HeartOfSteel",
@@ -5507,14 +5682,31 @@
 18
 ]
 ]
-}
+},
+"tags": [
+"Augment.Variant.HeartOfSteel",
+"Augment.Category.GrantsItems"
+],
+"manual_tags": [
+"combat",
+"items",
+"scaling"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_RadiantRelic",
 "name": "光明圣物",
 "rarity": "Prismatic",
 "desc": "从5件光明武器中选择1件。获得1个【装备拆卸器】。",
-"curveValues": {}
+"curveValues": {},
+"tags": [
+"Augment.Category.GrantsItems"
+],
+"manual_tags": [
+"items"
+],
+"type": "regular"
 },
 {
 "apiName": "DA_Heavenscale19_TheImmortalJourney",
@@ -5528,7 +5720,16 @@
 10
 ]
 ]
-}
+},
+"tags": [
+"Augment.Mode.ExcludeDoubleUp",
+"Augment.Category.Trait"
+],
+"manual_tags": [
+"items",
+"trait"
+],
+"type": "trait"
 },
 {
 "apiName": "DA_19_IonicSparkPrismaticTour",
@@ -5560,7 +5761,16 @@
 10
 ]
 ]
-}
+},
+"tags": [
+"Augment.Category.Trait",
+"Augment.Variant.PrismaticTour.IonicSpark"
+],
+"manual_tags": [
+"trait",
+"misc"
+],
+"type": "trait"
 },
 {
 "apiName": "DA_19_PentakillPrismaticTour",
@@ -5580,7 +5790,16 @@
 7
 ]
 ]
-}
+},
+"tags": [
+"Augment.Category.Trait",
+"Augment.Variant.PrismaticTour.Pentakill"
+],
+"manual_tags": [
+"trait",
+"misc"
+],
+"type": "trait"
 },
 {
 "apiName": "DA_19_PentakillPrismaticTourPlus",
@@ -5606,14 +5825,31 @@
 6
 ]
 ]
-}
+},
+"tags": [
+"Augment.Category.Trait",
+"Augment.Variant.PrismaticTour.Pentakill"
+],
+"manual_tags": [
+"trait",
+"misc"
+],
+"type": "trait"
 },
 {
 "apiName": "DA_Renegade19_HighRolling",
 "name": "丶掷骰犭王人灬",
 "rarity": "Gold",
 "desc": "【非主流】击杀敌人时有几率掉落战利品，且该几率会基于暴击几率提升。战利品的价值也可以触发暴击，从而提供更多的奖励。获得1个【奇亚娜】。",
-"curveValues": {}
+"curveValues": {},
+"tags": [
+"Augment.Category.Trait"
+],
+"manual_tags": [
+"econ",
+"trait"
+],
+"type": "trait"
 }
 ]
 }
