@@ -42,6 +42,7 @@ TAKEN = 10.0                  # 秒：选好的装备这么久以内会出现在
 GRADE = re.compile(r"\s*(?:I{1,3}|IV|V)?\s*\+*$")     # 海克斯名字最后说明强弱的记号：“纵深 III”“弈子配送+”
 PLANNING = 30.0               # 备战时间大约这么长
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
+LEVEL_LAG = 1.2               # 等级也一秒才看一次：升完级马上搜的，那一刻记着的还是升级以前的，要往后看这么久
 SURE_AFTER = 2.0              # 秒：装备栏里没把握的图标，连着看到这么久才算
 PUT_BACK = 8.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过（实测拖着看最长 7 秒）
 WON = 1.0                     # 秒：伤害统计弹出来的前后这么久里多了 1 块，是打赢给的（真实录像里最多差 0.6 秒）
@@ -88,6 +89,7 @@ class Offer:
     t: float
     kind: str                        # roll 花钱搜的 / refresh 回合开头自动换的 / still 没换：商店锁着，或者回合开头没看到
     units: tuple[str | None, ...]    # None 是没认出来，空字符串是空格子
+    level: int | None = None         # 换上来的那一刻几级：各费出现的机会照它算。回合打到一半升了级的，前后几批不一样
 
 
 @dataclass(frozen=True)
@@ -453,12 +455,12 @@ def _missed(t: float, extra: int, shop: Sequence[str], cost: dict[str, int]) -> 
     return []
 
 
-def offers(events: Sequence[ShopEvent], shops: Sequence[Reading], t0: float, t1: float) -> list[Offer]:
-    """t0 到 t1 这一回合里，商店依次出现过哪几批牌。"""
+def offers(events: Sequence[ShopEvent], shops: Sequence[Reading], level: Sequence[Span], t0: float, t1: float) -> list[Offer]:
+    """t0 到 t1 这一回合里，商店依次出现过哪几批牌，那一刻各是几级。"""
     turns = [(e.t, e.kind) for e in events if e.kind in ("roll", "refresh") and t0 - STAGE_LAG <= e.t < t1 - STAGE_LAG]
     if not turns or turns[0][0] > t0 + REFRESH_AFTER:
         turns.insert(0, (t0, "still"))
-    return [Offer(t, kind, tuple(next((r.value for r in reversed(shops) if r.t <= t + 1e-6), ()))) for t, kind in turns]
+    return [Offer(t, kind, tuple(next((r.value for r in reversed(shops) if r.t <= t + 1e-6), ())), at(level, t + LEVEL_LAG)) for t, kind in turns]
 
 
 def purse(readings: Sequence[Reading], events: Sequence[ShopEvent], cost: dict[str, int], end: float) -> list[Span]:
@@ -973,7 +975,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         elif seen is not None:
             r.gold_start = next((g.value for g in gold if g.t1 > seen + SETTLE and g.t0 < t1 - STAGE_LAG), None)
         r.gold_end = at(gold, t1 - REFRESH_BEFORE)
-        r.offers = offers(events, shops, t0, t1)
+        r.offers = offers(events, shops, level, t0, t1)
         r.sales = [x for x in sold if t0 <= x.t < t1]
         state = longest(health, t0, t1)
         r.health, r.rank = state if state else (None, None)

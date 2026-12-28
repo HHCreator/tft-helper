@@ -107,8 +107,7 @@ class Course:
 def course(game: Game, stock: Sequence[Stock], hands: Sequence[Hand], final: Collection[str], snap: Snapshot, planner: Planner | None) -> Course:
     """planner 是 None（旧版本的录像、没取到阵容详情）时，和选路有关的都没有。"""
     beats = _beats(game)
-    shops = Counter((r.level, snap.unit_cost(u)) for r in game.rounds if r.level and r.level == r.level_start
-                    for o in r.offers if o.kind != "still" for u in o.units if u)
+    shops = Counter((o.level, snap.unit_cost(u)) for r in game.rounds for o in r.offers if o.level and o.kind != "still" for u in o.units if u)
     out = Course(beats, shops=tuple((*key, n) for key, n in sorted(shops.items())),
                  bridges=tuple({r.level: r.board.units for r in game.rounds if r.board and r.level}.items()))
     if planner is None:
@@ -147,23 +146,23 @@ def _likes(game: Game) -> list[str]:
 
 def _down(r: Round, hand: Hand, later: Stock, routes: Sequence[Route], planner: Planner) -> Down | None:
     """later：下回合开始时的家底。"""
-    if r.rolls < DOWN or r.level not in ODDS:
+    offers = [o for o in r.offers if o.kind != "still"]
+    level = next((n for n, _ in Counter(o.level for o in offers if o.kind == "roll").most_common(1)), None)       # 搜到一半才升级的，照搜得最多的那一级算
+    if r.rolls < DOWN or level not in ODDS:
         return None
     mine = hand.copies or {}
-    keys = [k for x in routes if (k := planner.carry(x.comp)) and k.unit not in hand.sealed and mine.get(k.unit, 0) < k.need and ODDS[r.level][k.cost]]
+    keys = [k for x in routes if (k := planner.carry(x.comp)) and k.unit not in hand.sealed and mine.get(k.unit, 0) < k.need and ODDS[level][k.cost]]
     if not keys:
         return None
     key = max(keys, key=lambda k: mine.get(k.unit, 0) / k.need)          # 一样近的，照新选路的先后
     have, gone = mine.get(key.unit, 0), planner.usual[key.unit]
-    offers, bought = [o for o in r.offers if o.kind != "still"], [e.t for e in r.bought if e.unit == key.unit]
+    bought = [e.t for e in r.bought if e.unit == key.unit]
     seen, due = 0, 0.0
-    for o in offers:
-        level = r.level_start if o.kind == "refresh" else r.level       # 回合开头自动刷的，还是升级以前的概率
-        if level in ODDS:
-            seen += o.units.count(key.unit)
-            due += sum(map(bool, o.units)) * slot_chance(level, key.cost, POOL[key.cost] - gone - have - sum(t < o.t for t in bought))
-    chance, most = (hit_chance(r.level, key.cost, key.need, len(offers) + more, have, round(gone, 2)) for more in (0, (r.gold_end or 0) // 2))
-    return Down(r.stage, r.level, r.gold_start, r.gold_end, r.rolls, len(offers), key.unit, have, max(have + len(bought), later.copies.get(key.unit, 0)),
+    for o in (o for o in offers if o.level in ODDS):
+        seen += o.units.count(key.unit)
+        due += sum(map(bool, o.units)) * slot_chance(o.level, key.cost, POOL[key.cost] - gone - have - sum(t < o.t for t in bought))
+    chance, most = (hit_chance(level, key.cost, key.need, len(offers) + more, have, round(gone, 2)) for more in (0, (r.gold_end or 0) // 2))
+    return Down(r.stage, level, r.gold_start, r.gold_end, r.rolls, len(offers), key.unit, have, max(have + len(bought), later.copies.get(key.unit, 0)),
                 key.need, round(chance, 3), round(most, 3), seen, round(due, 2))
 
 

@@ -255,6 +255,17 @@ def test_shop_batches_and_cards_sold(zh, table):
     assert [(x.t, x.gold) for x in second.sales] == [(50, 4)]
 
 
+def test_each_batch_is_drawn_at_the_level_of_that_moment(zh, table):
+    """等级一秒才看一次，升完级马上搜的也算新的那一级；快开打才升级的，这回合占得最久的还是升级以前的。"""
+    log = Log(zh, table)(0, stage="4-1", bar=True, level=7).shop(0, "Sett Nasus Varus Kennen Elise", 60)
+    log.shop(5, "Galio Kayn KSante Taric Ziggs", 58)(28.3, gold=40).shop(29, "Lux Sett Annie Olaf Kayn", 38)(29.6, level=8).shop(31, "Braum Nasus Lulu Varus Elise", 36)
+    log(40, stage="4-2").shop(41, "Lux Sett Annie Olaf Kayn", 41)
+    first, second = build(log.rows, zh, table, 80)[0].rounds
+    assert [(o.kind, o.level) for o in first.offers] == [("still", 7), ("roll", 7), ("roll", 8), ("roll", 8)] and (first.level_start, first.level) == (7, 7)
+    assert [(o.kind, o.level) for o in second.offers] == [("refresh", 8)]
+    assert [o.level for r in build(Log(zh, table)(0, stage="4-1", bar=True).shop(5, "Sett Nasus Varus Kennen Elise").rows, zh, table, 20)[0].rounds for o in r.offers] == [None]
+
+
 def test_an_augment_that_takes_gold_is_not_a_roll(costs):
     """选海克斯时看不到商店，选完已经自动刷新过了：金币变少是海克斯扣的。"""
     log = Log()(0, bar=True).shop(1, "Sett Nasus Varus Kennen Elise", 50)(40, bar=False)(62, bar=True)
