@@ -91,6 +91,9 @@ def test_one_thing_at_a_time(game, zh, planner):
     (line,) = P._prompted([replace(d, moves=moves)])
     assert "什么都没发生 0%（1 回合）" in line and "只有野怪掉装备 100%（1 回合）" in line and "只有选秀拿装备 0%（1 回合）" in line
     assert "只有自动刷到四五费 100%（1 回合）" in line and "升级" not in line
+    when, rounds = P._moments([replace(d, moves=moves)] * 2)
+    assert when.endswith("定下来的回合：4-1 2 局")                                     # 定下来以后的 4-2 不算
+    assert rounds.endswith("几-1（野怪刚掉装备） 100%（2 回合）；几-3 0%（2 回合）；几-5（刚选完秀） 0%（2 回合）；几-6 100%（2 回合）；几-7（打野怪） 100%（2 回合）")
 
 
 def test_does_the_new_line_fit_the_items_better(game, zh, planner):
@@ -127,4 +130,7 @@ def test_sold_and_bought_again():
     held = [SimpleNamespace(copies=c) for c in ({}, {"甲": 1}, {}, {"甲": 2}, {})]
     assert [(a.at, a.how) for a in P.arrivals(SimpleNamespace(rounds=rounds), held)] == [(0, P.SHOP), (2, P.SHOP), (4, P.ROLL)]
     got = P.arrivals(SimpleNamespace(rounds=rounds), held)
+    fielded = [SimpleNamespace(stage=stage, offers=[], bought=[], board=SimpleNamespace(units=(u,), doubtful=lambda: ()), set_at=20.0, t1=30.0)
+               for stage, u in (("3-3", "甲"), ("3-5", "乙"), ("3-6", "丙"))]
+    assert [(a.unit, a.how) for a in P.arrivals(SimpleNamespace(rounds=fielded), held)] == [("乙", P.DRAFT), ("丙", P.GIFT)]       # 选完秀马上上场的
     assert P.came(got, "甲", 3, 70.0, 130.0) == (P.SHOP, 0) and P.came(got, "甲", 3, 90.0, 130.0) == (P.SHOP, 1) and P.came(got, "乙", 3, 0.0, 130.0) is None

@@ -3,10 +3,11 @@
 “定下来”（digest.settled_at）是场上一直有一半以上是最后那套的人的第一个回合。这里看它前面发生了什么：
 
 - 手里：最后那套的人到手了几个、场上有几个，多出来的就是放在备战席上铺垫的；买牌的钱有几成花在他们身上。
-- 来路：每个英雄是商店自动刷到的、花钱搜到的，还是没见他买就有了（选秀、野怪、海克斯给的）。
+- 来路：每个英雄是商店自动刷到的、花钱搜到的，还是没见他买就有了（选秀、野怪、海克斯给的；选完秀马上上场的算选秀拿到）。
   换人的那回合才到手，是当场变；早就在手里，是备好了再变。
 - 线索：每回合开始时手里的东西，能不能把他最后走的那条排进前三（choice.pointing）。从哪回合起一直排得进，就是从那时起看得出来。
-- 起因：还没定的回合里，只发生了一件事（野怪掉了装备、白来一张四五费……）的，有几成就此大变阵、定下来，和什么都没发生的比。
+- 时候：还没定的时候，每个阶段的第几回合最常大变阵、定下来。
+- 起因：还没定的回合里，只发生了一件事（野怪掉了装备、自动刷到四五费……）的，有几成就此大变阵、定下来，和什么都没发生的比。
 - 早早见到的四费五费：买没买，最后用没用上，和没见到的比。
 """
 
@@ -24,7 +25,7 @@ from tft_helper.vod.stock import Stock
 if TYPE_CHECKING:
     from tft_helper.vod.digest import Digest, Turn
 
-SHOP, ROLL, GIFT = "自动刷到", "搜到", "白拿"      # 英雄是怎么到手的。白拿：没见他买，场上就有了
+SHOP, ROLL, DRAFT, GIFT = HOWS = "自动刷到", "搜到", "选秀拿到", "白拿"      # 英雄是怎么到手的。后两种都是没见他买，场上就有了
 OFFERS = {"refresh": SHOP, "roll": ROLL}
 DEAR = 4                      # 四费起算贵的牌
 SOON = "4-1"                  # 这回合以前见到的四费五费算早
@@ -32,6 +33,8 @@ BEFORE = (-6, -4, -2, 0, 1)   # 看定下来的前后几回合
 SPENT = (("前 6 回合以前", -99, -6), ("前 5 到 3 回合", -5, -3), ("前 2 回合", -2, -1), ("那回合", 0, 0), ("以后", 1, 99))
 COSTS = (("三费以下", 0, 3), ("四费", 4, 4), ("五费以上", 5, 99))
 FITS = 0.25                   # 装备用得上几件，差这么多以内算一样
+AFTER_DRAFT = 5               # 几-4 选秀，几-5 第一次看到选的人上场
+MARKED = {1: "野怪刚掉装备", 2: "3-2、4-2 选海克斯", 5: "刚选完秀", 7: "打野怪"}      # 一个阶段里不一样的几个回合
 
 
 @dataclass(frozen=True)
@@ -105,7 +108,8 @@ def arrivals(game: Game, held: Sequence[Stock]) -> tuple[Arrival, ...]:
                 out.append(Arrival(what, k, t, source))
         if r.board and k:                # 第一回合本来就有的，不知道怎么来的
             unsure = set(r.board.doubtful())
-            out += [Arrival(u, k, min(r.set_at, r.t1), GIFT) for u in r.board.units if u not in mine and u not in unsure]
+            how = DRAFT if stage_key(r.stage)[1] == AFTER_DRAFT else GIFT
+            out += [Arrival(u, k, min(r.set_at, r.t1), how) for u in r.board.units if u not in mine and u not in unsure]
     return tuple(out)
 
 
@@ -181,7 +185,22 @@ def prepared(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
     if not found:
         return []
     return [f"铺垫和决定（定下来 = 场上一直有一半以上是最后那套的人；看得到是哪回合的 {len(found)} 局）：",
-            *_gathered(found, snap), *_sourced(found, snap), *_pointed(found), *_prompted(found), *_swapped(found), *_dears(digests)]
+            *_moments(found), *_prompted(found), *_swapped(found), *_gathered(found, snap), *_sourced(found, snap), *_pointed(found), *_dears(digests)]
+
+
+def _open(found: Sequence[Digest]) -> list[tuple[Turn, bool]]:
+    """还没定的每个回合（算上定下来那回合）：换了谁，是不是就此大变阵或者定下来。"""
+    return [(t, t.big or t.stage == d.settled) for d in found for t in d.moves if not t.early and position(t.stage) <= position(d.settled)]
+
+
+def _moments(found: Sequence[Digest]) -> list[str]:
+    """定下来的都在哪回合；还没定的时候，每个阶段的第几回合最常大变阵、定下来。"""
+    landed = sorted(Counter(d.settled for d in found).items(), key=lambda x: position(x[0]))
+    seen: dict[int, list[bool]] = {}
+    for t, changed in _open(found):
+        seen.setdefault(stage_key(t.stage)[1], []).append(changed)
+    said = "；".join(f"几-{n}{f'（{MARKED[n]}）' if n in MARKED else ''} {mean(got):.0%}（{len(got)} 回合）" for n, got in sorted(seen.items()))
+    return [f"  定下来的回合：{'、'.join(f'{stage} {n} 局' for stage, n in landed)}", f"  还没定的回合里，就此大变阵或者定下来的，按第几回合分：{said}"]
 
 
 def _gathered(found: Sequence[Digest], snap: Snapshot) -> list[str]:
@@ -217,10 +236,10 @@ def _sourced(found: Sequence[Digest], snap: Snapshot) -> list[str]:
         waits = [wait for _, _, wait in got if wait]
         if got:
             said = _parts((f"备着的（中位放了 {median(waits):g} 回合）" if wait else f"当场{how}" for _, how, wait in got),
-                          [f"备着的（中位放了 {median(waits):g} 回合）" if waits else "", *(f"当场{how}" for how in (ROLL, SHOP, GIFT))])
+                          [f"备着的（中位放了 {median(waits):g} 回合）" if waits else "", *(f"当场{how}" for how in HOWS)])
             out.append(f"  {word}换上来的 {len(got)} 个人：{said}")
     pieces = [(snap.unit_cost(p.unit), p) for d in found for p in d.prep.pieces]
-    said = "；".join(f"{word} {_parts((p.how for _, p in group), (SHOP, ROLL, GIFT))}（{len(group)} 个）" for word, low, high in COSTS
+    said = "；".join(f"{word} {_parts((p.how for _, p in group), HOWS)}（{len(group)} 个）" for word, low, high in COSTS
                     if (group := [x for x in pieces if low <= x[0] <= high]))
     return [*out, f"  最后场上的人是怎么来的：{said}"] if said else out
 
@@ -259,16 +278,13 @@ CAUSES: tuple[tuple[str, Callable[["Turn"], bool]], ...] = (
 def _prompted(found: Sequence[Digest]) -> list[str]:
     """还没定的回合里，只发生了一件事的，有几成就此大变阵、定下来。一起发生好几件的说不清是哪件，不算。"""
     seen: dict[str, list[bool]] = {}
-    for d in found:
-        for t in d.moves:
-            if t.early or position(t.stage) > position(d.settled):
-                continue
-            causes = [name for name, yes in CAUSES if yes(t)]
-            if len(causes) <= 1:
-                seen.setdefault(causes[0] if causes else "什么都没发生", []).append(t.big or t.stage == d.settled)
+    for t, changed in _open(found):
+        causes = [name for name, yes in CAUSES if yes(t)]
+        if len(causes) <= 1:
+            seen.setdefault(causes[0] if causes else "什么都没发生", []).append(changed)
     order = ["什么都没发生", *(name for name, _ in CAUSES)]
     said = "；".join(f"{'' if name == order[0] else '只有'}{name} {mean(seen[name]):.0%}（{len(seen[name])} 回合）" for name in order if name in seen)
-    return [f"  还没定的回合里，就此大变阵或者定下来的：{said}"]
+    return [f"  按刚发生了什么分：{said}"]
 
 
 def _swapped(found: Sequence[Digest]) -> list[str]:
@@ -292,8 +308,8 @@ def _dears(digests: Sequence[Digest]) -> list[str]:
     if not dears:
         return []
     said = []
-    for word, how in ((f"{SHOP}买下的", SHOP), (f"{ROLL}买下的", ROLL), (f"{GIFT}的（上了场才看得到）", GIFT), ("见到没买的", "")):
-        if group := [x for x in dears if x.how == how]:
+    for word, hows in ((f"{SHOP}买下的", (SHOP,)), (f"{ROLL}买下的", (ROLL,)), ("选秀拿到、白拿的（上了场才看得到）", (DRAFT, GIFT)), ("见到没买的", ("",))):
+        if group := [x for x in dears if x.how in hows]:
             said.append(f"{word} {len(group)} 张，最后在场上 {mean(x.kept for x in group):.0%}、带两件以上装备 {mean(x.loaded for x in group):.0%}")
     total, kept, loaded = (sum(d.prep.rest[k] for d in digests if d.prep) for k in range(3))
     return [f"  {SOON} 以前的四费五费（要解锁的不算）：{'；'.join(said)}" + (f"；没见到的 {kept / total:.0%}、{loaded / total:.0%}" if total else "")]
