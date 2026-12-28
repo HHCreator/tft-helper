@@ -863,12 +863,13 @@ def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: f
 def head_count(readings: Iterable[Reading], t0: float, t1: float) -> tuple[int, int, float] | None:
     """这回合备战时棋盘上的大字“6/6”：(场上人数, 人口, 看到的时间)。没看到是 None。
 
-    要打起来时，传送门的光会盖住前面那个数字，“8/8”读成“2/8”：人口按最后看到的，人数取同样人口里最多的。"""
+    要打起来时，传送门的光会盖住前面那个数字，“8/8”读成“2/8”：人口按最后看到的，人数取同样人口里最多的。
+    换人时会先多放一个上去，写成红的“7/6”：开打时最多还是 6 个。"""
     seen = [(r.value, r.t) for r in readings if r.kind == "units" and t0 <= r.t < t1 - STAGE_LAG]
     if not seen:
         return None
     cap = seen[-1][0][1]
-    on, when = max((value[0], t) for value, t in seen if value[1] == cap)
+    on, when = max((min(value[0], cap), t) for value, t in seen if value[1] == cap)
     return on, cap, when
 
 
@@ -1012,7 +1013,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         rounds.append(r)
 
     previous: BoardGuess | None = None
-    for r, guess, count in zip(rounds, solve_game(clues, table), counted):
+    for r, guess, count, clue in zip(rounds, solve_game(clues, table), counted, clues):
         if guess is None and r.fought and len(r.fought) >= min(r.size or 0, TEAM_ROWS):       # 没有羁绊栏，但是打完时能显示的都看到了
             seen_all = tuple(sorted(r.fought, key=lambda u: -table.cost[u]))
             guess = BoardGuess(seen_all, dict.fromkeys(seen_all, 1.0), seen=seen_all)
@@ -1020,6 +1021,8 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         if guess is None:
             continue
         r.unseen = max(0, count - len(guess.units))
+        if clue is not None and clue.spare is not None:       # 伤害统计里每行都认得出谁：人数多出来的是重名的，不是没看到
+            r.unseen = min(r.unseen, max(0, clue.spare - sum(u not in r.fought for u in guess.units)))
         if previous is not None:
             r.entered = tuple(u for u in guess.units if u not in previous.units)
             r.left = tuple(u for u in previous.units if u not in guess.units)
@@ -1037,8 +1040,10 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     game.augments = match_picks(game.picks, readings, end)
     match_items(game.picks, readings)
     game.copies = dict(Counter(e.unit for r in rounds for e in r.bought))
+    # 出局那一下只看得到一眼，后面跟着的数又常常认错，整理血量时会当成闪了一下去掉，所以照原来的读数找。
     # 血量没了以后，自己那一行还会往上跳：排第几照刚没的那一眼
-    left, rank = next((s.value for s in health if s.value[0] <= 0), health[-1].value) if health else (None, None)
+    dead = next((r.value for r in readings if r.kind == "health" and r.t >= end and r.value[0] <= 0), None) if over else None
+    left, rank = dead or (health[-1].value if health else (None, None))
     game.last_rank = rank
     game.place = results[-1]["place"] if results else top_two(left, rank) if over and health else None
     game.over = over
@@ -1055,7 +1060,10 @@ def _settle_stars(rounds: list[Round]) -> None:
     copies: Counter[str] = Counter()
     known: dict[str, int] = {}
     for r in rounds:
-        copies.update(e.unit for e in r.bought)
+        copies.update(e.unit for e in r.bought if e.t <= r.set_at)
+        for u, stars in r.fought.items():      # 够升星的会自己合起来：打的时候几星，手里的张数就不会比这多，买得多的是卖掉过
+            copies[u] = min(copies[u], 3 ** stars - 1)
+        copies.update(e.unit for e in r.bought if e.t > r.set_at)
         known.update(r.fought)
         r.stars = {u: r.fought.get(u) or max(known.get(u, 1), star_guess(copies[u])) for u in (r.board.units if r.board else r.fought)}
 

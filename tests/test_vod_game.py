@@ -8,14 +8,16 @@ import pytest
 
 from vod_fake import en, item, table, trait_panel, unit, units, zh  # noqa: F401 — zh / en / table 是 fixture
 from tft_helper.dev.follow import emblem_traits
-from tft_helper.vod.board import TraitCount
+from tft_helper.vod.board import BoardGuess, TraitCount
 from tft_helper.vod.detail import story
 from tft_helper.vod.game import (
     AugmentPick,
+    Round,
     ShopEvent,
     Span,
     _panel,
     _panels,
+    _settle_stars,
     _spare,
     build,
     choices,
@@ -435,6 +437,20 @@ def test_an_augment_icon_lost_later_is_filled_in_from_the_pick(zh):
     assert match_picks([], log.rows, 100) == ("DA_EpicRolldown", "DA_BeltSmith1")
 
 
+def test_copies_sold_again_do_not_make_three_stars():
+    """买过 11 张，打的时候还是两星：卖掉过，手里最多 8 张。开打以后又买到的第九张照样算。"""
+    kennen = unit("Kennen")
+
+    def stars(copies: int, late: int) -> list[int]:
+        bought = [ShopEvent(1 + k, "buy", kennen) for k in range(copies)] + [ShopEvent(35, "buy", kennen)] * late
+        rounds = [Round(stage, k * 40, k * 40 + 40, set_at=k * 40 + 30, board=BoardGuess((kennen,), {kennen: 1.0})) for k, stage in enumerate(("4-1", "4-2", "4-3"))]
+        rounds[0].bought, rounds[0].fought = bought, {kennen: 2}
+        _settle_stars(rounds)
+        return [r.stars[kennen] for r in rounds]
+
+    assert stars(11, 0) == [2, 2, 2] and stars(8, 1) == [2, 3, 3]
+
+
 def test_the_game_ends_when_the_place_is_shown(zh, table):
     """出局以后画面上还会跳出下一回合，那不是自己的；最后的棋盘照结算页上看到的头像来定。"""
     log = Log(zh, table)(0, stage="4-6", bar=True, level=8, health=[24, 6]).shop(1, "Thresh Mel Jhin Taric Zac", 50)
@@ -516,6 +532,17 @@ def test_top_two_go_straight_back_to_the_lobby(zh, table):
     assert top_two(12, 3) is None and top_two(-4, 5) is None and top_two(-4, None) is None
 
 
+def test_the_last_blow_is_seen_only_once(zh, table):
+    """出局那一下常常是最后一眼，或者只有几秒：后面跟着的是认错的数、别的行。没了就是没了，不能当成还活着、拿了第一。"""
+    start = lambda: Log(zh, table)(0, stage="5-5", bar=True, level=8, health=[9, 6])(50, bar=False)  # noqa: E731
+    last = lambda log, end=140.0: build(log.rows, zh, table, end)[0]  # noqa: E731
+    end = last(start()(52, health=[9, 1])(60, health=[-1, 2]))
+    assert (end.place, end.over, end.t1, end.last_rank) == (2, True, 60, 2)
+    # 负号没认出来，又认成 1，自己那一行还往上跳：排第几照刚没的那一眼
+    jumpy = last(start()(60, health=[-1, 6])(64, health=[1, 3])(66, health=[1, 2])(68, health=[-1, 6]))
+    assert jumpy.over and jumpy.last_rank == 6 and jumpy.place in (None, 6)
+
+
 def test_a_level_can_jump(zh, table):
     """“时间跳跃”三回合不能买牌，然后一次给 32 经验：从 3 级直接升到 6 级，后面的也照样认。"""
     log = Log(zh, table)(0, stage="2-3", bar=True, level=3)(40, stage="2-5", level=6)(80, stage="2-6")(120, stage="2-7", level=7)
@@ -536,6 +563,22 @@ def test_the_portal_does_not_change_how_many_are_on_board(zh, table):
     log = Log(zh, table)(0, stage="4-2", bar=True, level=8)(3, units=[7, 8])(9, units=[8, 8])(30, units=[2, 8])
     log(60, stage="4-3")(62, units=[8, 8])(70, level=9, units=[8, 9])(75, units=[9, 9])(90, units=[1, 9])
     assert [r.size for r in build(log.rows, zh, table, 120.0)[0].rounds] == [8, 9]
+
+
+def test_one_too_many_while_swapping(zh, table):
+    """换人时先多放一个上去，写成红的“7/6”：开打时最多还是 6 个。"""
+    log = Log(zh, table)(0, stage="3-5", bar=True, level=6)(3, units=[6, 6])(20, units=[7, 6])(21, units=[6, 6])(40, stage="3-6")(42, units=[7, 6])
+    assert [r.size for r in build(log.rows, zh, table, 80.0)[0].rounds] == [6, 6]
+
+
+def test_two_of_the_same_are_not_someone_missing(zh, table):
+    """场上有两个同名的：人数比不同的英雄多，可是伤害统计里每一行都认得出谁，不是没看到。"""
+    board = "Jhin Mel Galio Nasus Lucian"
+    log = Log(zh, table)(0, stage="3-5", bar=True, level=6).board(5, board)(6, units=[6, 6]).team(38, board + " Nasus")
+    log(40, stage="3-6").board(45, board)(46, units=[6, 6]).team(78, "Jhin Mel Galio Nasus")
+    first, second = build(log.rows, zh, table, 80.0)[0].rounds
+    assert set(first.board.units) == set(units(board)) == set(second.board.units) and (first.size, second.size) == (6, 6)
+    assert first.unseen == 0 and second.unseen == 1                       # 第二回合还差两行没看到，说不准
 
 
 def test_damage_numbers_opened_while_planning_are_from_the_last_fight():
