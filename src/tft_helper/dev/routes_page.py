@@ -1,37 +1,41 @@
-"""“选路”页（开发者功能）：按“装备”页点的装备、手里几张关键牌、几家在抢，排出几条路。
+"""“选路”页（开发者功能）：手里有谁、装备、选了的海克斯最指着哪三条路（算法见 follow.py）。
 
 - 装备直接用“装备”页的（散件、成装都算），改装备回“装备”页点，或者打开“认装备”自动填；
-- 上面选现在到哪一回合；点关键牌的头像加张数，点下面的“几家”改同行。没点过的按平时算；
+- 选现在到哪一回合，再点手里的英雄加张数（场上、备战席都算）。平时只列这时候最常见的几个，按“全部英雄”全列出来；
+- 海克斯：局内刚认出来的三张会列成按钮，点选了的那张；也可以搜名字；
+- 每条路写着手里的什么指着它、这个等级先上谁过渡、关键牌追到的概率；几家在抢这些关键牌，在最下面那一排改；
 - 阵容的详情第一次打开这一页时在后台下载（routes_load.py），数据每小时更新时跟着换。
 """
 
 from __future__ import annotations
 
 import threading
-from dataclasses import replace
-from typing import Callable
+from typing import Callable, Mapping, Sequence
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QMouseEvent, QShowEvent
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QMouseEvent, QPainter, QPaintEvent, QShowEvent
+from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
+from tft_helper import advisor
 from tft_helper.advisor import unlock_text
 from tft_helper.data.metatft import MetaTftClient, MetaTftError
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.routes import DOUBT, START, Advice, Hand, KeyUnit, Planner, Round, Route, round_text
+from tft_helper.dev import follow
+from tft_helper.dev.routes import DOUBT, Advice, Hand, Planner, Round, Route, round_text
 from tft_helper.dev.routes_load import load_planner
 from tft_helper.kit.cache import CachingClient
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.overlay import ClickableRow, ItemsPage, clear_rows, rich_label, scroll
-from tft_helper.ui.theme import DIM, GOOD, STAR, WARN, dim, span, unit_html
-from tft_helper.ui.widgets import FlowLayout, ItemStrip, ItemTile, UnitTile
+from tft_helper.ui.theme import GOOD, STAR, WARN, dim, span, unit_html
+from tft_helper.ui.widgets import FlowLayout, ItemStrip, ItemTile, PortraitRow, UnitTile, draw_badge
 
-TOP = 4                      # 最多列几条路
-KEY_ROUTES = 6               # 没点“全部”时，列前几条路的关键牌
-MAX_RIVALS = 7
+COMMON = 24                  # 没点“全部英雄”时，列这个等级场上最常见的几个
+MOST_COPIES, MAX_RIVALS = 9, 7
+MATCHES = 6                  # 搜海克斯时最多列几个
 ROUNDS: tuple[tuple[str, Round], ...] = (
     ("3-2 前", (2, 1)), ("3-2", (3, 2)), ("3-5", (3, 5)), ("4-2", (4, 2)), ("5-1 后", (5, 1)),
 )
+CLICKS = {Qt.MouseButton.LeftButton: 1, Qt.MouseButton.RightButton: -1}
 
 
 def step(value: int | None, delta: int, limit: int) -> int | None:
@@ -43,98 +47,215 @@ def step(value: int | None, delta: int, limit: int) -> int | None:
     return min(value + delta, limit)
 
 
-class KeyTile(QWidget):
-    """一张关键牌：头像和手里几张（左键 +1，右键 −1），最下面是几家在抢（一样点）。"""
+def flow_box(spacing: int = 2, line_spacing: int = 4) -> tuple[QWidget, FlowLayout]:
+    """一块放不下自动换行的地方。"""
+    box = QWidget()
+    policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+    policy.setHeightForWidth(True)
+    box.setSizePolicy(policy)
+    return box, FlowLayout(box, spacing=spacing, line_spacing=line_spacing)
 
-    copies_clicked = Signal(str, int)
-    rivals_clicked = Signal(str, int)
 
-    def __init__(self, icons: IconCache, snap: Snapshot, key: KeyUnit) -> None:
-        super().__init__()
-        self.key = key
+def fill(box: QWidget, flow: FlowLayout, old: Sequence[QWidget], new: Sequence[QWidget]) -> None:
+    """把 flow 里的 old 换成 new；一个都没有时整块不占地方。"""
+    for widget in old:
+        flow.removeWidget(widget)
+        widget.hide()
+        widget.setParent(None)
+        widget.deleteLater()
+    for widget in new:
+        flow.addWidget(widget)
+    flow.invalidate()
+    box.updateGeometry()
+    box.setVisible(bool(new))
+
+
+class HandTile(UnitTile):
+    """一个英雄，头像右下角是手里几张（左键 +1，右键 −1）。"""
+
+    stepped = Signal(str, int)
+    BADGE = 15
+
+    def __init__(self, icons: IconCache, snap: Snapshot, unit: str) -> None:
+        super().__init__(icons, snap, unit)
+        self.copies = 0
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(0)
-        box.addWidget(UnitTile(icons, snap, key.unit), 0, Qt.AlignmentFlag.AlignHCenter)
-        self.copies = QLabel()
-        self.rivals = QLabel()
-        self.copies.setToolTip("手里几张（1 个两星算 3 张）：左键 +1，右键 −1；没点过的按平时算")
-        self.rivals.setToolTip("同桌另外几家在用这张牌：左键 +1，右键 −1；没点过的按平时算")
-        for label in (self.copies, self.rivals):
-            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            label.setFixedHeight(16)
-            box.addWidget(label)
-        self.rivals.setStyleSheet("background:rgba(255,255,255,18); border-radius:4px")
-        self.setFixedWidth(48)
 
-    def set_values(self, copies: int | None, usual_copies: int, rivals: int | None, usual_rivals: float) -> None:
-        self.copies.setText(dim(f"约 {usual_copies} 张", 10) if copies is None else span(f"{copies} 张", GOOD, bold=True, size=11))
-        self.rivals.setText(dim(f"约 {usual_rivals:.1f} 家", 10) if rivals is None
-                            else span(f"{rivals} 家", WARN if rivals else GOOD, bold=True, size=11))
+    def set_copies(self, copies: int) -> None:
+        self.copies = copies
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        if self.copies:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            right = (self.width() + self.ICON) / 2 + 2
+            draw_badge(p, QRectF(right - self.BADGE, self.STAR_PAD + self.ICON - self.BADGE, self.BADGE, self.BADGE), str(self.copies), GOOD)
+            p.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         event.accept()   # 接住按下，松开时才收得到
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        delta = {Qt.MouseButton.LeftButton: 1, Qt.MouseButton.RightButton: -1}.get(event.button())
-        spot = event.position().toPoint()
-        if delta is None or not self.rect().contains(spot):
-            return
-        clicked = self.rivals_clicked if spot.y() >= self.rivals.y() else self.copies_clicked
-        clicked.emit(self.key.unit, delta)
+        if event.button() in CLICKS and self.rect().contains(event.position().toPoint()):
+            self.stepped.emit(self.unit_id, CLICKS[event.button()])
+
+
+class RivalButton(QPushButton):
+    """一张关键牌有几家在抢（左键 +1，右键 −1）；没点过的按平时算。"""
+
+    stepped = Signal(str, int)
+
+    def __init__(self, name: str, unit: str, rivals: int | None, usual: float) -> None:
+        super().__init__(f"{name} 约 {usual:.1f} 家" if rivals is None else f"{name} {rivals} 家")
+        self.unit = unit
+        self.setObjectName("small")
+        self.setCheckable(True)
+        self.setChecked(rivals is not None)
+        self.setToolTip("同桌另外几家在用这张牌：左键 +1，右键 −1；没点过的按平时算")
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() in CLICKS and self.rect().contains(event.position().toPoint()):
+            self.stepped.emit(self.unit, CLICKS[event.button()])
+
+
+class AugmentPicker(QWidget):
+    """选了哪几个海克斯：点局内刚认出来的三张里选了的那张，或者搜名字；再点一下就是没选。"""
+
+    changed = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.snap: Snapshot | None = None
+        self.picked: list[str] = []         # 按选的先后，第一个当 2-1 选的
+        self.seen: tuple[str, ...] = ()     # 局内刚认出来的三张
+        self.buttons: list[QPushButton] = []
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        head.addWidget(QLabel("选了的海克斯"))
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("搜名字；按选的先后点，第一个是 2-1 的")
+        self.search.setClearButtonEnabled(True)
+        head.addWidget(self.search, 1)
+        layout.addLayout(head)
+        self.box, self.flow = flow_box(4)
+        layout.addWidget(self.box)
+        self.box.hide()
+        self.search.textChanged.connect(lambda _t: self.show_buttons())
+
+    def set_snapshot(self, snap: Snapshot) -> None:
+        self.snap = snap
+        self.picked = [a for a in self.picked if a in snap.augments]
+        self.show_buttons()
+
+    def set_seen(self, augments: Sequence[str]) -> None:
+        """局内认出了三选一。认完（卡片收起来）以后留着，等点了选的那张，或者下一次三选一。"""
+        if augments and tuple(augments) != self.seen:
+            self.seen = tuple(augments)
+            self.show_buttons()
+
+    def clear(self) -> None:
+        self.picked, self.seen = [], ()
+        self.search.clear()
+        self.show_buttons()
+
+    def offered(self) -> list[str]:
+        """能点的：搜到的；没在搜时是局内刚认出来的。"""
+        text = advisor._norm(self.search.text())
+        if self.snap is None:
+            return []
+        if not text:
+            return [a for a in self.seen if a in self.snap.augments and a not in self.picked]
+        hits = [a for a in self.snap.augments.values() if text in advisor._norm(a.name) and a.id not in self.picked]
+        return [a.id for a in sorted(hits, key=lambda a: (len(a.name), a.name))[:MATCHES]]
+
+    def toggle(self, augment: str) -> None:
+        if augment in self.picked:
+            self.picked.remove(augment)
+        else:
+            self.picked.append(augment)
+            self.seen = ()
+            self.search.blockSignals(True)
+            self.search.clear()
+            self.search.blockSignals(False)
+        self.show_buttons()
+        self.changed.emit()
+
+    def show_buttons(self) -> None:
+        old, self.buttons = self.buttons, []
+        for augment in (*self.picked, *self.offered()):
+            chosen = augment in self.picked
+            button = QPushButton(f"{self.snap.name(augment)} ×" if chosen else f"+ {self.snap.name(augment)}")
+            button.setObjectName("small")
+            button.setCheckable(True)
+            button.setChecked(chosen)
+            button.setToolTip(self.snap.augments[augment].desc)
+            button.clicked.connect(lambda _c=False, a=augment: self.toggle(a))
+            self.buttons.append(button)
+        fill(self.box, self.flow, old, self.buttons)
 
 
 class RouteCard(ClickableRow):
-    """一条路：预计名次、名字、现在该做什么；用得上的装备；每张关键牌追到的概率。点了打开阵容。"""
+    """一条路：名字、现在该做什么；手里的什么指着它；这个等级先上谁过渡；关键牌追到的概率。点了打开阵容。"""
 
-    def __init__(self, icons: IconCache, planner: Planner, route: Route, advice: Advice) -> None:
-        picked = route is advice.pick
-        super().__init__(route.comp.id, card_title_html(route, picked=picked, locked=advice.lock is not None))
+    def __init__(self, icons: IconCache, planner: Planner, hand: Hand, route: Route, *, picked: bool) -> None:
+        super().__init__(route.comp.id, card_title_html(route, picked=picked))
         self.setProperty("target", "true" if picked else "false")
+        mine = follow.held(hand)
         row = QHBoxLayout()
         row.setSpacing(3)
         for item, _ in route.items:
             row.addWidget(ItemTile(icons, planner.snap, item, size=20))
-        self.why = rich_label(card_why_html(route))
-        self.why.setContentsMargins(3, 0, 0, 0)
+        self.why = rich_label(card_why_html(planner, mine, route))
+        self.why.setContentsMargins(3 if route.items else 0, 0, 0, 0)
         row.addWidget(self.why, 1, Qt.AlignmentFlag.AlignVCenter)
         self.box.addLayout(row)
+        team = QHBoxLayout()
+        team.setSpacing(6)
+        self.fillers = follow.fillers(planner, hand, route.comp)
+        self.team = rich_label(dim(f"{len(self.fillers)} 级常上"))
+        self.team.setToolTip("走这条路的人，这个等级时场上最常是这几个；暗的是手里还没有的")
+        portraits = PortraitRow(icons, planner.snap, self.fillers, size=24, dimmed=set(self.fillers) - mine)
+        team.addWidget(self.team, 0, Qt.AlignmentFlag.AlignVCenter)
+        team.addWidget(portraits, 0, Qt.AlignmentFlag.AlignVCenter)
+        team.addStretch(1)
+        self.box.addLayout(team)
         self.keys = rich_label(card_keys_html(planner, route))
         self.box.addWidget(self.keys)
         for label in (self.why, self.keys):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
 
-def card_title_html(route: Route, *, picked: bool, locked: bool) -> str:
-    """picked：是首选；locked：首选已经该锁了，别的路就只是备选。首选到了定阵的回合却不划算时，写先别锁。"""
-    when = "" if route.ready else f"，{round_text(route.lock_at)} 定"
+def card_title_html(route: Route, *, picked: bool) -> str:
+    """picked：是首选。还没到这类阵容开始搭架子的回合时，写先照它走。"""
     if picked:
-        what = span(("现在锁" if locked else "先别锁" if route.ready else "首选") + when, STAR, bold=True)
+        what = span("照它搭" if route.ready else f"先照它走，{round_text(follow.OPEN[route.level][0])} 起认真搭", STAR, bold=True)
     else:
-        what = dim(("备选" if locked or route.ready else "先留着") + when)
-    return f"{span(f'{route.place:.2f}', STAR if picked else DIM, bold=True, size=13)}　<b>{route.comp.name}</b>　{what}"
+        what = dim("备选")
+    return f"<b>{route.comp.name}</b>　{what}"
 
 
-def _change(name: str, value: float) -> str:
-    """手牌、同行让预计名次变了多少；几乎没变时不写。"""
-    if abs(value) < 0.05:
-        return ""
-    return "，" + span(f"{name}{'让它好' if value < 0 else '让它差'} {abs(value):.2f}", GOOD if value < 0 else WARN)
-
-
-def card_why_html(route: Route) -> str:
-    return dim(f"平时 {route.comp.avg:.2f}") + _change("手牌", route.cards) + _change("同行", route.crowd)
+def card_why_html(planner: Planner, mine: frozenset[str], route: Route) -> str:
+    """手里的什么指着它，平时第几、同行让它变多少。"""
+    clues = dict(zip(follow.FACTORS, route.clues))
+    stay = [u for u in route.comp.units if u in mine]
+    parts = [f"手里 {len(stay)} 个留到最后（{'、'.join(planner.snap.short_name(u) for u in stay)}）"] if stay else []
+    if clues.get("海克斯和纹章"):
+        parts.append(f"海克斯、纹章指着它 {clues['海克斯和纹章']:.0f} 样")
+    crowd = "" if abs(route.crowd) < 0.05 else "，" + span(f"同行让它{'好' if route.crowd < 0 else '差'} {abs(route.crowd):.2f}", GOOD if route.crowd < 0 else WARN)
+    return "，".join([*parts, dim(f"平时第 {route.comp.avg:.2f}")]) + crowd
 
 
 def card_keys_html(planner: Planner, route: Route) -> str:
     parts = [f"{unit_html(planner.snap, k.key.unit)} {k.chance:.0%}" for k in route.keys]
     text = dim("追到的概率：") + "　".join(parts)
-    start = planner.start_copies(route.comp)
-    if start is not None and start[0].cost < 4:
-        key, counts = start
-        words = [f"{who} {'追不到' if n is None else f'{n} 张'}" for who, n in zip(("没人抢", "一家在抢", "两家在抢"), counts)]
-        text += "<br>" + dim(f"{planner.snap.short_name(key.unit)}起步：" + "，".join(words))
     for unit in planner.locked(route.comp):
         text += "<br>" + dim(f"{planner.snap.short_name(unit)} 要先解锁{'，得攒几回合' if planner.slow(unit) else ''}：{unlock_text(planner.snap, unit)}")
     return text
@@ -162,9 +283,10 @@ class RoutesPage(QWidget):
         self.note = ""
         self.copies: dict[str, int] = {}
         self.rivals: dict[str, int] = {}
-        self._keys: dict[str, KeyUnit] = {}      # 列过的关键牌：点过张数的，换了装备也留着
+        self._points: Mapping[str, Sequence[str]] = {}      # 海克斯、纹章指着谁
         self._loading: Snapshot | None = None
-        self.tiles: list[KeyTile] = []
+        self.tiles: list[HandTile] = []
+        self.crowds: list[RivalButton] = []
         self.cards: list[RouteCard] = []
 
         layout = QVBoxLayout(self)
@@ -194,10 +316,10 @@ class RoutesPage(QWidget):
             self.rounds.addButton(button, i)
             rounds.addWidget(button)
         rounds.addStretch(1)
-        self.everything = QPushButton("全部关键牌")
+        self.everything = QPushButton("全部英雄")
         self.everything.setObjectName("small")
         self.everything.setCheckable(True)
-        self.everything.setToolTip(f"平时只列前 {KEY_ROUTES} 条路的关键牌，按下后列出接得上手里装备的所有路的")
+        self.everything.setToolTip(f"平时只列这个等级场上最常见的 {COMMON} 个，按下后全列出来")
         rounds.addWidget(self.everything)
         layout.addLayout(rounds)
         self.status = rich_label()
@@ -210,18 +332,24 @@ class RoutesPage(QWidget):
         inner = QVBoxLayout(body)
         inner.setContentsMargins(0, 0, 6, 0)
         inner.setSpacing(6)
-        self.tile_box = QWidget()
-        policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-        policy.setHeightForWidth(True)
-        self.tile_box.setSizePolicy(policy)
-        self.flow = FlowLayout(self.tile_box, spacing=2, line_spacing=6)
+        self.picker = AugmentPicker()
+        inner.addWidget(self.picker)
+        inner.addWidget(rich_label(dim("手里有谁：左键加一张，右键减一张；场上、备战席都算，两星算 3 张")))
+        self.tile_box, self.flow = flow_box()
         inner.addWidget(self.tile_box)
         self.result = rich_label()
         inner.addWidget(self.result)
         self.list = QVBoxLayout()
         self.list.setSpacing(4)
         self.list.addStretch(1)
-        inner.addLayout(self.list, 1)
+        inner.addLayout(self.list)
+        self.crowd_note = rich_label(dim("同桌几家在抢：左键加一家，右键减一家；没点过的按平时算"))
+        inner.addWidget(self.crowd_note)
+        self.crowd_box, self.crowd_flow = flow_box(4)
+        inner.addWidget(self.crowd_box)
+        self.crowd_note.hide()
+        self.crowd_box.hide()
+        inner.addStretch(1)
         layout.addWidget(scroll(body), 1)
 
         self.edit.clicked.connect(lambda _c=False: self.edit_items.emit())
@@ -230,6 +358,7 @@ class RoutesPage(QWidget):
         self.everything.toggled.connect(lambda _on: self.refresh())
         self.retry.clicked.connect(self.load)
         self.items.changed.connect(self.refresh)
+        self.picker.changed.connect(self.refresh)
         self._progress.connect(self._on_progress)
         self._loaded.connect(self._on_loaded)
         self._failed.connect(self._on_failed)
@@ -237,6 +366,8 @@ class RoutesPage(QWidget):
     # ---- 数据 ----
     def set_snapshot(self, snap: Snapshot) -> None:
         self.snap = snap
+        self._points = follow.pointers(snap)
+        self.picker.set_snapshot(snap)
         if self.isVisible():
             self.load()
 
@@ -292,15 +423,21 @@ class RoutesPage(QWidget):
         return ROUNDS[self.rounds.checkedId()][1]
 
     def hand(self) -> Hand:
-        return Hand(self.items.built(), self.items.have(), dict(self.copies) or None, dict(self.rivals), self.now)
+        built, picked = self.items.built(), self.picker.picked
+        toward, led = follow.pointed(self._points, picked, built, self.now)
+        return Hand(built, self.items.have(), dict(self.copies) or None, dict(self.rivals), self.now,
+                    augments=frozenset(picked), toward=toward, led=led)
 
     def clear_hand(self) -> None:
+        """新的一局：手牌、同行、海克斯都清掉（装备在“装备”页清）。"""
         self.copies.clear()
         self.rivals.clear()
+        self.picker.clear()
         self.refresh()
 
     def _step_copies(self, unit: str, delta: int) -> None:
-        self._put(self.copies, unit, step(self.copies.get(unit), delta, self._keys[unit].need))
+        count = max(0, min(self.copies.get(unit, 0) + delta, MOST_COPIES))
+        self._put(self.copies, unit, count or None)
 
     def _step_rivals(self, unit: str, delta: int) -> None:
         self._put(self.rivals, unit, step(self.rivals.get(unit), delta, MAX_RIVALS))
@@ -322,50 +459,46 @@ class RoutesPage(QWidget):
             for item, n in (self.items.built() | self.items.have()).items()
         ])
         hand = self.hand()
-        advice = self.advice = planner.advise(hand, TOP)
-        # 列哪些关键牌不看点过的张数，点的时候格子才不会换位置
-        neutral = planner.advise(replace(hand, copies=None, rivals={}), 0 if self.everything.isChecked() else KEY_ROUTES)
-        for shown in (neutral, advice):
-            self._keys.update({k.unit: k for k in shown.units})
-        listed = {k.unit for k in neutral.units} | set(self.copies) | set(self.rivals)
-        self._show_tiles(sorted((self._keys[u] for u in listed), key=lambda k: (k.cost, k.unit)))
+        advice = self.advice = follow.follow(planner, hand)
+        self._show_tiles(hand)
         notes = [self.note] if self.note else []
         if advice.doubted:
             notes.append(f"没列 {'、'.join(c.name for c in advice.doubted)}：tactics.tools 的平均名次比 MetaTFT 差 {DOUBT} 以上，两家对不上")
         self.status.setText("<br>".join(dim(n) for n in notes))
         self.status.setVisible(bool(notes))
-        self.result.setText(f"<b>{planner.headline(advice, hand)}</b>")
+        self.result.setText(f"<b>{follow.headline(advice)}</b>")
+        old, self.crowds = self.crowds, []
+        for key in advice.units:
+            button = RivalButton(snap.short_name(key.unit), key.unit, self.rivals.get(key.unit), planner.users(key.unit))
+            button.stepped.connect(self._step_rivals)
+            self.crowds.append(button)
+        fill(self.crowd_box, self.crowd_flow, old, self.crowds)
+        self.crowd_note.setVisible(bool(self.crowds))
         clear_rows(self.list)
         self.cards = []
         for route in advice.routes:
-            card = RouteCard(self.icons, planner, route, advice)
+            card = RouteCard(self.icons, planner, hand, route, picked=route is advice.pick)
             card.clicked.connect(self.open_comp)
             self.list.insertWidget(self.list.count() - 1, card)
             self.cards.append(card)
 
-    def _show_tiles(self, units: list[KeyUnit]) -> None:
-        """关键牌没变时只改数字，不重建格子。"""
+    def _show_tiles(self, hand: Hand) -> None:
+        """列哪些英雄只看回合，和点了谁没关系：点的时候格子才不会换位置。"""
         planner = self.planner
-        if [t.key.unit for t in self.tiles] != [k.unit for k in units]:
+        if self.everything.isChecked():
+            units = {u.id for u in planner.snap.units.values() if u.traits and 1 <= u.cost <= 5}
+        else:
+            units = {*follow.common(planner, Hand(now=hand.now), COMMON), *self.copies}
+        order = sorted(units, key=lambda u: (planner.snap.unit_cost(u), u))
+        if [t.unit_id for t in self.tiles] != order:
+            old, self.tiles = self.tiles, [HandTile(self.icons, planner.snap, unit) for unit in order]
             for tile in self.tiles:
-                self.flow.removeWidget(tile)
-                tile.hide()
-                tile.setParent(None)
-                tile.deleteLater()
-            self.tiles = [KeyTile(self.icons, planner.snap, key) for key in units]
-            for tile in self.tiles:
-                tile.copies_clicked.connect(self._step_copies)
-                tile.rivals_clicked.connect(self._step_rivals)
-                self.flow.addWidget(tile)
-            self.flow.invalidate()
-            self.tile_box.updateGeometry()
-            self.tile_box.setVisible(bool(units))
+                tile.stepped.connect(self._step_copies)
+            fill(self.tile_box, self.flow, old, self.tiles)
         for tile in self.tiles:
-            unit, cost = tile.key.unit, tile.key.cost
-            usual = 0 if self.copies and cost < 4 else START[cost]
-            tile.set_values(self.copies.get(unit), usual, self.rivals.get(unit), planner.users(unit))
+            tile.set_copies(self.copies.get(tile.unit_id, 0))
 
     def text(self) -> str:
         """这一页现在显示的文字（测试用）。"""
-        labels = [self.status, self.result] + [x for c in self.cards for x in (c.label, c.why, c.keys)]
+        labels = [self.status, self.result] + [x for c in self.cards for x in (c.label, c.why, c.team, c.keys)]
         return "\n".join(label.text() for label in labels if not label.isHidden())

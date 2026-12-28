@@ -16,7 +16,7 @@ python3 tools/mtft.py comp 锤石 --detail             # 一个阵容：出装�
 python3 tools/mtft.py comps --rank 大师以上          # 换段位（默认 铂金+，和网页一样；只影响阵容统计和装备评级）
 python3 tools/mtft.py unit 烬 / item 无尽之刃 / items --kind 神器 / aug 闪若金鳞 / augs --tier S / craft 暴风大剑 拳套
 python3 tools/mtft.py check / check 锤石             # 和 tactics.tools、TFT Academy 互相核对阵容强弱；看一个阵容差在哪
-python3 tools/mtft.py route 羊刀 无尽 --have 德莱文=3 --round 3-5    # 选路：按装备、几张牌、几家在抢排几条路；--cards 路线卡，见 docs/ROUTES.md
+python3 tools/mtft.py route 无尽 --on 内瑟斯 莎弥拉 --round 3-5      # 选路：手里的英雄、装备、海克斯最指着哪三条路；--old 原来的算法，--cards 路线卡，见 docs/ROUTES.md
 python3 tools/mtft.py find 纹章 / raw comps_data --pick results.data.tft_set   # 其他任何数据
 ```
 

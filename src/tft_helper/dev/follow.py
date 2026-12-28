@@ -1,7 +1,7 @@
-"""新选路：手里的东西指着哪条路，就先照哪条走（开发者功能，还在和 routes.py 比哪个准）。
+"""选路：手里的东西指着哪条路，就先照哪条走（开发者功能）。小窗的“选路”页和命令行 route 都用它。
 
-原来的选路先拿装备筛，再按预计名次排，手里的装备一时接不上的路就看不到了（见 docs/ROUTES.md 的“新选路”）。
-这里一样都不拿来筛，每条路按这几样东西（FACTORS）打分，照 WEIGHTS 加起来，高的排前面：
+原来的选路（routes.py 的 Planner.advise）先拿装备筛，再按预计名次排，手里的装备一时接不上的路就看不到了；
+它留着对照（命令行加 --old）。这里一样都不拿来筛，每条路按这几样东西（FACTORS）打分，照 WEIGHTS 加起来，高的排前面：
 
 1. 过渡：走这条路的人，这个等级时场上是不是也是手里这几个（场上的加上备战席上的）。四费的路前期全靠打工的人，
    光看最后用不用得上看不出来。
@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, replace
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
 
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
@@ -110,6 +110,21 @@ def _seen(planner: Planner, comp: Comp, level: int) -> dict[str, float]:
     return stats.early.get(level) or stats.rates
 
 
+def fillers(planner: Planner, hand: Hand, comp: Comp) -> tuple[str, ...]:
+    """走这条路的人，这个等级时场上最常是哪几个（几级就几个）：过渡先上他们。"""
+    level = _level(hand)
+    return _most(planner, _seen(planner, comp, level), level)
+
+
+def common(planner: Planner, hand: Hand, count: int) -> tuple[str, ...]:
+    """不管走哪条路，这个等级时场上最常见的几个英雄。"""
+    return _most(planner, _usual(planner, _level(hand)), count)
+
+
+def _most(planner: Planner, rates: dict[str, float], count: int) -> tuple[str, ...]:
+    return tuple(sorted((u for u in rates if u in planner.snap.units), key=lambda u: (-rates[u], u))[:count])
+
+
 def _usual(planner: Planner, level: int) -> dict[str, float]:
     """不管走哪条路，这个等级时场上有谁：英雄 → 出场率。谁都会上的打工英雄看不出方向。"""
     out: dict[str, float] = {}
@@ -161,7 +176,7 @@ def headline(advice: Advice) -> str:
     """一两句话的结论。"""
     pick = advice.pick
     if pick is None:
-        return "先写上场上有谁、手里的装备、选了的海克斯，才排得出路。"
+        return "先写上手里有谁、手里的装备、选了的海克斯，才排得出路。"
     name, start = pick.comp.name, OPEN[pick.level][0]
     if pick.crowd > 0 and pick.place > MAX_AVG >= pick.comp.avg:
         text = f"手里的东西最指着 {name}，可是有人抢，预计只有第 {pick.place:.1f}。"
@@ -198,6 +213,15 @@ def emblem_traits(snap: Snapshot) -> dict[str, str]:
         if trait:
             out[item.id] = trait
     return out
+
+
+def pointed(points: Mapping[str, Sequence[str]], picked: Sequence[str], built: Iterable[str], now: Round) -> tuple[frozenset[str], frozenset[str]]:
+    """(选了的海克斯、手里的纹章指着谁, 其中二阶段就有的指着谁)，对应 Hand 的 toward、led。points 是 pointers()。
+
+    picked 按选的先后写，第一个是 2-1 选的。还没到 3-2 时，手里的纹章也都是二阶段拿到的；以后就说不准了，不算。"""
+    early = [*picked, *built] if now < (3, 2) else picked[:1]
+    toward, led = (frozenset(t for x in found for t in points.get(x, ())) for found in ([*picked, *built], early))
+    return toward, led
 
 
 def pointers(snap: Snapshot) -> dict[str, tuple[str, ...]]:
