@@ -1,6 +1,6 @@
 """购买框上的标记和小窗的“合奏”页（开发者功能）。哪张牌该标什么在 shop.py 里认，这里只管显示。
 
-- 已经有的棋子：整张牌套一个亮黄的框，画的右下角写“已有”；
+- 已经有的棋子：整张牌套一个亮黄的框，画的右下角写“已有”；阵容规划器里的英雄写“买过”、框是虚线：牌上看不出后来卖没卖掉；
 - 合奏棋子：右下角写“合奏”；还没有的套青色的框，已经有的用黄框、两个标签都写。
 
 标记都画在牌上空着的地方：框在牌的外面一圈，标签在画的右下角。左上角的阵容规划器标记和星星、右上角的解锁标记、
@@ -34,6 +34,7 @@ ORBS = {"DA_Collab19": "法球的颜色看阶段：第 2 阶段银色，第 3 �
 # 位置都是画面高 1080 时的像素，从牌的左上角（画的上沿）算
 FRAME = (-3.5, -8.0, 194.5, 149.0)          # 框：左、上、右、下。上面要高出星星
 FRAME_WIDTH = 4.0
+DASHES = (3.0, 1.5)                         # “买过”的虚线：画多长、空多长，单位是线宽
 TAG_RIGHT, TAG_BOTTOM, TAG_SIZE, TAG_GAP = 187.0, 109.0, (43.0, 21.0), 3.0
 
 LIST_GROUPS = 3                             # 还剩这么几组可能时，把每一组都列出来
@@ -41,7 +42,8 @@ LIST_GROUPS = 3                             # 还剩这么几组可能时，把�
 
 def tags(card: ShopCard) -> list[tuple[str, str]]:
     """右下角的标签，从下往上：文字、颜色。"""
-    return [(text, color) for on, text, color in ((card.owned, "已有", OWNED), (card.collab, "合奏", COLLAB)) if on]
+    mine = "买过" if card.planned else "已有"
+    return [(text, color) for on, text, color in ((card.owned, mine, OWNED), (card.collab, "合奏", COLLAB)) if on]
 
 
 class ShopMarks(GameLabels):
@@ -80,7 +82,11 @@ class ShopMarks(GameLabels):
     def _paint_card(self, p: QPainter, card: ShopCard, frame: QRectF) -> None:
         u = self._unit
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(OWNED if card.owned else COLLAB), FRAME_WIDTH * u))
+        pen = QPen(QColor(OWNED if card.owned else COLLAB), FRAME_WIDTH * u)
+        if card.owned and card.planned:
+            pen.setDashPattern(DASHES)
+            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+        p.setPen(pen)
         p.drawRoundedRect(frame, 4 * u, 4 * u)
         font = QFont(FONT)
         font.setPixelSize(max(9, round(15 * u)))

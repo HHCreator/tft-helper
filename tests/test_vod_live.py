@@ -145,19 +145,21 @@ def test_replay_of_the_shop_marks(monkeypatch, capsys):
         Card(f"DA_{n}19") for n in ("Kayn", "Draven", "Annie", "Jhin", "Vi", "Yone", "Galio", "Sett", "Lux", "Senna"))
     first = (kayn, draven, annie, jhin, vi)
     second = (shop_fake.replace(yone, collab=True, owned=True), galio, shop_fake.replace(sett, collab=True), lux, senna)
-    clip = ShopClip((3, first), (3, second), (1, (None, *second[1:])), (2, first))
+    again = (shop_fake.replace(yone, collab=True, planned=True), *first[1:])       # 买走的永恩又出现了，在阵容规划器里
+    clip = ShopClip((3, first), (3, second), (1, (None, *second[1:])), (2, first), (2, again))
     monkeypatch.setattr(live, "Video", lambda path, start, end: clip)
     monkeypatch.setattr(live, "load_raw", lambda _client, _lang, en_names=False: shop_fake.collab_raw())
     assert live.main(["一局.mp4", "--shop"]) == 0
     said = capsys.readouterr().out.splitlines()
-    assert len(said) == 15 + 4
+    assert len(said) == 16 + 4
     assert sum(line.endswith("没标") for line in said) == 13
-    (yone,) = (line for line in said if "永恩  " in line)
-    assert re.match(r"0:03\.[0-4]–0:06\.[0-4]  第 1 格 永恩  合奏（0\.\d 秒后标上）、已有（0\.\d 秒后标上）$", yone)
-    assert "摆出来 15 张牌：标了已有的 1 张（0 张中间去掉过），标了合奏的 2 张；看出来买走 1 张" in said
-    assert said[-1].endswith("这一局的合奏：永恩、瑟提")
+    yones = [line for line in said if "永恩  " in line]
+    assert re.match(r"0:03\.[0-4]–0:06\.[0-4]  第 1 格 永恩  合奏（0\.\d 秒后标上）、已有（0\.\d 秒后标上）$", yones[0])
+    assert re.match(r"0:09\.[0-4]–0:1[01]\.\d  第 1 格 永恩  合奏（0\.\d 秒后标上）、买过（0\.\d 秒后标上）$", yones[1]) and len(yones) == 2
+    counts = "摆出来 16 张牌：标了已有的 1 张、买过的 1 张（0 张中间去掉过），标了合奏的 3 张；看出来买走 1 张"
+    assert counts in said and said[-1].endswith("这一局的合奏：永恩、瑟提")
     assert live.main(["一局.mp4", "--shop", "--summary", "--height", "720"]) == 0
-    assert "标了已有的 1 张（0 张中间去掉过），标了合奏的 2 张；看出来买走 1 张" in capsys.readouterr().out.splitlines()[1]
+    assert capsys.readouterr().out.splitlines()[1] == counts
 
 
 def test_shop_summary_without_any_shop():

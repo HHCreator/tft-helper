@@ -201,8 +201,9 @@ class Offered:
     start: float
     end: float = 0.0
     collab: float | None = None      # 摆出来几秒以后标上合奏的，没标过是 None
-    owned: float | None = None       # 同上，已有
-    dropped: int = 0                 # “已有”标上以后又去掉过几次
+    owned: float | None = None       # 同上，已有（买过）
+    planned: bool = False            # 在阵容规划器里：标的是“买过”，不是“已有”
+    dropped: int = 0                 # “已有”（“买过”）标上以后又去掉过几次
 
 
 @dataclass
@@ -250,6 +251,7 @@ def replay_shop(video: Video, snap: Snapshot, *, height: int | None = None, engi
                     card.collab = frame.t - card.start
                 if seen.owned and card.owned is None:
                     card.owned = frame.t - card.start
+                card.planned = card.planned or seen.planned
                 card.dropped += marked and not seen.owned
                 on[slot] = (card, seen.owned)
             out.unknown += view.unknown > 0
@@ -262,7 +264,8 @@ def replay_shop(video: Video, snap: Snapshot, *, height: int | None = None, engi
 
 
 def offered_line(snap: Snapshot, card: Offered) -> str:
-    marks = [f"{what}（{late:.1f} 秒后标上）" for what, late in (("合奏", card.collab), ("已有", card.owned)) if late is not None]
+    mine = "买过" if card.planned else "已有"
+    marks = [f"{what}（{late:.1f} 秒后标上）" for what, late in (("合奏", card.collab), (mine, card.owned)) if late is not None]
     lost = f"，中间去掉过 {card.dropped} 次" if card.dropped else ""
     return f"{clock_text(card.start)}–{clock_text(card.end)}  第 {card.slot + 1} 格 {snap.name(card.unit)}  {'、'.join(marks) or '没标'}{lost}"
 
@@ -271,9 +274,10 @@ def shop_summary(snap: Snapshot, r: ShopResult, cards: Sequence[Offered]) -> lis
     owned = [c for c in cards if c.owned is not None]
     lines = [f"看了 {r.seconds / 60:.1f} 分钟，其中 {r.visible / 60:.1f} 分钟看得见购买框；看了 {len(r.polls)} 眼，"
              f"一眼中间 {median(r.polls) * 1000 if r.polls else 0:.0f} 毫秒；认了 {r.reads} 次名字，{r.unknown} 眼里有没认出来的牌",
-             f"摆出来 {len(cards)} 张牌：标了已有的 {len(owned)} 张（{sum(c.dropped > 0 for c in owned)} 张中间去掉过），"
-             f"标了合奏的 {sum(c.collab is not None for c in cards)} 张；看出来买走 {len(r.bought)} 张",
-             "  摆出来到标上已有（秒）：" + _spread([c.owned for c in owned], 1)]
+             f"摆出来 {len(cards)} 张牌：标了已有的 {sum(not c.planned for c in owned)} 张、买过的 {sum(c.planned for c in owned)} 张"
+             f"（{sum(c.dropped > 0 for c in owned)} 张中间去掉过），标了合奏的 {sum(c.collab is not None for c in cards)} 张；"
+             f"看出来买走 {len(r.bought)} 张",
+             "  摆出来到标上已有、买过（秒）：" + _spread([c.owned for c in owned], 1)]
     for t, seen, deduced in r.collab:
         more = f"；推出来的：{'、'.join(map(snap.name, deduced))}" if deduced else ""
         lines.append(f"{clock_text(t)}  这一局的合奏：{'、'.join(map(snap.name, seen)) or '（清空，新的一局）'}{more}")

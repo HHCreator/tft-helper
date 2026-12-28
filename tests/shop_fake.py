@@ -21,6 +21,7 @@ from tft_helper.vision.screen import GameWindow, Rect
 COLLAB, SONA = "DA_Collab19", "DA_Sona19"
 BRIGHT_S, FADE_S, PULSE_S = 1.5, 0.25, 3.3       # 泛白：亮多久、变化多久、多久一次
 SEVEN_COLOR, SEVEN_FLOW = (101, 93, 179), 18     # 7 费的名字条：流动的蓝紫色，自己就会变这么多
+SELL_COLOR = (21, 44, 48)                        # 拖着棋子、道具时盖在商店上的那一条，和 1 费的名字条差不多
 
 
 def collab_raw() -> dict:
@@ -142,9 +143,11 @@ class ShopPainter:
         return image
 
     def __call__(self, cards: Sequence[Card | None], *, t: float = 10.0, stage: str = "2-1", away: bool = False, selling: bool = False,
-                 mouse: int | None = None, pointer: tuple[int, int, int] = (214, 186, 120), glare: int | None = None) -> Image.Image:
+                 mouse: int | None = None, pointer: tuple[int, int, int] = (214, 186, 120), glare: int | None = None,
+                 on_icon: tuple[int, int] | None = None, icon_white: bool = False) -> Image.Image:
         """cards：五格，None 是空格。t：这批牌出现几秒了。away：在看别人、三选一；selling：正拖着棋子，商店盖上了“出售”；
-        mouse：鼠标停在第几格的名字条上，pointer 是它的颜色；glare：第几格的名字被一道白光盖住了。"""
+        mouse：鼠标停在第几格的名字条上，pointer 是它的颜色；glare：第几格的名字被一道白光盖住了；
+        on_icon：鼠标停在第几格、从下往上第几行的羁绊图标上，icon_white：它在那里是白的（会被当成图标）。"""
         image = self.arena.copy()
         d = ImageDraw.Draw(image)
         d.rectangle([self._x(700), 0, self._x(1220), 36], fill=(18, 26, 30))
@@ -166,8 +169,11 @@ class ShopPainter:
                 left = x + B.SHOP_X0 + glare * B.SHOP_PITCH
                 d.rectangle([left + 6, 1046, left + 100, 1070], fill=(240, 240, 240))
             if selling:
-                d.rectangle([x + B.SHOP_X0 - 11, 919, x + B.SHOP_X0 + 5 * B.SHOP_PITCH, 1080], fill=(29, 40, 52))
+                d.rectangle([x + B.SHOP_X0 - 11, 919, x + B.SHOP_X0 + 5 * B.SHOP_PITCH, 1080], fill=SELL_COLOR)
                 self._write(d, x + 990, 1000, "Sell for 3g", 40, at="mm")
+            if on_icon is not None:
+                left, y = x + B.SHOP_X0 + on_icon[0] * B.SHOP_PITCH, ROWS[on_icon[1]]
+                d.polygon([(left + 6, y - 14), (left + 34, y + 2), (left + 20, y + 20), (left + 8, y + 20)], fill=(235, 235, 235) if icon_white else (96, 74, 40))
         return image if image.size == self.size else image.resize(self.size, Image.LANCZOS)
 
 
@@ -193,10 +199,10 @@ class Film:
     def close(self) -> None:
         pass
 
-    def play(self, seconds: float, *cards: Card | None, **paint) -> ShopView:
-        """这么摆着过几秒，返回最后看到的。只是买走了几张，不算换了一批。"""
+    def play(self, seconds: float, *cards: Card | None, phase: float = 0.0, **paint) -> ShopView:
+        """这么摆着过几秒，返回最后看到的。只是买走了几张，不算换了一批。phase：新的一批出现时，泛白已经过了几秒。"""
         if any(new is not None and (old is None or old.unit != new.unit) for old, new in zip(self._cards or (None,) * 5, cards)):
-            self._since = self.now
+            self._since = self.now - phase
         self._cards = cards
         end = self.now + seconds
         while self.now < end - 1e-6:
@@ -208,8 +214,8 @@ class Film:
 
 
 def marks(view: ShopView) -> dict[str, str]:
-    """标了什么：英雄 → 已有、合奏。"""
-    return {c.unit: "".join(word for on, word in ((c.owned, "已有"), (c.collab, "合奏")) if on) for c in view.marked}
+    """标了什么：英雄 → 已有（买过）、合奏。"""
+    return {c.unit: "".join(word for on, word in ((c.owned, "买过" if c.planned else "已有"), (c.collab, "合奏")) if on) for c in view.marked}
 
 
 __all__ = ["COLLAB", "SONA", "Card", "Film", "ShopPainter", "collab_raw", "collab_snapshot", "marks", "replace", "white"]

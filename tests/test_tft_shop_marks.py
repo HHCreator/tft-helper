@@ -20,7 +20,7 @@ from shop_fake import COLLAB, SONA, Card, Film, ShopPainter, collab_snapshot, ma
 from tft_fake import raw_data  # noqa: E402
 from tft_helper.data.snapshot import build_snapshot  # noqa: E402
 from tft_helper.dev.shop import ShopCard, ShopView, card_rect  # noqa: E402
-from tft_helper.dev.shop_marks import SETTING, CollabPage, ShopFeature, ShopMarks, ShopWorker, guide_html  # noqa: E402
+from tft_helper.dev.shop_marks import SETTING, CollabPage, ShopFeature, ShopMarks, ShopWorker, guide_html, tags  # noqa: E402
 from tft_helper.settings import Settings  # noqa: E402
 from tft_helper.ui.icons import IconCache  # noqa: E402
 from tft_helper.ui.overlay import Overlay  # noqa: E402
@@ -49,8 +49,8 @@ def overlay(qapp):
 
 
 def view(game: Rect, bar_dx: float = 0, **what: str) -> ShopView:
-    """五张牌，按英雄名写明哪张是 owned、collab 或者两样都是。"""
-    cards = [ShopCard(slot, f"DA_{name}19", card_rect(game, slot, bar_dx), "collab" in what.get(name, ""), "owned" in what.get(name, ""))
+    """五张牌，按英雄名写明哪张是 owned、collab、planned，可以好几样都是。"""
+    cards = [ShopCard(slot, f"DA_{name}19", card_rect(game, slot, bar_dx), *(word in what.get(name, "") for word in ("collab", "owned", "planned")))
              for slot, name in enumerate(("Kayn", "Draven", "Annie", "Jhin", "Vi"))]
     return ShopView(game, tuple(cards), tuple(c.unit for c in cards if c.collab), shown=True)
 
@@ -94,6 +94,22 @@ def test_frames_and_tags(overlay, game):
     for slot in (1, 3):
         card = card_rect(game, slot, 67)
         assert not image[:, card.left - game.left:card.left - game.left + card.width, 3].any()
+
+
+def test_planned_champions_look_different(overlay):
+    """阵容规划器里的英雄只知道买过，不知道还在不在：写“买过”，框是虚线。没买过的不标。"""
+    game = Rect(0, 0, 1920, 1080)
+    shown = view(game, Kayn="owned", Annie="owned planned", Jhin="planned", Vi="owned planned collab")
+    assert [[text for text, _ in tags(card)] for card in shown.cards] == [["已有"], [], ["买过"], [], ["买过", "合奏"]]
+    overlay.show_view(shown)
+    image = painted(overlay, game)
+
+    def drawn(slot: int) -> float:
+        """框的上边有几成画了。"""
+        card = card_rect(game, slot, 0)
+        return (image[card.top - 8, card.left + 5:card.left + card.width - 5, 3] > 128).mean()
+
+    assert drawn(0) == 1 and drawn(1) == drawn(3) == 0 and all(0.5 < drawn(slot) < 0.8 for slot in (2, 4))
 
 
 @pytest.mark.parametrize("game", [Rect(0, 0, 1920, 1080), Rect(0, 0, 1280, 720), Rect(0, 0, 3840, 2160)])
