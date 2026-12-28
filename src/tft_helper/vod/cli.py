@@ -52,6 +52,7 @@ from tft_helper.vod.video import Video, VideoError
 
 VIDEOS = (".mp4", ".mkv", ".flv", ".mov", ".avi", ".webm", ".ts")
 SUMMARY = "汇总"
+ROWS = ("定阵点", "大搜")         # 汇总旁边的两份 .jsonl，教模型用（course.rows）
 LANGS = {"zh": "zh_cn", "en": "en_us"}
 CALIBRATE_FRAMES = 60
 SHEET_ROUNDS = 30
@@ -526,6 +527,7 @@ def stories(session: Session, paths: Sequence[Path], args: argparse.Namespace) -
 def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> list[Path]:
     """一个个认，出错的跳过，每局只打一行；最后出一张汇总。随时可以按 Ctrl+C 停下，下次接着认。"""
     from tft_helper.vod import digest as D
+    from tft_helper.vod.course import rows
     from tft_helper.vod.summary import summary, table
 
     snap, found, files = session.snap("zh"), [], []
@@ -565,7 +567,10 @@ def batch(session: Session, paths: Sequence[Path], args: argparse.Namespace) -> 
     data = folder / f"{SUMMARY}.json"
     data.write_text(json.dumps([{"video": file, "player": d.player, **D.to_dict(d, snap)} for file, d in zip(files, found)], ensure_ascii=False, indent=1),
                     encoding="utf-8")
-    return [everything, data, *out]
+    lines = [folder / f"{name}.jsonl" for name in ROWS]
+    for path, group in zip(lines, rows(found, snap)):
+        path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in group), encoding="utf-8")
+    return [everything, data, *lines, *out]
 
 
 def stay_awake() -> None:

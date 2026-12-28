@@ -882,6 +882,7 @@ class Overlay(QWidget):
     open_download = Signal()
     uninstall = Signal()
     dev_items_toggled = Signal(bool)
+    live_changed = Signal(object)     # 局内刚认出的东西（AugmentView），开发者功能“选路”拿来列选了哪张海克斯
 
     def __init__(
         self,
@@ -1038,6 +1039,7 @@ class Overlay(QWidget):
         items = [s.item for s in view.pick.items] if on else []
         self.items_tab.set_live(items, missing=len(view.pick.missing) if items else 0)
         self.tab_buttons[1].setText("装备 ●" if items else "装备")
+        self.live_changed.emit(view)
 
     def _icon_button(self, text: str, tip: str, slot: Callable[[], object]) -> QPushButton:
         b = QPushButton(text)

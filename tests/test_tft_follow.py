@@ -1,4 +1,4 @@
-"""新选路（开发者功能）：手里的东西指着哪条路就先照哪条走，不拿装备筛路。
+"""选路（开发者功能）：手里的东西指着哪条路就先照哪条走，不拿装备筛路。
 
 阵容用 tests/fixtures/metatft 里的四个，详情见 tft_fake.py 的 details：古典乐锤石（8 级找四费）前期靠打工的人，
 主宰艾希、非主流奇亚娜（6 级追二费）、花式射手德莱文（7 级追三费）前期上的就是最后那几个。
@@ -92,6 +92,26 @@ def test_close_scores_go_to_the_better_place(planner):
     assert alone.cards == 0 and alone.place == pytest.approx(planner.snap.comp(DRAVEN).avg) and alone.keys[0].have == 0
     crowded = next(r for r in F.follow(planner, replace(draven, copies={"DA_Draven19": 4}, rivals={"DA_Draven19": 2})).routes if r.comp.id == DRAVEN)
     assert crowded.place > alone.place + 0.2
+
+
+def test_who_to_field_on_the_way(planner, snap):
+    """走一条路，这个等级先上谁：几级就几个，按走它的人场上最常见的排；谁都会上的另外列。"""
+    hand = Hand(now=(2, 5))
+    five = F.fillers(planner, hand, snap.comp(THRESH))
+    assert set(five) == team(JAZZ_EARLY) and len(F.fillers(planner, replace(hand, now=(3, 5)), snap.comp(THRESH))) == 6
+    assert len(F.fillers(planner, Hand(on=team("Nasus Kennen Ekko Samira")), snap.comp(THRESH))) == 4         # 写了场上有谁，就按场上几个人算
+    many = F.common(planner, hand, 8)
+    assert len(many) == 8 and set(five) & set(many) and F.common(planner, hand, 3) == many[:3]
+
+
+def test_only_early_pointers_lead(snap):
+    """指路的海克斯、纹章：第一个海克斯是 2-1 选的，算二阶段；手里的纹章还没到 3-2 时才算。"""
+    points = {"a1": ("T1",), "a2": ("T2", "T3"), "e1": ("T4",)}
+    everything = frozenset(["T1", "T2", "T3", "T4"])
+    assert F.pointed(points, ["a1", "a2"], ["e1", "剑"], (3, 5)) == (everything, frozenset(["T1"]))
+    assert F.pointed(points, ["a1"], ["e1"], (2, 5)) == (frozenset(["T1", "T4"]), frozenset(["T1", "T4"]))
+    assert F.pointed(points, ["没指路的", "a2"], [], (4, 2)) == (frozenset(["T2", "T3"]), frozenset())
+    assert F.pointed(points, [], [], (2, 1)) == (frozenset(), frozenset())
 
 
 def test_nothing_in_hand_gives_no_route(planner):

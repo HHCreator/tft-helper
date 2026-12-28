@@ -55,6 +55,7 @@ class DevFeatures(QObject):
         window.store.loaded.connect(self.routes.set_snapshot)
         self.routes.open_comp.connect(window.open_comp)
         self.routes.edit_items.connect(lambda: window.show_tab(1))
+        window.live_changed.connect(lambda view: self.routes.picker.set_seen([c.augment.id for c in view.cards]))
 
     def set_enabled(self, on: bool) -> None:
         if on == self.enabled:

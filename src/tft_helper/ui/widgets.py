@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Iterable, Sequence
+from typing import Collection, Iterable, Sequence
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -104,16 +104,21 @@ def draw_portrait(p: QPainter, path: QPainterPath, rect: QRectF, icons: IconCach
     p.restore()
 
 
-def draw_tier(p: QPainter, rect: QRectF, tier: str) -> None:
-    """档位小方块：和海克斯、阵容榜的档位同一套颜色，深色的字。"""
+def draw_badge(p: QPainter, rect: QRectF, text: str, color: str) -> None:
+    """头像角上的小方块，深色的字。"""
     path = QPainterPath()
     path.addRoundedRect(rect, rect.height() * 0.2, rect.height() * 0.2)
     p.save()
-    p.fillPath(path, QColor(TIER_COLORS.get(tier, DIM)))
+    p.fillPath(path, QColor(color))
     p.setPen(QColor("#11151f"))
     p.setFont(_font(rect.height() * 0.78, bold=True))
-    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, tier or "?")
+    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
     p.restore()
+
+
+def draw_tier(p: QPainter, rect: QRectF, tier: str) -> None:
+    """档位小方块：和海克斯、阵容榜的档位同一套颜色。"""
+    draw_badge(p, rect, tier or "?", TIER_COLORS.get(tier, DIM))
 
 
 def draw_framed_portrait(p: QPainter, rect: QRectF, icons: IconCache, snap: Snapshot, unit_id: str, *,
@@ -401,12 +406,14 @@ class UnitStrip(QWidget):
 class PortraitRow(QWidget):
     """一行小头像，没有名字（鼠标停上去看），比 UnitStrip 省地方。"""
 
-    def __init__(self, icons: IconCache, snap: Snapshot, units: Sequence[str], *, size: int = 20) -> None:
+    def __init__(self, icons: IconCache, snap: Snapshot, units: Sequence[str], *, size: int = 20, dimmed: Collection[str] = ()) -> None:
+        """dimmed：这几个画得暗一些。"""
         super().__init__()
         self.icons = icons
         self.snap = snap
         self.units = tuple(units)
         self.size = size
+        self.dimmed = frozenset(dimmed)
         self.setFixedSize(max(1, len(self.units) * (size + 2) - 2), size)
         self.setToolTip("、".join(snap.name(u) for u in self.units))
         icons.changed.connect(self._icons_changed)
@@ -420,6 +427,7 @@ class PortraitRow(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         for i, unit in enumerate(self.units):
             rect = QRectF(i * (self.size + 2), 0, self.size, self.size)
+            p.setOpacity(0.35 if unit in self.dimmed else 1.0)
             draw_framed_portrait(p, rect, self.icons, self.snap, unit, radius=3, border=1.5)
         p.end()
 

@@ -19,6 +19,7 @@ from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.follow import follow, same_line
 from tft_helper.dev.routes import LOCK, TIE, Advice, Hand, Planner, round_text, strong_comps
 from tft_helper.vod.choice import SHOWN_ROUTES, Choice, Lead, choice, leads, pointing
+from tft_helper.vod.course import Course, course
 from tft_helper.vod.game import MIN_TURN, Game, Round, carousel, likely_comp, position, stage_key
 from tft_helper.vod.nudge import Nudge, fields, nudge_text, nudges, used_from
 from tft_helper.vod.prep import Prep, arrivals, came, pieces_text, prepare, windfalls
@@ -297,6 +298,7 @@ class Digest:
     until: str = ""                     # 最后的阵容是哪回合的棋盘：后面还有棋盘、可是什么阵容都不像时才写，那几回合不算变阵
     early: tuple[Point, ...] = ()       # 二阶段的两个点（EARLY），只拿来给选路打分
     prep: Prep | None = None            # 最后那套的人什么时候到手、怎么来的，什么时候开始看得出来
+    course: Course | None = None        # 每回合输赢、过渡、大搜、不顺以后
 
     @property
     def turns(self) -> tuple[Turn, ...]:
@@ -413,6 +415,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         carry=_carried(game, held, comp, settled, planner) if planner and comp else None,
         fields=fields(rounds, snap), nudges=pointed, until=rounds[-1].stage if later else "", early=tuple(early),
         prep=prepare(game, held, snap, line, on_board, clues) if comp else None,
+        course=course(game, held, in_hand, on_board, snap, None if old else planner),
     )
 
 
