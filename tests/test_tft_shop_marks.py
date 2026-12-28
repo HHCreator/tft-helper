@@ -139,7 +139,7 @@ def test_marks_in_the_screenshot_do_not_confuse_it(overlay, snap):
     cards = (Card(SONA, owned=True), Card("DA_Yone19", owned=True, collab=True), Card("DA_Galio19"), Card("DA_Sett19", collab=True),
              Card("DA_Senna19", owned=True))
     film.play(8, *cards)
-    assert {tuple(marks(v).items()) for t, v in film.log if t > start + 0.61} == \
+    assert {tuple(marks(v).items()) for t, v in film.log if t >= start} == \
         {((SONA, "已有合奏"), ("DA_Yone19", "已有合奏"), ("DA_Sett19", "合奏"), ("DA_Senna19", "已有"))}
 
 
@@ -160,13 +160,22 @@ def test_page_lists_what_was_seen(qapp, snap):
     page.set_view(ShopView(note="数据还没下载好"))                       # 数据没来也能显示
     assert "数据还没下载好" in page.note.text() and not page.tiles
     page.set_snapshot(snap)
-    page.set_view(ShopView(collab=(KAYN, VI), note="看得见购买框"))
-    assert [t.unit_id for t in page.tiles] == [KAYN, VI] and "2 / 5" in page.title.text()
-    assert "见到一个记一个" in page.note.text()
-    page.set_view(ShopView(collab=(KAYN, VI, ANNIE, JHIN, DRAVEN), note="看得见购买框"))
-    assert len(page.tiles) == 5 and "见到一个记一个" not in page.note.text()
+    page.set_view(ShopView(note="看得见购买框"))
+    assert "每局抽一组" in page.note.text() and "看得见购买框" in page.note.text() and not page.tiles
+    page.set_view(ShopView(collab=(KAYN, VI), note="看得见购买框"))       # 不知道有哪几组
+    assert [t.unit_id for t in page.tiles] == [KAYN, VI] and "2/?" in page.title.text() and "组" not in page.note.text()
+    evelynn, zac = "DA_Evelynn19", "DA_Zac19"
+    groups = ((KAYN, VI, ANNIE, JHIN, DRAVEN), (KAYN, VI, evelynn, zac, JHIN, DRAVEN))
+    page.set_view(ShopView(collab=(KAYN, VI), groups=groups))
+    assert "还剩 2 组可能，另外几个是 安妮、烬、德莱文；或者 伊芙琳（要解锁）、扎克（要解锁）、烬、德莱文" in page.note.text()
+    page.set_view(ShopView(collab=(KAYN,), groups=groups * 2))
+    assert "还剩 4 组可能" in page.note.text() and "安妮" not in page.note.text()
+    page.set_view(ShopView(collab=(VI, KAYN), deduced=(ANNIE, JHIN, DRAVEN), groups=groups[:1]))
+    assert [t.unit_id for t in page.tiles] == [VI, KAYN, ANNIE, JHIN, DRAVEN] and "5/5" in page.title.text()
+    assert "推出来的，还没在购买框里见到：安妮、烬、德莱文" in page.note.text()
+    assert "&lt;" not in page.note.text()
     page.set_view(ShopView())                                           # 新的一局
-    assert not page.tiles and page.found.isHidden() and "0 / 5" in page.title.text()
+    assert not page.tiles and page.found.isHidden() and "?" not in page.title.text()
     page.close()
 
 
@@ -212,9 +221,9 @@ def test_marks_show_on_the_game_and_the_page(desk, snap):
     assert feature.worker.calls == ["start"] and feature.worker.index.collab == COLLAB
     feature.worker.changed.emit(view(game, Kayn="owned", Annie="collab"))
     assert feature.marks.isVisible() and [c.unit for c in feature.marks.cards] == [KAYN, ANNIE]
-    assert window.tab_buttons[feature.tab].text() == "合奏 1/5" and [t.unit_id for t in feature.page.tiles] == [ANNIE]
+    assert window.tab_buttons[feature.tab].text() == "合奏 1/?" and [t.unit_id for t in feature.page.tiles] == [ANNIE]
     feature.worker.changed.emit(replace(view(game), collab=(ANNIE,), cards=()))
-    assert not feature.marks.isVisible() and window.tab_buttons[feature.tab].text() == "合奏 1/5"
+    assert not feature.marks.isVisible() and window.tab_buttons[feature.tab].text() == "合奏 1/?"
 
 
 def test_menu_switch_is_remembered(desk, snap):

@@ -63,8 +63,10 @@ class Card:
     collab: bool = False
     owned: bool = False
     planned: bool = False      # 在阵容规划器里：左上角有绿方块，没有它也泛白
+    pair: bool = False         # 正好有两张，再买一张就升星：左上角是两颗银星，规划器的绿方块也让位给它
     grey: bool = False         # 金币不够
     spot: bool = False         # 画上有个亮点，正好在多出来的那行图标的位置
+    smudge: bool = False       # 最下面那行的字看不清
 
 
 def white(t: float) -> float:
@@ -121,25 +123,28 @@ class ShopPainter:
         self._write(d, 10, 1059 - 920, self.name(card.unit), 20)
         self._write(d, 172, 1059 - 920, str(unit.cost), 18)
         traits = [*unit.traits, *([COLLAB] if card.collab and COLLAB not in unit.traits else [])]
-        for y, trait in zip(ROWS, reversed(traits)):                              # 合奏总在最下面
+        for k, (y, trait) in enumerate(zip(ROWS, reversed(traits))):              # 合奏总在最下面
             y -= 920
             d.polygon([(19, y - 12), (29, y - 6), (29, y + 6), (19, y + 12), (9, y + 6), (9, y - 6)], fill=(18, 20, 24))
             d.ellipse([14, y - 5, 24, y + 5], outline=(235, 235, 235), width=2)   # 图标的花纹
             d.line([19, y - 6, 19, y + 6], fill=(235, 235, 235), width=2)
-            self._write(d, 37, y, self.name(trait), 16)
+            self._write(d, 37, y, self.name(trait) if k or not card.smudge else "~ ~", 16)
         if card.spot:
             d.ellipse([12, ROWS[len(traits)] - 920 - 6, 26, ROWS[len(traits)] - 920 + 6], fill=(250, 250, 250))
         if light:
             image = Image.fromarray(np.clip(np.asarray(image) * (1 - 0.22 * light) + 50 * light, 0, 255).astype(np.uint8))
             ImageDraw.Draw(image).rectangle([0, 0, B.CARD_W, CARD_TOP - 921], fill=(3, 5, 5))
-        if card.planned:
+        if card.pair:
+            for x in (12, 32):
+                ImageDraw.Draw(image).regular_polygon((x, 934 - 920, 9), 5, fill=(205, 212, 222))
+        elif card.planned:
             ImageDraw.Draw(image).rectangle([6, 925 - 920, 35, 955 - 920], fill=(62, 127, 88), outline=(112, 165, 136), width=2)
         return image
 
     def __call__(self, cards: Sequence[Card | None], *, t: float = 10.0, stage: str = "2-1", away: bool = False, selling: bool = False,
-                 mouse: int | None = None) -> Image.Image:
+                 mouse: int | None = None, pointer: tuple[int, int, int] = (214, 186, 120), glare: int | None = None) -> Image.Image:
         """cards：五格，None 是空格。t：这批牌出现几秒了。away：在看别人、三选一；selling：正拖着棋子，商店盖上了“出售”；
-        mouse：鼠标停在第几格的名字条上。"""
+        mouse：鼠标停在第几格的名字条上，pointer 是它的颜色；glare：第几格的名字被一道白光盖住了。"""
         image = self.arena.copy()
         d = ImageDraw.Draw(image)
         d.rectangle([self._x(700), 0, self._x(1220), 36], fill=(18, 26, 30))
@@ -153,10 +158,13 @@ class ShopPainter:
             for k, card in enumerate(cards):
                 if card is not None:
                     left = round(x + B.SHOP_X0 + k * B.SHOP_PITCH)
-                    image.paste(self.card(card, white(t) if card.owned or card.planned else 0.0, t), (left, 920))
+                    image.paste(self.card(card, white(t) if card.owned or card.planned or card.pair else 0.0, t), (left, 920))
             if mouse is not None:
                 left = x + B.SHOP_X0 + mouse * B.SHOP_PITCH
-                d.polygon([(left + 134, 1040), (left + 172, 1062), (left + 150, 1080), (left + 136, 1080)], fill=(214, 186, 120))
+                d.polygon([(left + 134, 1040), (left + 172, 1062), (left + 150, 1080), (left + 136, 1080)], fill=pointer)
+            if glare is not None:
+                left = x + B.SHOP_X0 + glare * B.SHOP_PITCH
+                d.rectangle([left + 6, 1046, left + 100, 1070], fill=(240, 240, 240))
             if selling:
                 d.rectangle([x + B.SHOP_X0 - 11, 919, x + B.SHOP_X0 + 5 * B.SHOP_PITCH, 1080], fill=(29, 40, 52))
                 self._write(d, x + 990, 1000, "Sell for 3g", 40, at="mm")
@@ -166,7 +174,8 @@ class ShopPainter:
 class Film:
     """一段假对局：一步一步说购买框里摆着什么、停留几秒，用假时钟跑 ShopWatcher。window 可以换成别的。"""
 
-    def __init__(self, painter: ShopPainter, engine: OcrEngine) -> None:
+    def __init__(self, painter: ShopPainter, engine: OcrEngine, groups: str = "") -> None:
+        """groups：合奏每局从哪几组里抽（写法和 dev/collab_groups.py 一样），默认不知道。"""
         self.painter = painter
         self.window: GameWindow | None = GameWindow(Rect(0, 0, *painter.size), True)
         self.now = 0.0
@@ -174,7 +183,7 @@ class Film:
         self.log: list[tuple[float, ShopView]] = []       # 每看一眼：什么时候、看到什么
         self._cards: tuple[Card | None, ...] = ()
         self._since = 0.0                                 # 这批牌什么时候摆出来的
-        index = ShopIndex(painter.snap)
+        index = ShopIndex(painter.snap, {COLLAB: groups})
         self.watcher = ShopWatcher(lambda: index, find_window=lambda: self.window, make_grabber=lambda: self, make_engine=lambda: engine,
                                    clock=lambda: self.now)
 

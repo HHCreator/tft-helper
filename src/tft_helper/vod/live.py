@@ -212,7 +212,7 @@ class ShopResult:
     polls: list[float] = field(default_factory=list)         # 每看一眼花了几秒
     reads: int = 0                                           # 认了几次名字
     unknown: int = 0                                         # 有几眼里有没认出来的牌
-    collab: list[tuple[float, tuple[str, ...]]] = field(default_factory=list)      # 什么时候这一局的合奏棋子变成了哪几个
+    collab: list[tuple[float, tuple[str, ...], tuple[str, ...]]] = field(default_factory=list)      # 什么时候这一局的合奏棋子变成了：见过的、推出来的
     bought: list[tuple[float, str]] = field(default_factory=list)                  # 什么时候看出来买走了谁
 
 
@@ -235,8 +235,8 @@ def replay_shop(video: Video, snap: Snapshot, *, height: int | None = None, engi
         view = watcher.poll()
         out.polls.append(time.perf_counter() - started)
         out.seconds, out.reads = frame.t - video.start, watcher.reads
-        if view.collab != (out.collab[-1][1] if out.collab else ()):
-            out.collab.append((frame.t, view.collab))
+        if (view.collab, view.deduced) != (out.collab[-1][1:] if out.collab else ((), ())):
+            out.collab.append((frame.t, view.collab, view.deduced))
         if view.shown:
             out.visible += frame.t - seen_at if seen_at is not None else 0.0
             cards = {c.slot: c for c in view.cards}
@@ -274,7 +274,9 @@ def shop_summary(snap: Snapshot, r: ShopResult, cards: Sequence[Offered]) -> lis
              f"摆出来 {len(cards)} 张牌：标了已有的 {len(owned)} 张（{sum(c.dropped > 0 for c in owned)} 张中间去掉过），"
              f"标了合奏的 {sum(c.collab is not None for c in cards)} 张；看出来买走 {len(r.bought)} 张",
              "  摆出来到标上已有（秒）：" + _spread([c.owned for c in owned], 1)]
-    lines += [f"{clock_text(t)}  这一局的合奏：{'、'.join(snap.name(u) for u in units) or '（清空，新的一局）'}" for t, units in r.collab]
+    for t, seen, deduced in r.collab:
+        more = f"；推出来的：{'、'.join(map(snap.name, deduced))}" if deduced else ""
+        lines.append(f"{clock_text(t)}  这一局的合奏：{'、'.join(map(snap.name, seen)) or '（清空，新的一局）'}{more}")
     return lines
 
 

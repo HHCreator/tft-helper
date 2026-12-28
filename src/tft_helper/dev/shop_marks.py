@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from tft_helper.advisor import unlock_text
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.shop import CARD_BOTTOM, CARD_TOP, COLLAB_SIZE, ShopCard, ShopIndex, ShopView, ShopWatcher, collab_trait
+from tft_helper.dev.shop import CARD_BOTTOM, CARD_TOP, ShopCard, ShopIndex, ShopView, ShopWatcher, collab_trait
 from tft_helper.ui.badges import FONT, GameLabels
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.live import ScreenWorker
@@ -35,6 +35,8 @@ ORBS = {"DA_Collab19": "法球的颜色看阶段：第 2 阶段银色，第 3 �
 FRAME = (-3.5, -8.0, 194.5, 149.0)          # 框：左、上、右、下。上面要高出星星
 FRAME_WIDTH = 4.0
 TAG_RIGHT, TAG_BOTTOM, TAG_SIZE, TAG_GAP = 187.0, 109.0, (43.0, 21.0), 3.0
+
+LIST_GROUPS = 3                             # 还剩这么几组可能时，把每一组都列出来
 
 
 def tags(card: ShopCard) -> list[tuple[str, str]]:
@@ -115,8 +117,29 @@ def guide_html(snap: Snapshot) -> str:
     return "".join(p(part, top=6) for part in parts)
 
 
+def progress(view: ShopView) -> str:
+    """知道几个了、一共几个。还没推出是哪一组时，不知道一共几个。"""
+    return f"{len(view.collab) + len(view.deduced)}/{len(view.groups[0]) if len(view.groups) == 1 else '?'}"
+
+
+def group_text(snap: Snapshot, view: ShopView) -> str:
+    """这一局是哪一组、还剩哪几组可能。"""
+    def names(units: tuple[str, ...]) -> str:
+        return "、".join(snap.name(u) + ("（要解锁）" if snap.units[u].unlockable else "") for u in units if u not in view.collab)
+
+    if not view.collab:
+        return "每局抽一组，五六个英雄。在购买框里见到一两个，多半就能推出整组。" if collab_trait(snap) else ""
+    if view.deduced:
+        return f"推出来的，还没在购买框里见到：{names(view.deduced)}。"
+    if len(view.groups) > LIST_GROUPS:
+        return f"还剩 {len(view.groups)} 组可能，再见到一两个就知道了。"
+    if len(view.groups) > 1:
+        return f"还剩 {len(view.groups)} 组可能，另外几个是 {'；或者 '.join(names(g) for g in view.groups)}。"
+    return ""
+
+
 class CollabPage(QWidget):
-    """这一局的合奏棋子，在购买框里见到一个加一个；下面是合奏怎么用。"""
+    """这一局的合奏棋子：在购买框里见到的，和推出来的；下面是合奏怎么用。"""
 
     def __init__(self, icons: IconCache) -> None:
         super().__init__()
@@ -154,14 +177,12 @@ class CollabPage(QWidget):
         self._refresh()
 
     def _refresh(self) -> None:
-        view = self.view
-        self.title.setText(f"<b>这一局的合奏棋子</b>　{span(f'{len(view.collab)} / {COLLAB_SIZE}', STAR, bold=True)}")
-        text = view.note
-        if len(view.collab) < COLLAB_SIZE:
-            text = "每局五个，在购买框里见到一个记一个。" + text
-        self.note.setText(dim(text, 10))
-        if self.snap is not None and [t.unit_id for t in self.tiles] != list(view.collab):
-            self._fill(view.collab)
+        view, units = self.view, self.view.collab + self.view.deduced
+        self.title.setText(f"<b>这一局的合奏棋子</b>　{span(progress(view), STAR, bold=True) if units else ''}")
+        lines = (group_text(self.snap, view) if self.snap is not None else "", view.note)
+        self.note.setText("<br>".join(dim(line, 10) for line in lines if line))
+        if self.snap is not None and [t.unit_id for t in self.tiles] != list(units):
+            self._fill(units)
 
     def _fill(self, units: tuple[str, ...]) -> None:
         while (item := self.found_layout.takeAt(0)) is not None:
@@ -226,7 +247,7 @@ class ShopFeature(QObject):
         on = self.action.isChecked()
         self.marks.show_view(view if on else None)
         self.page.set_view(view if on else ShopView(note="在 ⋯ 菜单里关掉了。"))
-        self.window.tab_buttons[self.tab].setText(f"合奏 {len(view.collab)}/{COLLAB_SIZE}" if view.collab else "合奏")
+        self.window.tab_buttons[self.tab].setText(f"合奏 {progress(view)}" if view.collab else "合奏")
 
     def close(self) -> None:
         if self.worker.running:

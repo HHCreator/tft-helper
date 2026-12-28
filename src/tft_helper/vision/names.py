@@ -23,6 +23,8 @@ MIN_SCORE = 0.6
 MIN_SCORE_EN = 0.75
 EXACT_ONLY_MAX_LEN = 2
 _MEMO_SIZE = 4096
+# 识别文字的模型不认识“烬”：名字条上单独这一个字，读出来总是别的火字旁的字（烟、烧、焗、煜……），从来没对过
+EMBER, FIRE_FIRST, FIRE_LAST = "烬", "火", "爩"      # 火字旁的字在 Unicode 里是连着的
 
 T = TypeVar("T")
 
@@ -98,7 +100,8 @@ class NameMatch:
 class NameIndex:
     """名字 → id。认错一两个字也能对上；allow 限定只在这些 id 里找（比如商店里已经知道是几费）。
 
-    两个字的中文名认错一个字，相似度只剩 0.5：short 是这种名字的最低要求（默认和别的一样，认错就不算）。"""
+    两个字的中文名认错一个字，相似度只剩 0.5：short 是这种名字的最低要求（默认和别的一样，认错就不算）。
+    只读出一个火字旁的字、又不是谁的名字，就是烬。"""
 
     def __init__(self, names: Iterable[tuple[str, str]], floor: float = 0.6, short: float | None = None) -> None:
         self.floor = floor
@@ -126,6 +129,10 @@ class NameIndex:
         wanted = normalize_name(text)
         if not wanted:
             return None
+        if len(wanted) == 1 and FIRE_FIRST <= wanted <= FIRE_LAST and wanted not in self._names:
+            ember = [i for i in self._names.get(EMBER, ()) if allow is None or i in allow]
+            if ember:
+                return NameMatch(ember[0], 0.9, text)
         scored: list[tuple[float, str, str]] = []
         for name, idents in self._names.items():
             usable = [i for i in idents if allow is None or i in allow]

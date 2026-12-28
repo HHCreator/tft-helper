@@ -2,13 +2,14 @@
 
 只截游戏画面底部的商店和顶上的回合数。怎么认的（位置和门槛是 2026-12-28 照 1080p 的录像量的，英文、简中客户端都有）：
 
-- 合奏：每局有五个英雄多一个羁绊“合奏”，整局不变。牌上的羁绊一行一个，贴着画的底边往上排，每行前面有个图标，
+- 合奏：每局有五六个英雄多一个羁绊“合奏”，整局不变。牌上的羁绊一行一个，贴着画的底边往上排，每行前面有个图标，
   所以数图标就行：比名字说明里的羁绊多一行，多出来的就是合奏。它总在最下面一行，再读一下那行字，免得把别的亮点当成图标。
-  解锁来的娑娜本来就有合奏。
+  哪几个一起有是固定的四十组里抽的（collab_groups.py），所以见过一两个有的、几个没有的，就能推出整组。解锁来的娑娜本来就有合奏。
 - 已有：场上或者备战席有这个英雄时，整张牌一明一暗地泛白，约 3.3 秒一次（就是游戏自己那个很淡的闪烁）。
   名字条右边有一小块没有字，底色是固定的几种，亮了多少一量就知道。7 费的名字条是流动的蓝紫色，看不出来，改看画里最暗的地方。
 - 阵容规划器里的英雄：左上角有个绿方块，手里没有时也照样泛白，牌上看不出有没有。这种牌只有这一局在商店里买过它，才算已有：
-  选秀、战利品给的认不出来，买了又卖掉的也看不出来。只有再买一张就升星（正好两张）时，绿方块会换成两颗银星，那就和别的牌一样，泛白就是有。
+  选秀、战利品给的认不出来，买了又卖掉的也看不出来。只有再买一张就升星（正好两张）时，绿方块会换成两颗银星，那就和别的牌一样，泛白就是有，
+  见过这样的也记着。
 
 没有字的地方都只看颜色，很便宜；换了一批牌才认一次字（五个名字几十毫秒）。
 """
@@ -20,14 +21,15 @@ import math
 import re
 import time
 from collections import deque
-from dataclasses import dataclass, field
-from typing import Callable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Callable, Collection, Iterator, Sequence
 
 import numpy as np
 from PIL import Image
 
 from tft_helper.data.models import Trait
 from tft_helper.data.snapshot import Snapshot
+from tft_helper.dev.collab_groups import GROUPS
 from tft_helper.dev.shopbar import (
     CARD_W,
     REF_H,
@@ -47,7 +49,7 @@ from tft_helper.dev.shopbar import (
     settle_bar,
     shop_cost,
 )
-from tft_helper.vision.names import NameIndex
+from tft_helper.vision.names import NameIndex, normalize_name
 from tft_helper.vision.ocr import OcrEngine, OcrUnavailable, create_engine, release_engine
 from tft_helper.vision.screen import BLANK_MAX, CLIENT_TFT, GameWindow, Rect, ScreenGrabber, find_game_window, make_grabber
 from tft_helper.vision.watcher import NOTE_BACKGROUND, NOTE_BLANK, NOTE_NO_WINDOW, RELEASE_S
@@ -55,7 +57,7 @@ from tft_helper.vision.watcher import NOTE_BACKGROUND, NOTE_BLANK, NOTE_NO_WINDO
 logger = logging.getLogger(__name__)
 
 COLLAB = "DA_Collab"        # 合奏的编号这样开头，后面是赛季
-COLLAB_SIZE = 5             # 每局几个英雄有合奏（不算娑娜）
+COLLAB_MOST = 6             # 一局最多几个英雄有合奏（不算娑娜）：一般五个，里面有要先解锁的英雄时六个
 MIN_HEIGHT = 700            # 游戏画面比这还矮（像素）时，羁绊图标太小，数不准
 
 # ---- 一张牌里的位置：x 从牌的左边算，y 是画面高 1080 时的 ----
@@ -71,21 +73,25 @@ LIT = 18                                 # 名字条最暗的通道比平时亮�
 LIT_OFF = 14.0                           # 泛白最亮的时候还有一道白光跑过，颜色会偏这么多，离别的费用还远（至少 23）
 SEVEN = 7                                # 7 费：名字条是流动的蓝紫色
 SEVEN_BLUE, SEVEN_EVEN, SEVEN_DARK = 150, 15, 50     # 蓝至少这么亮，红和绿最多差这么多，最暗的通道至少这么亮
-FLOOR = (60, 940, 140, 1034)             # 画的中间：里面最暗的 5% 平时接近黑（最多 10，变灰的最多 32），泛白最亮时 50 上下
-FLOOR_LIT = 38
+FLOOR = (60, 940, 140, 1034)             # 画的中间：里面最暗的 5% 平时接近黑（最多 10，变灰的最多 32），泛白时至少 28，最亮时 50 上下
+FLOOR_LIT = 22                           # 鼠标正好停在看颜色的那一小块上时，也像是亮了，但画里还是暗的（15）
+SEVEN_FLOOR_LIT = 38                     # 7 费只能看画
 
 # ---- 时间（秒） ----
 POLL_S, HIDDEN_POLL_S, AWAY_POLL_S = 0.2, 0.5, 1.0
-FRESH_S = 0.35         # 牌刚翻出来时还在动，过这么久再看颜色
-PULSE_S = 3.6          # 泛白约 3.3 秒一次：这么久没见它亮过，就是没在泛白
+PULSE_S = 2.4          # 泛白约 3.3 秒一次，中间最多暗 1.8 秒：这么久没见它亮过，就是没在泛白（卖掉了）
 GLINT_S = 0.6          # 只亮了一眼、后面这么久都没再亮的，是别的光扫过
-GONE_POLLS = 2         # 一格空了、别的牌都没变，连着看到这么多次，就是买走了
+BUY_S = 1.0            # 只看到空了一眼，这么久以内整排就换掉了：买完马上刷新
 ASK_AGAIN_S = 1.0      # 没认出来的字隔多久再认一次
+HOLD_S = 1.0           # 名字突然认不出来（白光正好跑过、鼠标挡着），先当它没变，等这么久
 AIM_S, AIM_AGAIN_S = 0.5, 2.0       # 还没对准、对准过但现在看不见时，隔多久找一次底部那一条
 STAGE_SOON_S, STAGE_S = 1.0, 5.0    # 隔多久看一眼回合数：还不确定是第几阶段时、确定以后。像是往回走了，马上再看一眼
+STAGE_TRUST_S = 30.0   # 这么久以内看清过回合数、没往回走，就还是同一局
 BREAK_S = 20.0         # 商店这么久没出现，回来时先看一眼是不是新的一局
 
-SURE_LOOKS = 5         # 字看不清时，连着看到这么多次多出一行，也算合奏；反过来也一样
+SURE_LOOKS = 5         # 字看不清时，连着看到这么多次多出一行，也算合奏；连着这么多次没有多一行，就是没有合奏
+DOUBT_LOOKS = 2        # 记着是合奏，牌上却这么多次都没有多一行：先不标
+NEW_SHOP = 3           # 这么多格一起换了字，就是刷新
 STAGE_SCORE = 0.3      # 回合数至少要认得这么有把握
 
 NOTE_SHOP = "看得见购买框"
@@ -158,6 +164,8 @@ def strip_box(game: Rect) -> Box:
 
 # ---- 看一张牌 ------------------------------------------------------------------
 
+ONE_LETTER = 27        # 名字还没有这么宽，就只有一个字（一个字二十像素左右）
+
 
 def trait_rows(card: np.ndarray) -> int:
     """画的左下角有几行羁绊。"""
@@ -178,10 +186,11 @@ def card_cost(color: np.ndarray) -> int | None:
 
 def is_lit(card: np.ndarray, color: np.ndarray, cost: int) -> bool:
     """这张牌现在亮不亮（泛白）。color 是名字条的颜色。"""
-    if cost in SHOP_COLORS:
-        return float(color.min()) - min(SHOP_COLORS[cost]) > LIT
     x0, y0, x1, y1 = FLOOR
-    return float(np.percentile(card[y0 - STRIP_TOP:y1 - STRIP_TOP, x0:x1].min(axis=2), 5)) > FLOOR_LIT
+    floor = float(np.percentile(card[y0 - STRIP_TOP:y1 - STRIP_TOP, x0:x1].min(axis=2), 5))
+    if cost not in SHOP_COLORS:
+        return floor > SEVEN_FLOOR_LIT
+    return floor > FLOOR_LIT and float(color.min()) - min(SHOP_COLORS[cost]) > LIT
 
 
 def has_plan_mark(card: np.ndarray) -> bool:
@@ -202,6 +211,14 @@ def same_ink(a: np.ndarray, b: np.ndarray) -> bool:
     return int(np.count_nonzero(a ^ b)) <= 0.15 * max(40, int(np.count_nonzero(a | b)))
 
 
+def name_only(strip: np.ndarray, mark: np.ndarray) -> np.ndarray:
+    """名字条拿去认字以前：只有一个字的，后面空着一大截，常常什么都读不出来，裁掉。"""
+    columns = np.flatnonzero(mark.sum(axis=0) >= 2)
+    if len(columns) == 0 or columns[-1] - columns[0] >= ONE_LETTER:
+        return strip
+    return strip[:, max(0, columns[0] - 6):columns[-1] + 7]
+
+
 # ---- 名字和羁绊 ----------------------------------------------------------------
 
 
@@ -213,7 +230,7 @@ def collab_trait(snap: Snapshot) -> Trait | None:
 class ShopIndex:
     """认牌要用的表，从 Snapshot 整理出来。中文、英文客户端的名字都认。"""
 
-    def __init__(self, snap: Snapshot) -> None:
+    def __init__(self, snap: Snapshot, groups: dict[str, str] = GROUPS) -> None:
         self._snap = snap
         units = snap.champions()
         self.cost = {u.id: u.cost for u in units}
@@ -226,6 +243,9 @@ class ShopIndex:
         for u in units:
             most[u.name] = max(most.get(u.name, 0), len(u.traits))
         self.rows = {u.id: most[u.name] for u in units}                               # 平时牌上有几行羁绊
+        called = {normalize_name(self._called(u.id)[1]): u.id for u in units}
+        lines = [[called.get(normalize_name(name), "") for name in line.split(",")] for line in groups.get(self.collab, "").split("\n") if line.strip()]
+        self.groups = tuple(frozenset(line) for line in lines if all(line))           # 每局从这些组里抽一组
         self._lowest: dict[str, NameIndex] = {}
         self._traits = NameIndex([(name, t) for t in snap.traits for name in self._called(t)])
 
@@ -239,6 +259,12 @@ class ShopIndex:
             return found.id
         found = self._names.match(text, self._by_cost.get(cost, ())) if cost else None
         return found.id if found else ""
+
+    def fitting(self, collab: Collection[str], plain: Collection[str] = ()) -> list[frozenset[str]]:
+        """这一局可能是哪几组：见过有合奏的都在里面，见过没有的一个都不在。都有对不上的时，挑只差一个的：那一个是图标正好被挡住了。"""
+        fits = [(len(g.intersection(plain)), g) for g in self.groups if g.issuperset(collab)]
+        least = min((n for n, _ in fits), default=0)
+        return [g for n, g in fits if n == least <= 1]
 
     def says_collab(self, unit: str, text: str) -> bool | None:
         """最下面那行写的是不是合奏：是它本来就有的羁绊、或者清清楚楚是别的羁绊时是 False，看不清是 None。"""
@@ -266,6 +292,8 @@ class ShopView:
     game: Rect | None = None
     cards: tuple[ShopCard, ...] = ()      # 购买框里认出来的牌；看不见购买框时是空的
     collab: tuple[str, ...] = ()          # 这一局到现在见过的合奏棋子，先见到的在前
+    deduced: tuple[str, ...] = ()         # 还没见过、推出来的合奏棋子，便宜的在前
+    groups: tuple[tuple[str, ...], ...] = ()      # 见过一个以后，还剩哪几组可能；只剩一组就是上面两样加起来
     note: str = ""
     shown: bool = False                   # 看得见购买框
     unknown: int = 0                      # 有几张牌没认出来
@@ -286,23 +314,25 @@ class _Card:
     ink: np.ndarray
     asked_at: float            # 什么时候认的名字
     unit: str = ""             # 没认出来是空的
-    age: float = 0.0           # 出现多久了
     lit: int = 0               # 看到过几次泛白
     dark: float = 0.0          # 多久没见它泛白了
+    missed_at: float | None = None       # 名字从什么时候起突然认不出来了
     planned: bool = False      # 见过绿方块
     more: int = 0              # 连着几次看到多一行、又看不清写的什么
     look_again: float = 0.0    # 看过不是合奏的，过了这个时间再看
-    fewer: int = 0             # 记着是合奏，却连着几次没看到多一行
+    plain: int = 0             # 连着几次看到没有多一行
 
 
 @dataclass
 class _Game:
     """这一局记住的事。"""
 
-    collab: list[str] = field(default_factory=list)
-    bought: set[str] = field(default_factory=set)
-    doubt: set[str] = field(default_factory=set)     # 记着是合奏、牌上却没有的
-    stage: int = 0                                   # 第几阶段，还不知道是 0
+    collab: dict[str, bool] = field(default_factory=dict)     # 合奏棋子 → 字看清楚了没有（没有就是数图标猜的），先见到的在前
+    plain: set[str] = field(default_factory=set)              # 见过没有合奏的
+    wrong: int = 0                                            # 记着是合奏、牌上却没有的，见过几个
+    had: set[str] = field(default_factory=set)                # 手里有过的：看见买走的，或者泛白又没有绿方块的
+    stage: int = 0                                            # 第几阶段，还不知道是 0
+    stage_at: float = float("-inf")                           # 最后一次看清是什么时候
 
 
 class ShopWatcher:
@@ -333,10 +363,11 @@ class ShopWatcher:
         self._seen_at: float | None = None              # 上一次看见购买框的时间，中间看不见过就是 None
         self._shop_at = float("-inf")                   # 最后一次看见购买框的时间
         self._cards: list[_Card | None] = [None] * SHOP_SLOTS
-        self._emptied: dict[int, tuple[str, int]] = {}  # 刚空出来的格子 → (原来是谁, 看到几次了)
+        self._emptied: dict[int, tuple[_Card, float]] = {}      # 刚空出来的格子 → (原来那张牌, 什么时候空的)：再看一眼才算数
         self._stage_at = float("-inf")
         self._stage_read = 0                            # 上一次读到第几阶段：连着两次一样才算
         self._game = _Game()
+        self._told = ShopView()                         # 合奏棋子，看不见购买框的时候照着说
         self.reads = 0                                  # 认过几次名字（测试、诊断用，下面这个也是）
         self.bought: list[tuple[float, str]] = []       # 什么时候看出来买走了谁
 
@@ -377,18 +408,23 @@ class ShopWatcher:
         if not self._look(shot, now, index, engine):
             return self._away(game, NOTE_HIDDEN, POLL_S)             # 一会儿就好：翻完牌、放开手
         self._seen_at = self._shop_at = now
+        seen = tuple(self._game.collab)
+        groups = tuple(tuple(sorted(g, key=lambda u: (index.cost[u], u))) for g in self._groups(index))
+        deduced = tuple(u for u in groups[0] if u not in seen) if len(groups) == 1 else ()
+        self._told = replace(ShopView(), collab=seen, deduced=deduced, groups=groups)
         unknown = sum(card is not None and not card.unit for card in self._cards)
-        return ShopView(game, tuple(self._shown(game, shot, index)), tuple(self._game.collab), NOTE_SHOP, True, unknown, POLL_S)
+        cards = tuple(self._shown(game, shot, index.always.union(seen, deduced)))
+        return replace(self._told, game=game, cards=cards, note=NOTE_SHOP, shown=True, unknown=unknown, next_poll=POLL_S)
 
     def _away(self, game: Rect | None, note: str, next_poll: float = HIDDEN_POLL_S) -> ShopView:
         self._seen_at = None
-        return ShopView(game, (), tuple(self._game.collab), note, next_poll=next_poll)
+        return replace(self._told, game=game, note=note, next_poll=next_poll)
 
-    def _shown(self, game: Rect, shot: Shot, index: ShopIndex) -> Iterator[ShopCard]:
+    def _shown(self, game: Rect, shot: Shot, collab: Collection[str]) -> Iterator[ShopCard]:
         for slot, card in enumerate(self._cards):
             if card is not None and card.unit:
                 yield ShopCard(slot, card.unit, card_rect(game, slot, shot.bar_dx),
-                               collab=card.unit in index.always or card.unit in self._game.collab, owned=self._owned(card))
+                               collab=card.unit in collab and card.plain < DOUBT_LOOKS, owned=self._owned(card))
 
     # ---- 底部那一条在哪 ----
 
@@ -434,61 +470,63 @@ class ShopWatcher:
         for slot, card in enumerate(self._cards):
             if card is None or not card.unit:
                 continue
-            card.age += passed
-            if card.age < FRESH_S:
-                continue
+            card.planned = card.planned or has_plan_mark(cards[slot])
             cost = index.cost[card.unit]
             if costs[slot] == cost:                                   # 颜色不对是有东西挡着（鼠标、提示框），亮不亮说不准
                 self._watch_light(card, is_lit(cards[slot], colors[slot], cost), passed)
-            card.planned = card.planned or has_plan_mark(cards[slot])
             self._watch_traits(card, slot, rows[slot], shot, now, index, engine)
         return True
 
     def _update(self, shot: Shot, now: float, costs: Sequence[int | None], index: ShopIndex, engine: OcrEngine) -> None:
         """哪几格换了牌、哪几格空了；换了的认名字。"""
-        ask: dict[int, _Card] = {}
-        gone: list[int] = []
+        for slot, (card, _) in list(self._emptied.items()):
+            if costs[slot] != 0 and self._cards[slot] is None:
+                self._cards[slot] = card                              # 又有牌了：没换的话是刚才被挡了一下，换了的话下面会认出来
+        ask: dict[int, np.ndarray] = {}
         for slot, cost in enumerate(costs):
-            old = self._cards[slot]
             if cost == 0:
-                if old is not None:
-                    gone.append(slot)
                 continue
-            mark = ink(shot.crop(SHOP_NAME.moved(slot * SHOP_PITCH)))
+            old, mark = self._cards[slot], ink(shot.crop(SHOP_NAME.moved(slot * SHOP_PITCH)))
             if old is None or not same_ink(old.ink, mark) or (not old.unit and now - old.asked_at >= ASK_AGAIN_S):
-                ask[slot] = _Card(mark, now)
-        self._watch_buys(costs, gone, changed=any(self._cards[k] is not None and self._cards[k].unit for k in ask))
-        for slot in gone:
-            self._cards[slot] = None
-        if not ask:
-            return
-        self.reads += 1
-        texts = engine.read_rows([shot.crop(SHOP_NAME.moved(slot * SHOP_PITCH)) for slot in ask])
-        for (slot, card), (text, _) in zip(ask.items(), texts):
-            card.unit = index.unit(text, costs[slot])
+                ask[slot] = mark
+            else:
+                old.missed_at = None
+        units = self._read_names(shot, ask, costs, index, engine)
+        known = {slot: unit for slot, unit in units.items() if self._cards[slot] is not None and self._cards[slot].unit}
+        new_shop = len(known) >= NEW_SHOP or any(unit and unit != self._cards[slot].unit for slot, unit in known.items())
+        self._watch_buys(now, costs, new_shop)
+        for slot, unit in units.items():
             old = self._cards[slot]
-            if card.unit and old is not None and old.unit == card.unit:
-                old.ink = card.ink                                    # 还是同一个英雄：接着看，不用从头来
-            else:
-                self._cards[slot] = card
+            if old is not None and old.unit == unit != "":
+                old.ink, old.missed_at = ask[slot], None              # 还是同一个英雄：接着看，不用从头来
+                continue
+            if slot in known and not unit and not new_shop:
+                old.missed_at = now if old.missed_at is None else old.missed_at
+                if now - old.missed_at < HOLD_S:
+                    continue
+            self._cards[slot] = _Card(ask[slot], now, unit)
 
-    def _watch_buys(self, costs: Sequence[int | None], gone: list[int], *, changed: bool) -> None:
-        """买走：一两格空了，别的牌都没动。刷新时五张一起换，不算。"""
-        if changed or len(gone) > 2:
-            self._emptied.clear()
-            return
-        for slot, (unit, looks) in list(self._emptied.items()):
-            if costs[slot] != 0:
-                del self._emptied[slot]
-            elif looks + 1 >= GONE_POLLS:
-                del self._emptied[slot]
-                self._game.bought.add(unit)
-                self.bought.append((self._clock(), unit))
-            else:
-                self._emptied[slot] = (unit, looks + 1)
+    def _read_names(self, shot: Shot, ask: dict[int, np.ndarray], costs: Sequence[int | None], index: ShopIndex,
+                    engine: OcrEngine) -> dict[int, str]:
+        """这几格写的是谁，认不出来的是空的。"""
+        if not ask:
+            return {}
+        self.reads += 1
+        texts = engine.read_rows([name_only(shot.crop(SHOP_NAME.moved(slot * SHOP_PITCH)), mark) for slot, mark in ask.items()])
+        return {slot: index.unit(text, costs[slot]) for slot, (text, _) in zip(ask, texts)}
+
+    def _watch_buys(self, now: float, costs: Sequence[int | None], new_shop: bool) -> None:
+        """买走：一两格空了，别的牌都没动，再看一眼还是这样；或者空了一眼，整排就换掉了（买完马上刷新）。"""
+        for slot, (card, since) in list(self._emptied.items()):
+            del self._emptied[slot]
+            if card.unit and (now - since <= BUY_S if new_shop else costs[slot] == 0):
+                self._game.had.add(card.unit)
+                self.bought.append((since, card.unit))
+        gone = [slot for slot, cost in enumerate(costs) if cost == 0 and self._cards[slot] is not None]
         for slot in gone:
-            if self._cards[slot].unit:
-                self._emptied[slot] = (self._cards[slot].unit, 1)
+            if len(gone) <= 2 and not new_shop:
+                self._emptied[slot] = (self._cards[slot], now)
+            self._cards[slot] = None
 
     # ---- 已有 ----
 
@@ -497,13 +535,17 @@ class ShopWatcher:
         if lit:
             card.lit += 1
             card.dark = 0.0
+            if card.lit == SURE_LOOKS and not card.planned:
+                self._game.had.add(card.unit)
             return
         card.dark += passed
         if card.dark >= (PULSE_S if card.lit > 1 else GLINT_S):
+            if card.lit > 1:
+                self._game.had.discard(card.unit)                     # 卖掉了
             card.lit = 0
 
     def _owned(self, card: _Card) -> bool:
-        return card.lit > 0 and (not card.planned or card.unit in self._game.bought)
+        return card.lit > 0 and (not card.planned or card.unit in self._game.had)
 
     # ---- 合奏 ----
 
@@ -512,36 +554,62 @@ class ShopWatcher:
         usual = index.rows.get(card.unit, 0)
         if not index.collab or card.unit in index.always or not 1 <= usual < len(ROWS):
             return
-        known = card.unit in self._game.collab
         if rows != usual + 1:
             card.more = 0
-            card.fewer = card.fewer + 1 if known and rows == usual else 0
-            if card.fewer >= SURE_LOOKS:                              # 一局里不会变：两个英雄都对不上，就是换了一局
-                self._game.doubt.add(card.unit)
-                if len(self._game.doubt) >= 2:
-                    self._new_game()
+            card.plain = card.plain + 1 if rows == usual else 0
+            if card.plain == SURE_LOOKS:
+                self._not_collab(card.unit, now)
             return
-        card.fewer = 0
-        self._game.doubt.discard(card.unit)
-        if known or now < card.look_again:
+        card.plain = 0
+        if card.unit in self._game.collab or now < card.look_again:
             return
         left = slot * SHOP_PITCH + SHOP_X0
         text, _ = engine.read_rows([shot.crop(Box(left + ROW_TEXT[0], ROWS[0] - 12, left + ROW_TEXT[1], ROWS[0] + 13, "bar"))])[0]
         said = index.says_collab(card.unit, text)
         card.more = card.more + 1 if said is None else 0
-        if said is False:                                             # 多出来的那行不是合奏，是画上有个亮点
-            card.look_again = now + ASK_AGAIN_S
         if said or card.more >= SURE_LOOKS:
-            if len(self._game.collab) >= COLLAB_SIZE:                 # 每局正好五个，多出来的是下一局的
-                self._new_game()
-            self._game.collab.append(card.unit)
+            self._add_collab(card.unit, bool(said), now, index)
+        if said is False or card.more >= SURE_LOOKS:                  # 多出来的那行不是合奏，是画上有个亮点；或者一直看不清
+            card.look_again = now + ASK_AGAIN_S
+
+    def _add_collab(self, unit: str, clear: bool, now: float, index: ShopIndex) -> None:
+        """又见到一个合奏棋子，clear 是字看清楚了。和前面的凑不成一组，就是换了一局；回合数说还是这一局的话，是前面有猜错的。"""
+        known = self._game.collab
+        clash = len(known) >= COLLAB_MOST or (index.groups and not index.fitting({unit, *(u for u, sure in known.items() if sure)}))
+        if clash and not self._same_game(now):
+            self._new_game()
+        elif clash and not clear:
+            return
+        elif clash:
+            self._game.collab = {u: sure for u, sure in known.items() if sure}
+        self._game.collab[unit] = clear
+        self._game.plain.discard(unit)
+
+    def _not_collab(self, unit: str, now: float) -> None:
+        """这个英雄这一局没有合奏。一局里不会变：记着有的话，不是记错了，就是换了一局。"""
+        self._game.plain.add(unit)
+        if self._game.collab.pop(unit, None) is None:
+            return
+        self._game.wrong += 1
+        if self._game.wrong >= 2 and not self._same_game(now):
+            self._new_game()
+
+    def _groups(self, index: ShopIndex) -> list[frozenset[str]]:
+        """见过一个字看清楚了的合奏棋子以后，还剩哪几组可能。"""
+        clear = [u for u, sure in self._game.collab.items() if sure]
+        return index.fitting(clear, self._game.plain) if clear else []
 
     # ---- 换了一局 ----
 
     def _new_game(self) -> None:
         self._game = _Game()
+        self._told = ShopView()
         self._emptied.clear()
         self._stage_read = 0
+
+    def _same_game(self, now: float) -> bool:
+        """刚刚还看清过回合数，没往回走。看不清回合数时才靠合奏棋子对不对得上来猜。"""
+        return now - self._game.stage_at <= STAGE_TRUST_S
 
     def _check_stage(self, game: Rect, now: float, engine: OcrEngine) -> None:
         """回合数往回走了，就是新的一局。"""
@@ -556,7 +624,7 @@ class ShopWatcher:
         if stage and stage == self._stage_read:
             if stage < self._game.stage:
                 self._new_game()
-            self._game.stage = stage
+            self._game.stage, self._game.stage_at = stage, now
         self._stage_read = stage or 0
 
     # ---- 截图和文字识别 ----

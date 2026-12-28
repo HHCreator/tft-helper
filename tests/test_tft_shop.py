@@ -16,8 +16,16 @@ from tft_helper.vision.screen import CLIENT_LEAGUE, GameWindow, Rect  # noqa: E4
 
 KAYN, DRAVEN, ANNIE, JHIN, VI = (Card(f"DA_{n}19") for n in ("Kayn", "Draven", "Annie", "Jhin", "Vi"))
 YONE, GALIO, SETT, LUX, SENNA = (Card(f"DA_{n}19") for n in ("Yone", "Galio", "Sett", "Lux", "Senna"))
+OLAF, ZIGGS, BRAUM, ZERI = (Card(f"DA_{n}19") for n in ("Olaf", "Ziggs", "Braum", "Zeri"))
 PLAIN = (KAYN, DRAVEN, ANNIE, JHIN, VI)
 OTHERS = (YONE, GALIO, SETT, LUX, SENNA)
+# 假的合奏组：瑟提、加里奥在前两组里都有，ELSE 里的哪组都没有
+ELSE = (DRAVEN, ANNIE, OLAF, ZIGGS, BRAUM)
+GROUPS = """
+Sett, Karthus, Galio, Yone, Vi
+Sett, Lux, Galio, Jhin, Vladimir, Rell
+Kayn, Lux, Senna, Yone, Zeri
+"""
 
 
 def owned(card: Card) -> Card:
@@ -48,8 +56,14 @@ def film(snap, engine):
     return ready(Film(ShopPainter(snap), engine))
 
 
-def ready(film: Film) -> Film:
-    assert film.play(3, *PLAIN).shown
+@pytest.fixture
+def film_without_stage(snap, engine):
+    """同上，但是回合数一直看不清。"""
+    return ready(Film(ShopPainter(snap), engine), stage="")
+
+
+def ready(film: Film, **paint) -> Film:
+    assert film.play(3, *PLAIN, **paint).shown
     return film
 
 
@@ -71,19 +85,20 @@ def test_other_window_sizes(snap, engine, size, bar_dx):
 
 
 @pytest.mark.skipif(cjk_font() is None, reason="没有中文字体")
-def test_chinese_client(snap, engine):
-    film = ready(Film(ShopPainter(snap, lang="zh", bar_dx=67), engine))
+@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720)])
+def test_chinese_client(snap, engine, size):
+    film = Film(ShopPainter(snap, lang="zh", bar_dx=67, size=size), engine)
+    assert ready(film).play(1, *PLAIN).unknown == 0                  # 烬、蔚：只有一个字的名字，烬字模型还不认识
     view = film.play(2, collab(owned(YONE)), owned(GALIO), collab(SETT), LUX, SENNA)
     assert marks(view) == {YONE.unit: "已有合奏", GALIO.unit: "已有", SETT.unit: "合奏"}
+    assert marks(film.play(2, KAYN, owned(JHIN), ANNIE, DRAVEN, collab(VI))) == {JHIN.unit: "已有", VI.unit: "合奏"}
 
 
 def test_marks_come_fast_and_stay_while_the_card_blinks(film):
     start = film.now
     film.play(9, owned(YONE), GALIO, collab(SETT), LUX, SENNA)
-    seen = [(t - start, marks(view)) for t, view in film.log if t >= start]
-    assert next(t for t, m in seen if YONE.unit in m) <= 0.61
-    assert next(t for t, m in seen if SETT.unit in m) <= 0.61
-    assert all(YONE.unit in m for t, m in seen if t > 0.61)          # 暗下去的那一秒多也还标着
+    seen = [marks(view) for t, view in film.log if t >= start]
+    assert len(seen) > 40 and all(m == {YONE.unit: "已有", SETT.unit: "合奏"} for m in seen)      # 第一眼就标上，暗下去的那一秒多也还标着
 
 
 def test_mark_goes_away_after_selling(film):
@@ -91,7 +106,7 @@ def test_mark_goes_away_after_selling(film):
     start = film.now
     assert not marks(film.play(6, *OTHERS))
     gone = next(t for t, view in film.log if t > start and not view.marked) - start
-    assert 1.5 < gone < 4.5
+    assert 1.5 < gone < 3.1
 
 
 def test_buying_makes_the_others_like_it_owned(film):
@@ -101,12 +116,48 @@ def test_buying_makes_the_others_like_it_owned(film):
     assert [(c.slot, c.owned) for c in view.cards] == [(1, True), (2, False), (3, False), (4, False)]
 
 
+def test_light_over_the_name(film):
+    """名字被白光、鼠标挡住一会儿：还是那张牌，标记不能跟着闪。挡久了就不知道是谁了。"""
+    cards = (owned(YONE), GALIO, collab(SETT), LUX, SENNA)
+    before = marks(film.play(2, *cards))
+    start = film.now
+    for slot in (0, 2):
+        film.play(0.6, *cards, glare=slot)
+        film.play(0.4, *cards)
+    assert all(marks(view) == before for t, view in film.log if t >= start)
+    view = film.play(2, *cards, glare=0)
+    assert view.unknown == 1 and marks(view) == {SETT.unit: "合奏"}
+
+
+def test_buying_and_rolling_right_away(film):
+    """买完马上刷新，只来得及看到一眼空格：也算买过。空的时候被别的画面挡住一眼，不算没了。"""
+    film.play(1, planned(YONE), GALIO, SETT, LUX, SENNA)
+    film.play(0.2, None, GALIO, SETT, LUX, SENNA)
+    film.play(1, *PLAIN)
+    assert [unit for _, unit in film.watcher.bought] == [YONE.unit]
+    assert marks(film.play(2, planned(YONE), GALIO, owned(SETT), LUX, SENNA)) == {YONE.unit: "已有", SETT.unit: "已有"}
+    film.play(0.2, planned(YONE), GALIO, None, LUX, SENNA)
+    assert marks(film.play(0.2, planned(YONE), GALIO, owned(SETT), LUX, SENNA)) == {YONE.unit: "已有", SETT.unit: "已有"}
+    assert len(film.watcher.bought) == 1
+
+
 def test_planned_champion_counts_only_after_buying_it(film):
     """阵容规划器里的英雄没有也泛白：没买过不标；买过以后再出现就标。"""
     assert not marks(film.play(5, planned(YONE), GALIO, SETT, LUX, SENNA))
     film.play(1, None, GALIO, SETT, LUX, SENNA)
     assert not marks(film.play(1, *PLAIN))
     assert marks(film.play(2, planned(YONE), GALIO, planned(SETT), LUX, SENNA)) == {YONE.unit: "已有"}
+
+
+def test_planned_champion_with_two_copies(film):
+    """规划器里的英雄正好有两张时，绿方块换成两颗银星：那时泛白就是有。后来卖掉一张，绿方块回来了，也还记着有。"""
+    assert marks(film.play(2, replace(planned(YONE), pair=True), GALIO, SETT, LUX, SENNA)) == {YONE.unit: "已有"}
+    film.play(1, *PLAIN)
+    assert marks(film.play(2, planned(YONE), GALIO, planned(SETT), LUX, SENNA)) == {YONE.unit: "已有"}
+    film.play(1, *PLAIN)
+    film.play(3, owned(LUX), GALIO, SETT, KAYN, SENNA)                                # 不在规划器里的，看得出卖掉了
+    film.play(3, LUX, GALIO, SETT, KAYN, SENNA)
+    assert marks(film.play(2, planned(YONE), GALIO, SETT, planned(LUX), SENNA)) == {YONE.unit: "已有"}
 
 
 def test_a_new_shop_is_not_a_purchase(film):
@@ -144,6 +195,10 @@ def test_mouse_on_the_name_strip(film):
     film.play(1, *PLAIN)
     film.play(1, YONE, GALIO, owned(SETT), LUX, SENNA)
     assert marks(film.play(5, YONE, GALIO, owned(SETT), LUX, SENNA, mouse=2)) == {SETT.unit: "已有"}
+    film.play(1, *PLAIN)
+    start = film.now
+    film.play(3, YONE, GALIO, SETT, LUX, SENNA, mouse=2, pointer=(53, 54, 66))       # 鼠标的颜色正好像是名字条亮了
+    assert not any(view.marked for t, view in film.log if t >= start)
 
 
 def test_known_collab_is_marked_at_once(film):
@@ -161,7 +216,7 @@ def test_sona_always_has_collab(film):
     film.play(1, *PLAIN)
     start = film.now
     film.play(7, Card(SONA, owned=True), GALIO, SETT, LUX, SENNA)
-    assert {tuple(marks(v).items()) for t, v in film.log if t > start + 0.61} == {((SONA, "已有合奏"),)}
+    assert {tuple(marks(v).items()) for t, v in film.log if t >= start} == {((SONA, "已有合奏"),)}
 
 
 def test_next_game_starts_over(film):
@@ -171,17 +226,99 @@ def test_next_game_starts_over(film):
     assert view.collab == (SENNA.unit,) and marks(view) == {SENNA.unit: "合奏"}
 
 
-def test_next_game_is_noticed_without_the_stage(film):
-    """回合数看不清时：记着的合奏棋子有两个对不上，就是换了一局。"""
+def test_next_game_is_noticed_without_the_stage(film_without_stage):
+    """回合数看不清时：记着的合奏棋子有两个对不上，就是换了一局。对不上的那张牌，看两眼就先不标了。"""
+    film = film_without_stage
     assert len(film.play(2, collab(YONE), GALIO, collab(SETT), LUX, SENNA, stage="").collab) == 2
-    assert marks(film.play(0.6, YONE, KAYN, DRAVEN, ANNIE, JHIN, stage="")) == {YONE.unit: "合奏"}
+    assert marks(film.play(0.2, YONE, KAYN, DRAVEN, ANNIE, JHIN, stage="")) == {YONE.unit: "合奏"}
+    assert not marks(film.play(0.6, YONE, KAYN, DRAVEN, ANNIE, JHIN, stage=""))
+    film.watcher._game.had.add(LUX.unit)
     assert film.play(3, YONE, collab(GALIO), SETT, LUX, SENNA, stage="").collab == (GALIO.unit,)
+    assert not film.watcher._game.had
 
 
-def test_sixth_collab_means_a_new_game(film):
-    five = film.play(2, *(collab(c) for c in OTHERS), stage="")
-    assert set(five.collab) == {c.unit for c in OTHERS}
-    assert film.play(2, collab(KAYN), DRAVEN, ANNIE, JHIN, VI, stage="").collab == (KAYN.unit,)
+def test_wrong_collab_is_dropped_in_the_same_game(film):
+    """回合数没往回走，就还是同一局：对不上的只去掉它自己，别的都留着。"""
+    film.play(2, collab(YONE), GALIO, collab(SETT), LUX, collab(SENNA), stage="4-2")
+    film.watcher._game.had.add(LUX.unit)
+    assert film.play(3, YONE, GALIO, SETT, LUX, collab(SENNA), stage="4-3").collab == (SENNA.unit,)
+    assert film.watcher._game.had == {LUX.unit}
+
+
+def test_too_many_collabs_mean_a_new_game_without_the_stage(film_without_stage):
+    """一局最多六个：回合数看不清时，再多出来一个就是换了一局。"""
+    film, six = film_without_stage, (*OTHERS, KAYN)
+    film.play(2, *(collab(c) for c in OTHERS), stage="")
+    assert set(film.play(2, collab(KAYN), DRAVEN, ANNIE, JHIN, VI, stage="").collab) == {c.unit for c in six}
+    assert film.play(2, KAYN, collab(DRAVEN), ANNIE, JHIN, VI, stage="").collab == (DRAVEN.unit,)
+
+
+def test_too_many_collabs_in_the_same_game(film):
+    """回合数没往回走时，多出来一个不清空：字看不清、靠猜的那个让出来；都看清楚了就都留着。"""
+    guess = replace(collab(YONE), smudge=True)
+    assert film.play(0.6, guess, GALIO, SETT, LUX, SENNA).collab == ()
+    assert film.play(2, guess, GALIO, SETT, LUX, SENNA).collab == (YONE.unit,)
+    rest = tuple(c.unit for c in (*OTHERS[1:], KAYN))
+    film.play(2, VI, *(collab(c) for c in OTHERS[1:]))
+    assert film.play(2, collab(KAYN), DRAVEN, ANNIE, JHIN, VI).collab == (YONE.unit, *rest)
+    assert film.play(2, OLAF, collab(DRAVEN), ANNIE, JHIN, VI).collab == (*rest, DRAVEN.unit)
+    assert film.play(3, guess, OLAF, ANNIE, JHIN, VI).collab == (*rest, DRAVEN.unit)                 # 满了以后，猜的不挤进来
+    assert film.play(2, OLAF, collab(VI), ANNIE, JHIN, ZIGGS).collab == (*rest, DRAVEN.unit, VI.unit)
+
+
+def test_the_whole_group_is_deduced(snap, engine):
+    """见过一个合奏棋子、另一组里有一个没有合奏：剩下那组还没见过的也都知道了，一出现就标。"""
+    film = Film(ShopPainter(snap), engine, GROUPS)
+    assert film.play(3, *ELSE).groups == ()                               # 一个都还没见过时不猜
+    view = film.play(0.2, collab(SETT), LUX, *ELSE[:3])
+    assert view.collab == (SETT.unit,) and view.deduced == ()
+    assert [len(g) for g in view.groups] == [5, 6]                        # 拉克丝还没看准
+    view = film.play(2, collab(SETT), LUX, *ELSE[:3])
+    assert view.collab == (SETT.unit,) and view.deduced == ("DA_Karthus19", GALIO.unit, YONE.unit, VI.unit)
+    assert view.groups == ((SETT.unit, *view.deduced),)
+    assert film.play(1, away=True).deduced == view.deduced                # 看不见购买框的时候也还说着
+    view = film.play(0.2, collab(YONE), collab(GALIO), *ELSE[:3])
+    assert marks(view) == {YONE.unit: "合奏", GALIO.unit: "合奏"}
+    assert view.collab == (SETT.unit, YONE.unit, GALIO.unit) and view.deduced == ("DA_Karthus19", VI.unit)
+
+
+def test_a_wrong_deduction_corrects_itself(snap, engine):
+    """推出来的英雄，牌上却没有合奏：马上不标，这一组也不再认定。"""
+    film = Film(ShopPainter(snap), engine, GROUPS)
+    film.play(3, *ELSE)
+    assert YONE.unit in film.play(2, collab(SETT), LUX, *ELSE[:3]).deduced
+    assert marks(film.play(0.2, YONE, *ELSE[:4])) == {YONE.unit: "合奏"}
+    assert not marks(film.play(0.4, YONE, *ELSE[:4]))
+    view = film.play(2, YONE, *ELSE[:4])
+    assert view.collab == (SETT.unit,) and view.deduced == () and len(view.groups) == 2
+    assert VI.unit in film.play(0.2, collab(YONE), *ELSE[:4]).deduced     # 原来是看漏了
+
+
+@pytest.mark.parametrize("stage", ["3-2", ""])
+def test_collabs_from_different_groups(snap, engine, stage):
+    """两个合奏棋子凑不成一组：回合数看不清时就是换了一局；没往回走的话是表过时了，见过的都留着。"""
+    film = Film(ShopPainter(snap), engine, GROUPS)
+    film.play(3, *ELSE, stage=stage)
+    film.play(1, collab(SETT), *ELSE[:4], stage=stage)
+    view = film.play(1, collab(SENNA), *ELSE[:4], stage=stage)
+    assert (view.collab, len(view.groups)) == (((SETT.unit, SENNA.unit), 0) if stage else ((SENNA.unit,), 1))
+
+
+def test_which_groups_fit(snap):
+    index = S.ShopIndex(snap, {COLLAB: GROUPS + "Sett, 没有这个英雄, Vi\n"})
+    first, second, third = index.groups                                   # 有不认识的英雄的那组不算
+    assert index.fitting({SETT.unit}) == [first, second] and index.fitting({SETT.unit, ZERI.unit}) == []
+    assert index.fitting({SETT.unit}, {LUX.unit}) == [first]
+    assert index.fitting({SETT.unit}, {LUX.unit, YONE.unit}) == [first, second]      # 各有一个对不上
+    assert index.fitting({SETT.unit}, {LUX.unit, YONE.unit, JHIN.unit}) == [first]   # 对不上最少的那组，另一个多半是看漏了
+    assert index.fitting({SETT.unit}, {LUX.unit, YONE.unit, GALIO.unit}) == []       # 都差两个以上：表不对，不猜
+
+
+def test_the_group_table():
+    """抄来的表：四十组，都不一样，五个或者六个一组。"""
+    lines = [tuple(name.strip() for name in line.split(",")) for line in S.GROUPS[COLLAB].strip().splitlines()]
+    assert len({frozenset(line) for line in lines}) == len(lines) == 40
+    assert all(len(set(line)) == len(line) in (5, 6) for line in lines) and "Sona" not in {name for line in lines for name in line}
 
 
 def test_season_without_collab(engine):
@@ -226,6 +363,9 @@ def test_names_and_the_lowest_row(snap):
     assert index.unit("Yone", 1) == YONE.unit                        # 一字不差时信名字，不信颜色
     assert index.unit("Yome", 1) == "" and index.unit("Yome", 4) == YONE.unit
     assert index.unit("Yome", None) == "" and index.unit("", 4) == ""
+    # 模型不认识“烬”，读出来是别的火字旁的字；别的费用、别的字都不能这么猜
+    assert {index.unit(text, 4) for text in ("烟", "烧", "焗", "炉", "煜.", "Jhin")} == {index.unit("爆", None)} == {JHIN.unit}
+    assert index.unit("烟", 5) == index.unit("罗", 4) == index.unit("烟火", 4) == "" and index.unit("蔚", 5) == VI.unit
     assert index.rows[KAYN.unit] == 2 and index.rows[ANNIE.unit] == 3
     assert index.collab == COLLAB and index.always == {SONA}
     # 录像上读错过一两个字的样子；凯隐自己的羁绊，读错一个字也不算；别的羁绊要读得清清楚楚才说不是

@@ -5,6 +5,7 @@
 - routes_cli.py：同样的选路，命令行用（tools/mtft.py route）；
 - follow.py：照高手录像写的新选路，还在和 routes.py 比哪个准，先只有命令行能用；
 - shop.py / shop_marks.py：在购买框上标出已有的棋子、这一局的合奏棋子，“合奏”页；
+- collab_groups.py：合奏每局从哪几组里抽一组（改版以后要对一遍）；
 - shopbar.py：购买框在画面哪里、几费怎么看，录像识别（tft_helper.vod）也用。
 
 公开发布的 TftHelper.exe 里没有这个包（packaging/TftHelper.spec 把它排除了）：Riot 的规定不允许第三方软件按玩家
