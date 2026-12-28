@@ -15,6 +15,7 @@ from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.follow import same_line
 from tft_helper.dev.routes import LOCK, START, Planner, round_text
 from tft_helper.vod.choice import SHOWN_ROUTES, Lead, said, study
+from tft_helper.vod.course import coursed
 from tft_helper.vod.digest import EARLY, PICKS, POINTS, Digest, hand_text
 from tft_helper.vod.game import position, stage_at, stage_key
 from tft_helper.vod.nudge import SORTS, followed, sorts
@@ -71,7 +72,8 @@ def summary(digests: Sequence[Digest], snap: Snapshot, planner: Planner | None =
             lines.append(f"  还有 {len(other) - most} 局没列")
 
     lines += _players(digests, snap) + _usual(digests) + _spent(digests) + _health(digests)
-    lines += _timing(digests, snap, planner) + _framed(digests, snap) + _carried(digests, snap) + _leads(digests) + _guessed(digests) + prepared(digests, snap) + followed(digests, snap) + _worn(digests)
+    lines += _timing(digests, snap, planner) + _framed(digests, snap) + _carried(digests, snap) + _leads(digests) + _guessed(digests)
+    lines += prepared(digests, snap) + coursed(digests, snap, planner) + followed(digests, snap) + _worn(digests)
     groups: dict[str, list[Digest]] = {}
     for d in digests:
         groups.setdefault(d.comp, []).append(d)

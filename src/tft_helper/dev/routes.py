@@ -72,17 +72,22 @@ def round_text(value: Round) -> str:
     return f"{value[0]}-{value[1]}"
 
 
+def slot_chance(level: int, cost: int, left: float) -> float:
+    """在 level 级，商店的一格正好出某张 cost 费的牌的概率；left 是牌池里它还剩几张。"""
+    left = max(0.0, left)
+    return ODDS[level][cost] * left / ((KINDS[cost] - 1) * POOL[cost] * (1 - OTHERS_GONE) + left)
+
+
 @lru_cache(maxsize=None)
 def hit_chance(level: int, cost: int, need: int, shops: int, have: int, gone: float) -> float:
     """在 level 级看 shops 次商店，把一张 cost 费的牌从 have 张凑到 need 张的概率；gone 是别人拿走的张数。"""
     if have >= need:
         return 1.0
-    rest = (KINDS[cost] - 1) * POOL[cost] * (1 - OTHERS_GONE)
+    more = [slot_chance(level, cost, POOL[cost] - gone - have - k) for k in range(need - have)]      # 已经又买到 k 张时，下一格还是它的概率
     got = [1.0] + [0.0] * (need - have)          # got[k]：又买到 k 张的概率
     for _ in range(shops * 5):                   # 一次商店 5 格
         for k in range(need - have - 1, -1, -1):
-            left = max(0.0, POOL[cost] - gone - have - k)
-            move = got[k] * ODDS[level][cost] * left / (rest + left)
+            move = got[k] * more[k]
             got[k] -= move
             got[k + 1] += move
     return got[-1]
