@@ -130,17 +130,9 @@ class TraitTable:
     @classmethod
     def from_snapshot(cls, snap: Snapshot) -> "TraitTable":
         table = cls()
-        seen: set[tuple[str, frozenset[str]]] = set()
         by_name: dict[str, list[str]] = {}
-        # DA_ 开头的是正式编号，同名同羁绊的别的编号（变身形态等）不要
-        for unit in sorted(snap.units.values(), key=lambda u: (not u.id.startswith("DA_"), u.id)):
-            if not unit.traits or not 1 <= unit.cost <= 7:
-                continue
-            key = (unit.name, frozenset(unit.traits))
-            if key in seen:
-                continue
-            seen.add(key)
-            table.units[unit.id] = key[1]
+        for unit in snap.champions():
+            table.units[unit.id] = frozenset(unit.traits)
             table.cost[unit.id] = unit.cost
             by_name.setdefault(unit.name, []).append(unit.id)
         for ids in by_name.values():

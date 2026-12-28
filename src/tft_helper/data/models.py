@@ -57,6 +57,7 @@ class Trait:
     name: str
     breakpoints: tuple[int, ...] = (1,)   # 激活需要的人数，如 (2, 4, 6)
     unique: bool = False                   # 独特羁绊：只有一个英雄有
+    desc: str = ""
 
     def needed(self, level: int) -> int | None:
         """第 level 档（从 1 数）需要几个人。"""

@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-# 购买框在哪、几费怎么看，和开发者功能的购买框标记共用（见 dev/shopbar.py）
+# 购买框、回合数在哪，几费怎么看，和开发者功能的购买框标记共用（见 dev/shopbar.py）
 from tft_helper.dev.shopbar import (  # noqa: F401  （别的文件从这里拿）
     BAR_PATCHES,
     CARD_W,
@@ -28,6 +28,8 @@ from tft_helper.dev.shopbar import (  # noqa: F401  （别的文件从这里拿�
     SHOP_PITCH,
     SHOP_SLOTS,
     SHOP_X0,
+    STAGE,
+    STAGE_ONE,
     Box,
     bar_shown,
     find_shift,
@@ -36,9 +38,7 @@ from tft_helper.dev.shopbar import (  # noqa: F401  （别的文件从这里拿�
     shop_costs_of,
 )
 
-# ---- 顶部 ----
-STAGE = Box(763, 3, 812, 32)                     # “4-2”
-STAGE_ONE = STAGE.moved(dx=57)                   # 第一阶段只有四回合，那一条更短，“1-3”靠右
+# ---- 顶部（回合数在哪见 dev/shopbar.py） ----
 CHOICE_HEADER = Box(820, 178, 1100, 228)         # 三选一界面最上面的“选择一个”
 ITEMS_HEADER = Box(850, 831, 1070, 863)          # 选装备的面板从屏幕底部滑上来盖住商店，这是它上面的“选择一个”
 

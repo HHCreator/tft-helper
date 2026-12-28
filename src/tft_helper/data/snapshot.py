@@ -74,7 +74,7 @@ class Snapshot:
     unit_stats: dict[str, UnitStat] = field(default_factory=dict)
     item_stats: dict[str, ItemStat] = field(default_factory=dict)
     item_ratings: dict[str, ItemRating] = field(default_factory=dict)   # 装备评级，好的在前（算法见 ratings.py）
-    en_names: dict[str, str] = field(default_factory=dict)          # 装备、海克斯的英文名（英文客户端的局内识别用）
+    en_names: dict[str, str] = field(default_factory=dict)          # 英雄、羁绊、装备、海克斯的英文名（英文客户端的局内识别用）
     warnings: list[str] = field(default_factory=list)               # 可选数据没下载到时的说明
     fetched_at: float = 0.0
     ranks: str = DEFAULT_RANKS       # 名次统计用的段位（请求的）
@@ -103,6 +103,14 @@ class Snapshot:
 
     def components(self) -> list[Item]:
         return [self.items[i] for i in COMPONENT_ORDER if i in self.items]
+
+    def champions(self) -> list[Unit]:
+        """会出现在商店里的英雄：有羁绊、有费用。DA_ 开头的是正式编号，同名同羁绊的别的编号（变身形态等）不要。"""
+        out: dict[tuple[str, frozenset[str]], Unit] = {}
+        for unit in sorted(self.units.values(), key=lambda u: (not u.id.startswith("DA_"), u.id)):
+            if unit.traits and 1 <= unit.cost <= 7:
+                out.setdefault((unit.name, frozenset(unit.traits)), unit)
+        return list(out.values())
 
     def unit_cost(self, unit_id: str) -> int:
         unit = self.units.get(unit_id)
@@ -149,7 +157,8 @@ def parse_lookup(lookup: dict[str, Any]) -> tuple[dict[str, Unit], dict[str, Tra
             continue
         points = sorted({int(e.get("minUnits") or 0) for e in raw.get("effects") or [] if e.get("minUnits")})
         unique = raw.get("type") == "unique" or len(raw.get("units") or []) == 1
-        traits[api] = Trait(api, strip_markup(raw.get("name")) or pretty_id(api), tuple(points) or (1,), unique)
+        traits[api] = Trait(api, strip_markup(raw.get("name")) or pretty_id(api), tuple(points) or (1,), unique,
+                            plain_text(raw.get("desc"), raw.get("curveValues")))
 
     units: dict[str, Unit] = {}
     for raw in lookup.get("units") or []:
@@ -400,9 +409,9 @@ def ranks_used(comps_stats: dict[str, Any], requested: str) -> str:
 
 
 def parse_en_names(lookup: dict[str, Any] | None) -> dict[str, str]:
-    """英文的名字说明 → 装备、海克斯的英文名。"""
+    """英文的名字说明 → 英雄、羁绊、装备、海克斯的英文名。"""
     out: dict[str, str] = {}
-    for key in ("items", "armory_items", "augments"):
+    for key in ("units", "traits", "items", "armory_items", "augments"):
         for raw in (lookup or {}).get(key) or []:
             api, name = raw.get("apiName"), strip_markup(raw.get("name"))
             if api and name:

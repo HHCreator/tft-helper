@@ -1,7 +1,8 @@
-"""拿录像当游戏画面，跑一遍小窗的局内识别（vod/live.py）。画面是画出来的（pick_fake.py），文字识别大多换成假的。"""
+"""拿录像当游戏画面，跑一遍小窗的局内识别（vod/live.py）。画面是画出来的（pick_fake.py、shop_fake.py），文字识别大多换成假的。"""
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 from typing import Generator, Sequence
 
@@ -10,6 +11,8 @@ import pytest
 from PIL import Image
 
 import pick_fake
+import shop_fake
+from shop_fake import Card
 from tft_fake import raw_data, snap  # noqa: F401  （snap 是 fixture）
 from tft_helper.vision.augments import title_band
 from tft_helper.vision.items import NAME_Y, SPACING, item_band
@@ -114,6 +117,52 @@ def test_replay_can_pretend_the_game_window_is_smaller(snap, instant):
     clip = Small((1, pick_fake.panel(ARTIFACTS), ARTIFACTS, ()))
     assert list(live.replay(clip, snap, height=720, engine=lambda: clip)) == []
     assert sizes and all(w < 1920 and h < 400 for w, h in sizes)
+
+
+# ---- 购买框标记 --------------------------------------------------------------
+
+
+class ShopClip:
+    """一段购买框的假录像，一步是 (停留几秒, 五张牌)。"""
+
+    start = 0.0
+
+    def __init__(self, *steps: tuple[float, Sequence[Card | None]]) -> None:
+        self.steps = steps
+        self.paint = shop_fake.ShopPainter(shop_fake.collab_snapshot())
+
+    def frames(self) -> Generator[Frame, float, None]:
+        t, end = 0.0, 0.0
+        for seconds, cards in self.steps:
+            since, end = t, end + seconds
+            while t < end - 1e-6:
+                t += (yield Frame(np.asarray(self.paint(cards, t=t - since)), round(t, 3))) or 0.2
+
+
+def test_replay_of_the_shop_marks(monkeypatch, capsys):
+    pytest.importorskip("rapidocr_onnxruntime", exc_type=ImportError)
+    kayn, draven, annie, jhin, vi, yone, galio, sett, lux, senna = (
+        Card(f"DA_{n}19") for n in ("Kayn", "Draven", "Annie", "Jhin", "Vi", "Yone", "Galio", "Sett", "Lux", "Senna"))
+    first = (kayn, draven, annie, jhin, vi)
+    second = (shop_fake.replace(yone, collab=True, owned=True), galio, shop_fake.replace(sett, collab=True), lux, senna)
+    clip = ShopClip((3, first), (3, second), (1, (None, *second[1:])), (2, first))
+    monkeypatch.setattr(live, "Video", lambda path, start, end: clip)
+    monkeypatch.setattr(live, "load_raw", lambda _client, _lang, en_names=False: shop_fake.collab_raw())
+    assert live.main(["一局.mp4", "--shop"]) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert len(said) == 15 + 4
+    assert sum(line.endswith("没标") for line in said) == 13
+    (yone,) = (line for line in said if "永恩  " in line)
+    assert re.match(r"0:03\.[0-4]–0:06\.[0-4]  第 1 格 永恩  合奏（0\.\d 秒后标上）、已有（0\.\d 秒后标上）$", yone)
+    assert "摆出来 15 张牌：标了已有的 1 张（0 张中间去掉过），标了合奏的 2 张；看出来买走 1 张" in said
+    assert said[-1].endswith("这一局的合奏：永恩、瑟提")
+    assert live.main(["一局.mp4", "--shop", "--summary", "--height", "720"]) == 0
+    assert "标了已有的 1 张（0 张中间去掉过），标了合奏的 2 张；看出来买走 1 张" in capsys.readouterr().out.splitlines()[1]
+
+
+def test_shop_summary_without_any_shop():
+    text = "\n".join(live.shop_summary(shop_fake.collab_snapshot(), live.ShopResult(), []))
+    assert "摆出来 0 张牌" in text and "没有" in text
 
 
 # ---- 命令行：真的录像文件、真的文字识别 --------------------------------------
