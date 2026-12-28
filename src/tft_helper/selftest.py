@@ -70,7 +70,7 @@ def _checks(report: list[str]) -> None:
 
 
 def _check_no_dev(report: list[str]) -> None:
-    """公开发布的 exe 里不能有开发者功能（认装备推荐阵容）、录像识别和多网站核对，见 packaging/TftHelper.spec 的 excludes。"""
+    """公开发布的 exe 里不能有开发者功能（认装备推荐阵容、选路）、录像识别和多网站核对，见 packaging/TftHelper.spec 的 excludes。"""
     import importlib.util
 
     if not getattr(sys, "frozen", False):

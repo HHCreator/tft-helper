@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod import hud as H
 from tft_helper.vod.hud import Box, Frame, Hud
+from tft_helper.vod.icons import bench_name
 from tft_helper.vod.reader import HudReader
 
 GREEN, YELLOW = (90, 255, 120), (255, 220, 80)
@@ -16,13 +17,17 @@ UNREAD = "没认出来"
 
 
 def boxes(hud: Hud, frame: Frame) -> list[tuple[str, Box]]:
-    out = [("stage", H.STAGE), ("choose one", H.CHOICE_HEADER), ("6/6", H.UNIT_COUNT), ("traits", H.TRAITS),
+    out = [("stage", H.STAGE), ("", H.STAGE_ONE), ("choose one", H.CHOICE_HEADER), ("", H.UNIT_COUNT_WIDE),
+           ("6/6", H.UNIT_COUNT), ("traits", H.TRAITS),
            ("count", H.TRAIT_COUNT), ("3+", H.TRAIT_HIDDEN), ("level", H.LEVEL), ("xp", H.XP), ("gold", H.GOLD)]
     out += [(f"card {k + 1}", H.SHOP_NAME.moved(k * H.SHOP_PITCH)) for k in range(H.SHOP_SLOTS)]
     out += [("", box) for box, _ in H.BAR_PATCHES]
     out += [("hp" if k == 0 else "", H.HEALTH.moved(dy=k * H.HEALTH_PITCH)) for k in range(H.PLAYERS)]
     out += [("items" if k == 0 else "", Box(H.BENCH_X - 19, y - 19, H.BENCH_X + 19, y + 19, "left"))
             for k in range(H.BENCH_SLOTS) for y in [H.BENCH_Y0 + k * H.BENCH_PITCH]]
+    x, y = H.TEAM_X + next(iter(hud.team_dxs(frame)), 0), H.TEAM_Y0
+    out += [("team" if k == 0 else "", Box(x - 18, y - 18, x + 18, y + 18, "right").moved(dy=k * H.TEAM_PITCH))
+            for k in range(H.TEAM_ROWS)]
     x, y = H.AUGMENT_CENTER
     out.append(("augments", Box(x - 1.5 * H.AUGMENT_PITCH, y - 22, x + 1.5 * H.AUGMENT_PITCH, y + 22)))
     return out
@@ -32,12 +37,14 @@ def values(frame: Frame, reader: HudReader) -> dict[str, Any]:
     """这一帧每样东西读出来是什么。"""
     hud = reader.hud
     costs = hud.shop_costs(frame)
+    level = reader.level(frame)
     return {
-        "stage": reader.stage(frame), "bar": hud.bar_visible(frame), "level": reader.level(frame), "xp": reader.xp(frame),
-        "gold": reader.gold(frame), "6/6": reader.unit_count(frame), "hp": reader.health(frame),
+        "stage": reader.stage(frame), "bar": hud.bar_visible(frame), "level": level, "xp": reader.xp(frame),
+        "gold": reader.gold(frame), "6/6": reader.unit_count(frame, level), "hp": reader.health(frame),
         "shop": reader.shop_names(frame, costs), "costs": costs, "traits": reader.traits(frame),
         "items": reader.items.read(hud, frame) if reader.items else None,
         "augments": reader.augments.read(hud, frame) if reader.augments else None,
+        "team": reader.team(frame),
     }
 
 
@@ -51,14 +58,13 @@ def annotate(frame: Frame, reader: HudReader, read: dict[str, Any]) -> Image.Ima
     except TypeError:      # 老版本的 Pillow 不能选大小
         font = ImageFont.load_default()
     for name, box in boxes(reader.hud, frame):
-        dx = reader.hud.offset(frame, box.anchor)
-        x0, y0, x1, y1 = (box.x0 + dx) * s, box.y0 * s, (box.x1 + dx) * s, box.y1 * s
+        x0, y0, x1, y1 = reader.hud.where(frame, box)
         draw.rectangle([x0, y0, x1, y1], outline=GREEN)
         value = read.get(name)
         if name.startswith("card"):
             value = read["costs"][int(name[-1]) - 1]
         if name:
-            label = name if value is None or name in ("traits", "items", "augments") else f"{name} = {value}"
+            label = name if value is None or name in ("traits", "items", "augments", "team") else f"{name} = {value}"
             top = max(0.0, y0 - 18 * s)
             draw.rectangle([*draw.textbbox((x0, top), label, font=font)], fill=(0, 0, 0))
             draw.text((x0, top), label, fill=YELLOW, font=font)
@@ -84,7 +90,9 @@ def describe(frame: Frame, v: dict[str, Any], snap: Snapshot) -> str:
         + (f"，有 {traits['missing']} 行没认出名字" if traits and traits["missing"] else ""),
     ]
     if v["items"] is not None:
-        lines.append("  装备栏 " + ("，".join(name(i) if i else UNREAD for i in v["items"]) or "空"))
+        lines.append("  装备栏 " + ("，".join(bench_name(i, name) or UNREAD for i in v["items"]) or "空"))
     if v["augments"] is not None:
         lines.append("  海克斯 " + ("，".join("或".join(map(name, ids)) or UNREAD for ids in v["augments"]) or "没看到"))
+    if v["team"]:
+        lines.append("  伤害统计里有 " + "，".join(f"{name(u)} {stars} 星" if u else UNREAD for u, stars in v["team"]))
     return "\n".join(lines)

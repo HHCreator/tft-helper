@@ -5,7 +5,7 @@
 - 保存识别截图：等 CAPTURE_DELAY_S 秒（先切回游戏）再截，存到 %LOCALAPPDATA%\\tft-helper\\captures，排查认不出来时用；
 - 检查更新：后台线程问 GitHub，结果用对话框告诉用户，有新版本时可以打开下载页；
 - 卸载（只有打包后的程序才有）：问一下，确定就交给 uninstall.ps1，程序马上退出。
-- 开发者功能（认装备推荐阵容，tft_helper.dev）：只有从源码运行、打开了开发者模式时才有，公开发布的版本里没有。
+- 开发者功能（认装备推荐阵容、选路，tft_helper.dev）：只有从源码运行、打开了开发者模式时才有，公开发布的版本里没有。
 """
 
 from __future__ import annotations

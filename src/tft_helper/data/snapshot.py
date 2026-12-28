@@ -86,6 +86,11 @@ class Snapshot:
                 return entry.name
         return pretty_id(api_name)
 
+    def tier(self, api_name: str) -> str:
+        """这个海克斯或装备的档位（S、A、B、C、D）。没有评级的是空的，比如散件。"""
+        found = self.augments.get(api_name) or self.item_ratings.get(api_name)
+        return found.tier if found else ""
+
     def comp(self, comp_id: str) -> Comp | None:
         for comp in self.comps:
             if comp.id == comp_id:

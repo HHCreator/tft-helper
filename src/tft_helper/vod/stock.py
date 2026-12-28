@@ -1,0 +1,338 @@
+"""每回合开始时手里有什么：合好的装备、还没合的散件、各有几张牌。
+
+装备：画面上看不到装备带在谁身上，只看得到装备栏里少了什么、多了什么。先后用掉两个能合的散件，不等于合成了一件：
+多半是带在两个英雄身上。所以只有看到证据才算合成：
+
+- 两个散件在同一时刻从装备栏里没了（game.ItemEvent 的 craft）；
+- 成装从英雄身上回到装备栏（卖了英雄，或者用了拆卸器），它的两个散件以前都带上去了；
+- 结算页上写着最后有哪些成装。
+
+后两种是事后才知道的，算在后一个散件带上去的那一刻合成。一直没有证据的还算散件：卖了英雄就能拿回来，也还能改合别的。
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from dataclasses import dataclass, field
+from itertools import combinations, groupby
+from typing import Iterable, Mapping, Sequence
+
+from tft_helper.data.snapshot import Snapshot
+from tft_helper.vod.game import STAGE_LAG, Game, ItemEvent, Round, Sale, stage_key
+
+REFORGER, REMOVER = "reforger", "remover"
+TOOL_TIME = 3.0               # 用了重铸器、拆卸器以后这么多秒内回到装备栏的，就是换来的、拆下来的
+WHOLE = ("craftable", "emblem", "artifact", "radiant")
+KEPT = 2                      # 没看出他卖了，但是过了这么多回合没上场、没再买，以后也一直没有的，也当卖了
+
+
+@dataclass(frozen=True)
+class Stock:
+    built: tuple[str, ...] = ()          # 合好的装备（装备栏里的和英雄身上的）
+    parts: tuple[str, ...] = ()          # 还没合的散件（同上）
+    copies: Mapping[str, int] = field(default_factory=dict)    # 英雄 → 手里几张：买过的，再照看到的星级改；没见他买过、但在场上的算 1 张；多半卖了的不算
+    coming: tuple[str, ...] = ()         # 上回合棋盘定下来以后、这回合定下来以前新得到的装备（拆下来的、合成的、重铸换来的不算）
+
+
+@dataclass
+class _Piece:
+    """一件装备或者一个散件。"""
+
+    item: str
+    t0: float                    # 什么时候有的
+    t1: float = math.inf         # 什么时候没了：合成了别的，或者重铸掉了
+    worn: float | None = None    # 什么时候带到英雄身上的；在装备栏里是 None
+    new: bool = True             # 新得到的
+
+
+class Ledger:
+    """照着装备栏的变化一件件记。pieces 里是出现过的每一件，各有从什么时候到什么时候。"""
+
+    def __init__(self, snap: Snapshot) -> None:
+        self.recipe = {i.id: tuple(i.composition) for i in snap.items.values() if len(i.composition) == 2}
+        self.whole = {i.id for i in snap.items.values() if i.kind in WHOLE}
+        self.single = {i.id for i in snap.items.values() if i.kind == "component"}
+        self.pieces: list[_Piece] = []
+        self._used = {REFORGER: -math.inf, REMOVER: -math.inf}
+        self._waiting = False              # 用了重铸器，还没见到换来的是什么
+        self._carousel = ""                # 选秀拿的那件已经见过了：哪个阶段的
+        self._reforged: list[tuple[_Piece, float]] = []     # 重铸出来的，和重铸的时间
+
+    # ---- 一次变化 ----
+
+    def change(self, t: float, events: Sequence[ItemEvent], stage: str) -> None:
+        """同一时刻装备栏里的变化。"""
+        for e in events:
+            if e.kind == "craft":
+                for part in e.parts:
+                    self._bench(part, t).t1 = t
+                self.pieces.append(_Piece(e.item, t, worn=None if e.kept else t, new=False))
+            elif e.kind == "use":
+                piece = self._bench(e.item, t)
+                if e.item in self.whole or e.item in self.single:
+                    piece.worn = t
+                else:                      # 重铸器、拆卸器、英雄合约：用掉就没了
+                    piece.t1 = t
+                    if _tool(e.item):
+                        self._used[_tool(e.item)] = t
+                        self._waiting |= _tool(e.item) == REFORGER
+        gained = [e.item for e in events if e.kind == "gain"]
+        whole = [i for i in gained if i in self.whole]
+        unknown = len(whole)
+        for item in [i for i in whole if self._take_off(i)]:
+            whole.remove(item)
+        self._formed(whole, t)
+        sold = len(whole) < unknown        # 有成装从英雄身上回来了：同时回来的散件也是
+        for item in whole:
+            self._new(item, t)
+        remade = t - self._used[REFORGER] <= TOOL_TIME          # 刚重铸过：多出来的散件是换来的，不是拿回来的
+        for item in gained:
+            if item in self.whole:
+                continue
+            if item not in self.single or remade or not (sold or self._back(t, stage, len(gained))) or not self._take_off(item):
+                self._new(item, t)
+
+    def _bench(self, item: str, t: float) -> _Piece:
+        """装备栏里的这一件。没见它来过的（那几秒没看清）就当刚有。"""
+        found = next((p for p in self.pieces if p.item == item and p.worn is None and p.t1 == math.inf), None)
+        if found is None:
+            found = _Piece(item, t, new=False)
+            self.pieces.append(found)
+        return found
+
+    def _worn(self, item: str) -> list[_Piece]:
+        """英雄身上的这种装备，早带上的在前。"""
+        return sorted((p for p in self.pieces if p.item == item and p.worn is not None and p.t1 == math.inf), key=lambda p: p.worn)
+
+    def _take_off(self, item: str) -> bool:
+        worn = self._worn(item)
+        if worn:
+            worn[-1].worn = None
+        return bool(worn)
+
+    def _formed(self, items: list[str], t: float | None) -> None:
+        """这些成装是英雄身上的散件合成的：从 items 里去掉说得通的。t 是回到装备栏的时间，还在英雄身上是 None。
+
+        几件一起回来时，两个散件哪件先凑齐，就先认哪件。"""
+        while items:
+            best: tuple[float, str, list[_Piece]] | None = None
+            for item in dict.fromkeys(items):
+                pair = self._pair(item)
+                if pair and (best is None or max(p.worn for p in pair) < best[0]):
+                    best = max(p.worn for p in pair), item, pair
+            if best is None:
+                return
+            since, item, pair = best
+            for part in pair:
+                part.t1 = since
+            self.pieces.append(_Piece(item, since, worn=since if t is None else None, new=False))
+            items.remove(item)
+
+    def _pair(self, item: str) -> list[_Piece] | None:
+        """英雄身上能合成它的两个散件。"""
+        a, b = self.recipe.get(item, ("", ""))
+        first, second = self._worn(a), self._worn(b)
+        if a == b:
+            return first[:2] if len(first) >= 2 else None
+        return [first[0], second[0]] if first and second else None
+
+    def _new(self, item: str, t: float) -> None:
+        when = self._used[REFORGER]
+        piece = _Piece(item, t)
+        if item in self.recipe and self._waiting:
+            # 用过重铸器、又不是英雄身上的散件合得出来的成装：多半就是重铸来的
+            piece.t0, piece.new, self._waiting = when, False, False
+            if not self._remade_part(item, when):
+                self._reforged.append((piece, when))
+        elif item in self.single and t - when <= TOOL_TIME:
+            piece.new = self._waiting = False
+            turned = self._just_worn(when)
+            if turned:
+                turned[-1].t1 = when
+            else:
+                self._reforged.append((piece, when))
+        self.pieces.append(piece)
+
+    def _just_worn(self, when: float) -> list[_Piece]:
+        """when 那一刻前后带到英雄身上的散件，也就是拿去重铸的，晚带上的在后。"""
+        return sorted((p for part in self.single for p in self._worn(part) if abs(p.worn - when) <= TOOL_TIME), key=lambda p: p.worn)
+
+    def _remade_part(self, item: str, when: float) -> bool:
+        """重铸的是一个散件，正好换来合 item 缺的那一个，另一个早就带在英雄身上了。"""
+        for have in self.recipe[item]:
+            other = self._worn(have)[:1]
+            turned = [p for p in self._just_worn(when) if p not in other]
+            if other and turned:
+                other[0].t1 = max(when, other[0].worn)
+                turned[-1].t1 = when
+                return True
+        return False
+
+    def _back(self, t: float, stage: str, together: int) -> bool:
+        """装备栏里多了一个散件，英雄身上也有同样的：是拿回来的，还是又得到一个？together：同时多了几件。"""
+        if t - max(self._used.values()) <= TOOL_TIME:
+            return True
+        a, b = stage_key(stage)
+        if a == 1 or b in (7, 1):              # 野怪掉的，没捡完的下回合开头才捡
+            return False
+        if b in (4, 5) and self._carousel != str(a):      # 选秀拿的，这阶段的还没见过
+            return together > 1
+        return True
+
+    def see(self, stage: str, item: str) -> None:
+        """选秀拿的那件见过了，后面再多出来的就是拿回来的。"""
+        a, b = stage_key(stage)
+        if b in (4, 5) and item in self.single | self.whole:
+            self._carousel = str(a)
+
+    # ---- 打完了 ----
+
+    def finish(self, final: Iterable[str]) -> None:
+        """final：结算页上看到的成装。"""
+        final = [i for i in final if i in self.whole]
+        left = Counter(final) - Counter(p.item for p in self.pieces if p.t1 == math.inf)
+        self._formed(list(left.elements()), None)
+        for piece, when in self._reforged:
+            for lost in self._source(piece, when, final):
+                lost.t1 = when
+
+    def _source(self, piece: _Piece, when: float, final: Sequence[str]) -> list[_Piece]:
+        """piece 是 when 那一刻拿哪件重铸出来的：那时带着、后来再没下落的成装；没有的话，就是没见它合起来的两个散件。散件是散件换来的。"""
+        def worn(kinds: Iterable[str]) -> list[_Piece]:
+            return sorted((p for p in self.pieces if p.item in kinds and p is not piece and p.t1 == math.inf
+                           and p.worn is not None and p.worn <= when), key=lambda p: -p.worn)
+
+        if piece.item in self.single:
+            return worn(self.single)[:1]
+        alive, end = Counter(p.item for p in self.pieces if p.t1 == math.inf), Counter(final)
+        whole = [p for p in worn(self.recipe) if not final or alive[p.item] > end[p.item]]
+        return whole[:1] or worn(self.single)[:2]
+
+    def held(self, t: float) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """t 那一刻的 (成装, 散件)。"""
+        now = [p.item for p in self.pieces if p.t0 < t <= p.t1]
+        return tuple(sorted(i for i in now if i in self.whole)), tuple(sorted(i for i in now if i in self.single))
+
+
+def _tool(ident: str) -> str:
+    """是不是重铸器、拆卸器（每个赛季编号不太一样）。"""
+    plain = ident.lower()
+    return REFORGER if "reforger" in plain else REMOVER if "remover" in plain else ""
+
+
+def stocks(game: Game, snap: Snapshot) -> list[Stock]:
+    """每回合开始时的家底。"""
+    ledger = Ledger(snap)
+    for r in game.rounds:
+        for t, events in groupby(r.items, key=lambda e: e.t):
+            events = list(events)
+            before = len(ledger.pieces)
+            ledger.change(t, events, r.stage)
+            for piece in ledger.pieces[before:]:
+                if piece.new:
+                    ledger.see(r.stage, piece.item)
+    ledger.finish(game.final_items)
+
+    out: list[Stock] = []
+    since = -math.inf
+    for r, copies in zip(game.rounds, hands(game, snap)[0]):
+        until = min(r.set_at, r.t1)
+        coming = tuple(p.item for p in ledger.pieces if p.new and since <= p.t0 < until and p.item in ledger.whole | ledger.single)
+        out.append(Stock(*ledger.held(r.t0 + STAGE_LAG), copies, coming))         # 选秀拿的，回合刚开始那一下才到装备栏
+        since = until
+    return out
+
+
+# ---- 手里几张牌 ----------------------------------------------------------------
+
+
+def sale_value(cost: int, stars: int) -> int:
+    """卖掉能拿几块：一费的两星卖 3 块，别的两星、三星比买的时候少 1 块。"""
+    return cost * 3 ** (stars - 1) - (stars > 1 and cost > 1)
+
+
+def hands(game: Game, snap: Snapshot) -> tuple[list[dict[str, int]], list[tuple[Sale, tuple[tuple[str, int], ...]]]]:
+    """(每回合开始时手里各有几张, 每次卖的多半是谁)：买了加，卖了减，再照看到的星级改。
+
+    野怪掉的、选秀拿的看不到，在场上才知道有。看得到金币变多了多少，看不到卖的是谁：按卖的价钱对，先猜这回合从场上下来的、
+    以后再没上过场也没再买的。"""
+    rounds = game.rounds
+    active = [{*(r.board.units if r.board else ()), *r.fought, *(e.unit for e in r.bought)} for r in rounds]
+    last = {u: k for k, units in enumerate(active) for u in units}            # 最后一次上场或者买它是第几回合
+    copies: Counter[str] = Counter()
+    out: list[dict[str, int]] = []
+    sold: list[tuple[Sale, tuple[tuple[str, int], ...]]] = []
+    board: tuple[str, ...] = ()
+    for k, r in enumerate(rounds):
+        held = {}
+        for u in dict.fromkeys((*copies, *board)):
+            if last[u] >= k - KEPT and (copies[u] > 0 or u in board):
+                held[u] = min(max(copies[u], u in board), 3 ** _stars(rounds, u, k) - 1)
+        out.append(held)
+        # 三张一定会合起来：打的时候是一星，回合开始时最多两张（多的是卖了）；两星至少三张（没见他买的，是野怪掉的、海克斯给的）
+        for u, stars in r.fought.items():
+            copies[u] = min(copies[u], 3 ** stars - 1)
+        now = r.board.units if r.board else board
+        down, later, early = set(board) - set(now), {u for u, j in last.items() if j > k}, []
+        for event in sorted((*r.bought, *r.sales), key=lambda e: e.t):
+            if not isinstance(event, Sale):
+                copies[event.unit] += 1
+                continue
+            if event.early:                 # 多半是捡到的：别的卖牌都对完了，还有下场的对得上才算
+                early.append(event)
+                continue
+            gone = _sold(event.gold, copies, snap, down, {*now, *_kept(rounds, k, event.t)}, later)
+            if r.key[0] == 1 and any(u in later and u not in down for u, _ in gone):
+                gone = ()                   # 打野怪白拿的英雄看不到，第一阶段卖的多半是它们，别猜备战席上后面还要用的
+            sold.append((event, gone))
+            for u, n in gone:
+                copies[u] -= n
+        for event in early:
+            gone = _sold(event.gold, copies, snap, down, {*now, *_kept(rounds, k, event.t)}, later)
+            if len(gone) == 1 and gone[0][0] in down:
+                sold.append((event, gone))
+                copies[gone[0][0]] -= gone[0][1]
+        for u in now:
+            copies[u] = max(copies[u], 3 ** (r.fought.get(u, 1) - 1))
+        board = now
+    return out, sold
+
+
+def _kept(rounds: Sequence[Round], k: int, t: float) -> set[str]:
+    """第 k 回合 t 那一刻以后，没再买过就又上了场的：手里一定还留着。"""
+    out: set[str] = set()
+    known = {e.unit for e in rounds[k].bought if e.t > t}          # 又买过的说不准
+    for r in rounds[k + 1:]:
+        known |= {e.unit for e in r.bought}
+        played = {*(r.board.units if r.board else ()), *r.fought}
+        out |= played - known
+        known |= played
+    return out
+
+
+def _stars(rounds: Sequence[Round], unit: str, k: int) -> int:
+    """第 k 回合开始时最多几星：前后离得最近的两次在伤害统计里看到它时，几星高的那个。
+
+    没上过场的算一星：凑够三张自己就合成两星了，不会留在备战席上不用。整局都没见过伤害统计的，说不准，算三星。"""
+    if not any(r.fought for r in rounds):
+        return 3
+    before = next((r.fought[unit] for r in reversed(rounds[:k]) if unit in r.fought), 1)
+    after = next((r.fought[unit] for r in rounds[k:] if unit in r.fought), 1)
+    return max(before, after)
+
+
+def _sold(gold: int, copies: Mapping[str, int], snap: Snapshot, left: set[str], on: set[str], later: set[str]) -> tuple[tuple[str, int], ...]:
+    """卖的是哪几张：[(英雄, 几张)]。left：这回合从场上下来的；on：打的时候在场上、或者后面还要上场的，得留一张；
+    later：以后还上场或者还买的。对不上价钱是空。"""
+    pieces = []
+    for unit, n in copies.items():
+        cost = snap.unit_cost(unit)
+        for stars, count in ((2, n // 3), (1, n % 3)):
+            spare = count - (unit in on and (stars == 2 or n < 3))          # 留下的那张没卖
+            doubt = 2 if unit in on else 0 if unit in left else 1 if unit not in later else 3
+            pieces += [(doubt, sale_value(cost, stars), unit, 3 ** (stars - 1))] * max(0, spare)
+    ways = [way for size in (1, 2, 3) for way in combinations(pieces, size) if sum(p[1] for p in way) == gold]
+    # 一眼里卖了两张很少见：有一张价钱正好的，说不准的也比两张凑起来的可信
+    best = min(ways, key=lambda way: (sum(p[0] for p in way) + 3 * (len(way) - 1), len(way), [p[2] for p in way]), default=())
+    return tuple((p[2], p[3]) for p in best)

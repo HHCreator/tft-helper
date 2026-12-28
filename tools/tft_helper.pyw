@@ -2,7 +2,7 @@
 
     py -m pip install -e .            # 第一次（装上 PySide6、httpx、截图和文字识别用的库）
     py tools\\tft_helper.pyw          # 或者直接双击这个文件（.pyw 不会弹黑色命令行窗口）
-    py tools\\tft_helper.pyw --dev    # 打开开发者功能（认装备推荐阵容，见 docs/TFT-HELPER.md）
+    py tools\\tft_helper.pyw --dev    # 打开开发者功能（认装备、选路，见 docs/TFT-HELPER.md）
 
 说明见 docs/TFT-HELPER.md。
 """

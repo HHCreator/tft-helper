@@ -87,6 +87,7 @@ def test_packaging_files_for_users():
 def test_single_instance_name_is_per_user_and_stable():
     first = tft_app.instance_name()
     assert first == tft_app.instance_name() and first.startswith("tft-helper-")
+    assert tft_app.instance_name(dev=True) != first   # 公开版开着时，开发者模式也要能打开
     # 不能和海克斯大乱斗助手的“只运行一个”（aram-helper-…）撞名字，不然打开一个会把另一个叫出来
     assert not first.startswith("aram")
 

@@ -19,7 +19,7 @@ pytest.importorskip("cv2", reason="没装 OpenCV，或者加载不了", exc_type
 QtWidgets = pytest.importorskip("PySide6.QtWidgets", reason="没有可用的 Qt", exc_type=ImportError)
 
 from tft_fake import fake, snap  # noqa: E402,F401  （fixture）
-from tft_helper.dev import DevFeatures  # noqa: E402
+from tft_helper.dev.features import DevFeatures  # noqa: E402
 from tft_helper.dev.items import ItemMatcher, count, region  # noqa: E402
 from tft_helper.ui import app as tft_app  # noqa: E402
 from tft_helper.ui.icons import item_key  # noqa: E402

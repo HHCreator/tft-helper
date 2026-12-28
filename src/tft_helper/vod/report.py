@@ -11,17 +11,18 @@ import math
 from collections import Counter
 from html import escape
 from io import BytesIO
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 from PIL import Image, ImageChops
 
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.vod.game import AugmentPick, Game, ItemEvent, Round, star_guess
+from tft_helper.vod.game import AugmentPick, Game, ItemEvent, Round, carousel
 
 IconSource = Callable[[str, str], bytes | None]      # (种类, id) → PNG
 
 # 海克斯图标的原图把形状放在红色通道里，游戏里按品质上色
 RARITY_COLORS = {"Silver": (196, 204, 214), "Gold": (240, 190, 84), "Prismatic": (214, 150, 255)}
+TOP_DAMAGE = 3               # 每回合写出伤害最高的几个
 COST_COLORS = {1: "#8a8f98", 2: "#1f9d57", 3: "#2f7fd6", 4: "#b43fc4", 5: "#d99a1c"}
 
 
@@ -46,9 +47,10 @@ def tinted(png: bytes, color: tuple[int, int, int]) -> bytes:
 
 
 class _Page:
-    def __init__(self, game: Game, snap: Snapshot, icon: IconSource | None) -> None:
+    def __init__(self, game: Game, snap: Snapshot, icon: IconSource | None, why: Mapping[str, str]) -> None:
         self.game = game
         self.snap = snap
+        self.why = why
         self._icon = icon
         self._classes: dict[tuple[str, str], str | None] = {}
         self.css: list[str] = []
@@ -75,11 +77,12 @@ class _Page:
             return f'<span class="chip {extra}" title="{label}">{escape(name)}</span>'
         return f'<span class="icon {kind} {cls} {extra}" role="img" aria-label="{label}" title="{label}"></span>'
 
-    def unit(self, ident: str, *, note: str = "", extra: str = "", stars: int = 0) -> str:
+    def unit(self, ident: str, *, note: str = "", extra: str = "", stars: int = 0, about: str = "") -> str:
+        """about：星级是估的时候写“约 ”。"""
         color = COST_COLORS.get(self.snap.unit_cost(ident), COST_COLORS[5])
         star = f'<span class="stars" aria-hidden="true">{"★" * stars}</span>' if stars > 1 else ""
         if stars > 1:
-            note = f"{note}，约 {stars} 星"
+            note = f"{note}，{about}{stars} 星"
         return (f'<span class="unit {extra}" style="--cost:{color}">{self.icon("champions", ident, note)}{star}'
                 f'<span class="name">{escape(self.snap.short_name(ident))}</span></span>')
 
@@ -88,7 +91,9 @@ class _Page:
     def summary(self) -> str:
         game = self.game
         facts: list[str] = []
-        if game.last_rank:
+        if game.place:
+            facts.append(f"最后第 {game.place} 名")
+        elif game.last_rank:
             facts.append(f"录像里最后排第 {game.last_rank}")
         ups, level = [], 0
         for r in game.rounds:
@@ -123,6 +128,13 @@ class _Page:
                 out.append(f'<li><span class="when">{when}</span> {escape(comp.name)}（{escape(comp.tier)} 档）</li>')
         return "".join(out)
 
+    def final(self) -> str:
+        """结算页上的最后棋盘：几星、带着什么。"""
+        units = "".join(
+            f'<div class="worn">{self.unit(u, stars=stars)}<p>{"".join(self.icon("items", i) for i in worn)}</p></div>'
+            for u, stars, worn in self.game.final_board)
+        return f'<div class="board">{units}</div>' if units else ""
+
     # ---- 三选一 ----
 
     def pick(self, pick: AugmentPick) -> str:
@@ -133,7 +145,7 @@ class _Page:
             for k, ident in enumerate(slot):
                 chosen = ident == pick.picked and k == len(slot) - 1
                 state = "picked" if chosen else "gone" if k < len(slot) - 1 else ""
-                tier = self.snap.augments[ident].tier if ident in self.snap.augments else ""
+                tier = self.snap.tier(ident)
                 tail = f'<span class="tier">{escape(tier)}</span>' if tier else ""
                 mark = '<span class="tag">选了</span>' if chosen else '<span class="tag quiet">换掉</span>' if state == "gone" else ""
                 cards.append(f'<span class="card {state}">{self.icon(kind, ident)}'
@@ -141,7 +153,7 @@ class _Page:
             slots.append(f'<div class="slot">{"".join(cards)}</div>')
         title = "海克斯三选一" if pick.kind == "augment" else "选装备"
         seconds = f"想了 {round(pick.t1 - pick.t0)} 秒"
-        unknown = "" if pick.picked or pick.kind != "augment" else "，没看清选了哪张"
+        unknown = "" if pick.picked else "，没看清选了哪张"
         return (f'<section class="pick"><h3>{pick.stage} {title}</h3><p class="when">{clock(pick.t0)}，{seconds}{unknown}</p>'
                 f'<div class="slots">{"".join(slots)}</div></section>')
 
@@ -156,22 +168,25 @@ class _Page:
                 out.append(f'<span class="group"><span class="label">{words[kind]}</span>{icons}</span>')
         return "".join(out)
 
-    def row(self, r: Round, copies: Counter[str]) -> str:
+    def row(self, r: Round) -> str:
         money = "" if r.gold_start is None else (
             f"{r.gold_start} 金币" if r.gold_end in (None, r.gold_start) else f"{r.gold_start} 金币，剩 {r.gold_end}")
         facts = [f"{r.level} 级" if r.level else "", money, f"搜 {r.rolls} 次" if r.rolls else "",
-                 f"{r.health} 血，第 {r.rank}" if r.health is not None else ""]
-        board = '<p class="missing">这回合没看清羁绊栏</p>'
+                 (f"{r.health} 血" + (f"，第 {r.rank}" if r.rank else "")) if r.health is not None else ""]
+        board = f'<p class="missing">{"选秀，不打" if carousel(r.stage) else "这回合没看清羁绊栏"}</p>'
         if r.board:
             units = []
             for u in r.board.units:
                 chance = r.board.chance.get(u, 1.0)
                 doubt = chance < 0.85
-                units.append(self.unit(u, stars=star_guess(copies[u]), note=f"（{round(chance * 100)}% 把握）" if doubt else "",
+                units.append(self.unit(u, stars=r.stars.get(u, 1), about="" if u in r.fought else "约 ",
+                                       note=f"（{round(chance * 100)}% 把握）" if doubt else "",
                                        extra=" ".join(filter(None, ("new" if u in r.entered else "", "doubt" if doubt else "")))))
             board = f'<div class="board">{"".join(units)}</div>'
             if r.unseen:
                 board += f'<p class="missing">场上有 {r.size} 个，还有 {r.unseen} 个没推出来（也可能是同一个英雄上了两个）</p>'
+            if not r.board.agrees:
+                board += '<p class="missing">伤害统计里看到的英雄和羁绊栏对不上，有一边可能认错了</p>'
             if r.left:
                 gone = "".join(self.unit(u) for u in r.left)
                 board += f'<div class="board left"><span class="label">换下</span>{gone}</div>'
@@ -182,26 +197,29 @@ class _Page:
             extra.append(f'<span class="group"><span class="label">买了</span>{escape(names)}</span>')
         if r.items:
             extra.append(self.items(r.items))
+        if r.fought:
+            extra.append('<span class="group"><span class="label">伤害最高</span>' + escape(_names(list(r.fought)[:TOP_DAMAGE], self.snap)) + "</span>")
         if r.board and r.board.emblems:
             extra.append('<span class="group"><span class="label">戴着纹章</span>'
                          + escape("、".join(self.snap.name(t) for t in r.board.emblems)) + "</span>")
         comp = self.snap.comp(r.comp) if r.comp else None
         like = f'<p class="like">像 {escape(comp.name)}，对上 {r.comp_hits} 个</p>' if comp and r.board else ""
+        why = self.why.get(r.stage, "")
+        tag = f'<p class="turn-tag">大变阵{escape(f"：{why}") if why else ""}</p>' if r.turn else ""
         quiet = not (r.entered or r.left or r.items or r.turn)
         return (f'<article class="round{" turn" if r.turn else ""}" data-quiet="{int(quiet)}" id="r{r.stage}">'
                 f'<header><h3>{r.stage}</h3><p class="when">{clock(r.t0)}</p>'
                 f'<p>{"<br>".join(escape(f) for f in facts if f)}</p></header>'
-                f'<div class="body">{"<p class=turn-tag>大变阵</p>" if r.turn else ""}{board}'
+                f'<div class="body">{tag}{board}'
                 f'<div class="extra">{"".join(extra)}</div>{like}</div></article>')
 
     def rows(self) -> str:
-        out, copies = [], Counter()
+        out = []
         waiting = list(self.game.picks)
         for r in self.game.rounds:
-            copies.update(e.unit for e in r.bought)
             while waiting and waiting[0].t0 < r.t1:
                 out.append(self.pick(waiting.pop(0)))
-            out.append(self.row(r, copies))
+            out.append(self.row(r))
         return "".join(out)
 
 
@@ -281,6 +299,7 @@ main{max-width:1080px;margin:0 auto;padding:28px 16px 60px}
 h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 10px}h3{font-size:16px;margin:0}
 p{margin:0}.sub,.when{color:var(--soft);font-size:13px}
 ul.facts{margin:14px 0 0;padding-left:1.2em}ul.facts li{margin:2px 0}
+details{margin-top:20px}summary{cursor:pointer;font-size:15px}
 .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;position:relative;outline-offset:4px}
 figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px 6px}
 figcaption{font-size:13px;color:var(--soft)}
@@ -307,6 +326,7 @@ padding:6px 10px;font-size:13px;box-shadow:0 4px 14px rgb(0 0 0/.18);display:non
 .new .name::after{content:"（新）";color:var(--soft)}
 .doubt .icon.champions{border-style:dashed;opacity:.75}.doubt .name::before{content:"？"}
 .left{margin-top:8px;opacity:.65}.left .icon.champions{width:30px;height:30px}.left .unit{width:46px}.left .label{align-self:center}
+.worn{width:64px;text-align:center;line-height:1}.worn .unit{display:block;width:64px}.worn .icon.items{width:19px;height:19px;margin:3px 1px 0}
 .label{color:var(--soft);font-size:13px;margin-right:6px}
 .extra{margin-top:8px;font-size:14px}.extra .group{margin-right:16px;display:inline-block}.extra .icon{margin-right:4px}
 .like{margin-top:6px;font-size:13px;color:var(--soft)}.missing{color:var(--soft)}
@@ -336,8 +356,11 @@ charts.addEventListener('blur',()=>show(-1))}
 """
 
 
-def render(game: Game, snap: Snapshot, *, title: str, icon: IconSource | None = None, note: str = "") -> str:
-    page = _Page(game, snap, icon)
+def render(game: Game, snap: Snapshot, *, title: str, icon: IconSource | None = None, note: str = "",
+           points: Sequence[str] = (), doubts: Sequence[str] = (), why: Mapping[str, str] | None = None) -> str:
+    """points：每个定阵点一句话；doubts：没看清、对不上的地方；why：大变阵的回合 → 换之前刚发生了什么（都来自 digest.py）。"""
+    page = _Page(game, snap, icon, why or {})
+    items = lambda lines: "".join(f"<li>{escape(x)}</li>" for x in lines)  # noqa: E731
     rounds = game.rounds
     charts = "".join((
         chart("等级", rounds, [r.level for r in rounds], form="step"),
@@ -345,9 +368,9 @@ def render(game: Game, snap: Snapshot, *, title: str, icon: IconSource | None = 
         chart("血量", rounds, [r.health for r in rounds]),
         chart("这回合搜了几次牌", rounds, [r.rolls for r in rounds], form="bar"),
     ))
-    rows, facts, comps = page.rows(), page.summary(), page.comps()
+    rows, facts, comps, final = page.rows(), page.summary(), page.comps(), page.final()
     augments = "".join(page.icon("augments", a) + f" {escape(snap.name(a))}　" for a in game.augments)
-    seen = sum(r.board is not None for r in rounds)
+    fights, seen = sum(not carousel(r.stage) for r in rounds), sum(r.board is not None for r in rounds)
     script = (SCRIPT.replace("ROUNDS", str([r.stage for r in rounds]), 1).replace("ROUNDS", str([r.stage for r in rounds]))
               .replace("PAD_L", str(PAD_L)).replace("PAD_R", str(PAD_R)).replace("W-", f"{CHART_W}-").replace("*W;", f"*{CHART_W};"))
     return (
@@ -356,14 +379,18 @@ def render(game: Game, snap: Snapshot, *, title: str, icon: IconSource | None = 
         f"<title>{escape(title)}</title><style>{STYLE}{''.join(page.css)}</style></head><body><main>"
         f"<h1>{escape(title)}</h1>"
         f'<p class="sub">{clock(game.t0)} 到 {clock(game.t1)}，{rounds[0].stage} 到 {rounds[-1].stage}，'
-        f"{len(rounds)} 回合里 {seen} 回合推出了棋盘。{escape(note)}</p>"
+        f"要打的 {fights} 回合里 {seen} 回合推出了棋盘。{escape(note)}</p>"
         f'<ul class="facts">{facts}</ul>'
         + (f"<h2>海克斯</h2><p>{augments}</p>" if augments else "")
+        + (f"<h2>最后的棋盘</h2>{final}" if final else "")
         + (f'<h2>前后像哪些阵容</h2><ul class="facts">{comps}</ul>' if comps else "")
+        + (f'<h2>定阵点：回合开始时手里有什么，选路会怎么选</h2><ul class="facts">{items(points)}</ul>' if points else "")
+        + (f'<details><summary>没看清、对不上的地方</summary><ul class="facts">{items(doubts)}</ul></details>'
+           if doubts else "")
         + (f'<h2>走势</h2><div class="charts" tabindex="0" aria-label="四张走势图，左右方向键看每回合">{charts}</div>' if charts else "")
         + '<h2>每回合</h2><p class="controls"><label><input type="checkbox" id="changes"> 只看有变化的回合（换人或动装备）</label></p>'
-        f'{rows}<p class="sub">棋盘是按羁绊栏的数字、人数和买过的牌推出来的，不是直接认出来的；虚线框带问号的把握不到 85%。'
-        "星级按买过几张估计，野怪掉的和海克斯给的看不到，可能估低。阵容名字和档位来自 MetaTFT。</p>"
+        f'{rows}<p class="sub">打完时在伤害统计里看到头像的英雄是直接认的，没看到的按羁绊栏的数字、人数和买过的牌推；虚线框带问号的把握不到 85%。'
+        "星级也是看到的才准，没看到的回合按以前看到的和买过几张估计。阵容名字和档位来自 MetaTFT。</p>"
         f'</main><div id="tip" role="status"></div><script>{script}</script></body></html>'
     )
 
@@ -389,14 +416,18 @@ def text(game: Game, snap: Snapshot) -> str:
             words = {"gain": "+", "use": "-", "craft": "合"}
             bits.append("装备 " + " ".join(words[e.kind] + snap.name(e.item) for e in r.items))
         if r.board is None:
-            bits.append("没看清棋盘")
+            bits.append("选秀" if carousel(r.stage) else "没看清棋盘")
         elif not r.board.sure:
             bits.append("不确定 " + _names(r.board.doubtful(), snap))
         if r.unseen:
             bits.append(f"还有 {r.unseen} 个没推出来")
+        if r.board and not r.board.agrees:
+            bits.append("伤害统计和羁绊栏对不上")
         lines.append(f"{clock(r.t0):>7}  {r.stage}  " + "  ".join(bits) + ("  ← 大变阵" if r.turn else ""))
         for p in game.picks:
-            if p.stage == r.stage and p.kind == "augment":
-                lines.append(f"{clock(p.t0):>7}       海克斯：" + " / ".join(snap.name(i) for i in p.last)
+            if p.stage == r.stage:
+                lines.append(f"{clock(p.t0):>7}       {'海克斯' if p.kind == 'augment' else '选装备'}：" + " / ".join(snap.name(i) for i in p.last)
                              + (f"，选了 {snap.name(p.picked)}" if p.picked else "，没看清选了哪张"))
+    if game.place:
+        lines.append(f"{clock(game.t1):>7}  最后第 {game.place} 名")
     return "\n".join(lines)

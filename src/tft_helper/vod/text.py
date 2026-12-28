@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Any, Collection, Iterable, Sequence
@@ -42,7 +43,8 @@ class TextReader:
         if self._rec is None:   # 别的识别引擎：退回“先找再认”
             return [max(((l.text, l.score) for l in self.lines(c)), key=lambda x: x[1], default=("", 0.0)) for c in crops]
         result = self._rec([np.ascontiguousarray(c) for c in crops])[0]
-        return [(str(r[0]), float(r[1])) for r in result]
+        # 字隔得开时会认成全角的“１０／１０”，一律换成半角
+        return [(unicodedata.normalize("NFKC", str(r[0])), float(r[1])) for r in result]
 
     def numbers(self, crops: Sequence[np.ndarray]) -> list[int | None]:
         """每张小图里的一个整数。"""
@@ -71,8 +73,8 @@ class TextReader:
         return out
 
 
-def glyphs(crop: np.ndarray) -> list[tuple[int, int, int, int]]:
-    """亮字的连通块 (x, y, 宽, 高)，从左到右；只留高度像数字的。"""
+def _blobs(crop: np.ndarray) -> list[tuple[int, int, int, int, int]]:
+    """亮的连通块 (x, y, 宽, 高, 面积)。"""
     import cv2
 
     gray = crop.min(axis=2) if crop.ndim == 3 else crop   # 白字三个通道都高；彩色的底和图标最小通道低
@@ -80,9 +82,14 @@ def glyphs(crop: np.ndarray) -> list[tuple[int, int, int, int]]:
         return []
     _, mask = cv2.threshold(gray.astype(np.uint8), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     count, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    height, width = gray.shape
+    return [tuple(int(v) for v in stats[i]) for i in range(1, count)]
+
+
+def glyphs(crop: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """亮字的连通块 (x, y, 宽, 高)，从左到右；只留高度像数字的。"""
+    height, width = crop.shape[:2]
     found = []
-    for x, y, w, h, area in (tuple(int(v) for v in stats[i]) for i in range(1, count)):
+    for x, y, w, h, area in _blobs(crop):
         touches = x == 0 or x + w == width
         if DIGIT_HEIGHT[0] <= h <= DIGIT_HEIGHT[1] and h < height and w <= 1.3 * h and area >= 10 and not touches:
             found.append((x, y, w, h))
@@ -90,6 +97,16 @@ def glyphs(crop: np.ndarray) -> list[tuple[int, int, int, int]]:
         return []
     tallest = max(h for _, _, _, h in found)
     return sorted(g for g in found if g[3] >= 0.75 * tallest)
+
+
+def negative(crop: np.ndarray) -> bool:
+    """数字左边紧挨着有没有负号：一小条横的，和数字的中间一样高。"""
+    digits = glyphs(crop)
+    if not digits:
+        return False
+    x0, y0, _, tall = digits[0]
+    return any(w >= 1.5 * h and w >= 4 and h <= 0.35 * tall and 0 <= x0 - (x + w) <= 0.6 * tall
+               and abs(y + h / 2 - (y0 + tall / 2)) <= 0.2 * tall for x, y, w, h, _ in _blobs(crop))
 
 
 @dataclass(frozen=True)

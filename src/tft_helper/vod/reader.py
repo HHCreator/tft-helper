@@ -11,36 +11,62 @@ HudReader 只管“把这一帧里的某样东西读出来”，Scanner 管“�
 - level     等级；xp：[现有, 升级要]；gold：金币
 - shop      五格，英雄 id；空格是 ""，没认出来是 None
 - traits    {"rows": [[羁绊 id, 人数或 None, 是否激活], …], "hidden": 9 行以外还有几个, "missing": 有几行没认出名字}
-- units     [场上人数, 人口]，备战时棋盘上的大字
-- health    [自己的血量, 排第几]
-- items     装备栏从上到下的装备 id，没认出来的格子是 ""
+- units     [场上人数, 人口]，备战时棋盘上的大字；每回合至少记一次
+- team      每回合打完时伤害统计里自己上场的英雄，伤害高的在前，每个是 [id, 几星]；中间没认出来的那行是 ["", null]
+- health    [自己的血量, 排第几]；出局时血量是 0 或者负数，还不知道排第几时是 None
+- items     装备栏从上到下的装备 id，没认出来的格子是 ""，像但是没把握的前面加一个 "?"
 - augments  自己已选的海克斯，每个是一组可能的 id（共用图标的分不开），没认出来的是 []
-- choice    {"kind": "augment" / "item", "cards": 从左到右的 id}；离开选择界面时是 None
+- choice    {"kind": "augment" / "item", "cards": 从左到右认出来的 id}；离开选择界面时是 None
+- result    {"place": 最后第几}；到了结算页还有 "units"：最后场上的英雄 id（没认出来的是 ""），"stars"、"items"：
+            他们各是几星、带着哪些装备（没认出来的不算），和 "more"：还有几个没显示
 """
 
 from __future__ import annotations
 
+import math
 import re
-from dataclasses import dataclass
-from typing import Any, Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass, replace
+from typing import Any, Callable, Generator, Iterable, Iterator, Mapping, Sequence
 
 import numpy as np
 
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.vision.augments import AugmentIndex, detect_cards, normalize_name, ocr_scale, title_band, unscale_lines
+from tft_helper.vision.augments import AugmentIndex, Band, detect_cards, normalize_name, ocr_scale, title_band, unscale_lines
+from tft_helper.vision.items import ItemIndex, detect_items, item_band
 from tft_helper.vision.ocr import OcrLine
+from tft_helper.vod.align import Ruler
 from tft_helper.vod.board import TraitTable
 from tft_helper.vod.hud import (
     CHOICE_HEADER,
     GOLD,
     HEALTH,
     HEALTH_PITCH,
+    ITEMS_HEADER,
     LEVEL,
+    PLACE,
     PLAYERS,
+    RESULT_ITEM_DY,
+    RESULT_MORE,
+    RESULT_PITCH,
+    RESULT_ROW,
+    RESULT_SLOTS,
+    RESULT_STAR_DY,
+    RESULT_STAR_PITCH,
+    RESULT_TOP,
+    RESULT_X0,
+    RESULT_Y0,
     SHOP_NAME,
     SHOP_PITCH,
     SHOP_SLOTS,
     STAGE,
+    STAGE_ONE,
+    STRAIGHT,
+    TEAM_FRAME,
+    TEAM_STARS,
+    TEAM_PITCH,
+    TEAM_ROWS,
+    TEAM_X,
+    TEAM_Y0,
     TRAIT_ACTIVE_X,
     TRAIT_COUNT,
     TRAIT_HIDDEN,
@@ -50,21 +76,41 @@ from tft_helper.vod.hud import (
     TRAIT_Y0,
     TRAITS,
     UNIT_COUNT,
+    UNIT_COUNT_WIDE,
     XP,
     Box,
     Frame,
     Hud,
+    Place,
     find_bar,
     settle_bar,
 )
-from tft_helper.vod.icons import AugmentIcons, ItemIcons
-from tft_helper.vod.text import NameIndex, TextReader, glyphs
+from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
+from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
+VERSION = 12                  # 认法变了就加一：以前认过的录像可以用 --again 重认
+# 这一版只改了哪些的认法：旧读数只重看用得着的那几段，不用全部重认。
+# team 是伤害统计里几星，照存下来的时间重看那几帧；away 是底部那一条看不见时看的那些（AWAY_KINDS），重看那几段；
+# result 是结算页上的头像，重看每一局打完以后的那一段
+ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",), 11: ("result",), 12: ("result",)}
+AWAY_KINDS = ("choice", "items", "health", "result")
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
+RESULT_XS = tuple(RESULT_X0 + k * RESULT_PITCH for k in range(RESULT_SLOTS))      # 结算页上一行头像的中心
+MAX_EXTRA_UNITS = 4           # 人口最多比等级多几个（海克斯、金铲铲冠冕给的）
 OWN_HEALTH_HEIGHT = 14        # 自己的血量字比别人的大：1080p 上 16~17 像素，别人的最多 11
 INK = 130                     # 三个通道都比这亮的算“字”
 CHOICE_WORDS = ("选择一个", "chooseone")
 STAGE_ROUNDS = {1: 4}         # 第一阶段 4 回合，后面都是 7 回合
+STAGE_SCORE = 0.3             # 回合数至少要认得这么有把握：框里其实没有字时也会凑出数字来，只有 0.1 左右
+RANKS = "一二三四五六七八"
+PAGE_SIZES = (0.6, 1.04, 0.005)       # 结算页可能缩到几倍：从多小到多大、隔多少试一次。隔这么多，前几个头像最多差 3 个像素
+PAGE_FIRST, PAGE_REACH = 4, 6         # 一个个试的时候只看前几个头像；找到以后，每个头像在周围这么多个像素里找准确的位置
+PAGE_NEAR = 0.02                      # 页面滑进来的时候量的大小会偏一点：有头像认不出来时，在这么大的范围里再试一遍
+PAGE_LEAST = 3                        # 至少认出这么多个不同的英雄，才算找对了大小
+PAGE_RETRY = 0.5                      # 秒：试遍了也没找到（还在淡入、切到了别的页），过这么久再试，一次比一次久一倍。有人不到两秒就关掉
+PAGE_GONE, PAGE_CLOSED = 60.0, 5.0    # 秒：这么久没见过结算页，再见到的就是另一局的了；认出来以后这么久没再见到，就是关掉了
+GOLD_FRAME = 125              # 边框偏红、又有这么亮的一定是金色（三星）
+GOLD_STARS = 35               # 头像下沿有这么多黄点的是三星。实测 696 个头像：三星都在 50 个以上，别的都不到 20 个
 
 
 @dataclass(frozen=True)
@@ -86,7 +132,7 @@ class Names:
             cost: frozenset(u.id for u in units if u.cost == cost) for cost in {u.cost for u in units}}
         self.traits = NameIndex([(t.name, t.id) for t in snap.traits.values()], short=0.5)
         self.augments = AugmentIndex(snap.augments.values())
-        self.items = NameIndex([(i.name, i.id) for i in snap.items.values()], floor=0.75)
+        self.items = ItemIndex(snap.items.values())
 
 
 @dataclass(frozen=True)
@@ -96,13 +142,20 @@ class Choice:
 
 
 class HudReader:
-    def __init__(self, names: Names, text: TextReader, hud: Hud | None = None,
-                 items: ItemIcons | None = None, augments: AugmentIcons | None = None) -> None:
+    def __init__(self, names: Names, text: TextReader, hud: Hud | None = None, items: ItemIcons | None = None,
+                 augments: AugmentIcons | None = None, units: UnitIcons | None = None, worn: ItemIcons | None = None,
+                 fighters: UnitIcons | None = None) -> None:
+        """units、worn 是结算页上的头像和头像下面的装备，fighters 是伤害统计里的头像。"""
         self.names = names
         self.text = text
         self.hud = hud or Hud()
         self.items = items
         self.augments = augments
+        self.units = units
+        self.worn = worn
+        self.fighters = fighters
+        self._size = 1.0                                          # 结算页缩到几倍：上一次对得上的
+        self._paged, self._wait, self._try_at = -math.inf, 0.0, 0.0      # 上一次见到结算页的时间；没找到大小要等多久、几点再试
 
     # ---- 文字和数字 ----
 
@@ -110,15 +163,23 @@ class HudReader:
         return self.text.texts([self.hud.crop(frame, box)])[0][0]
 
     def stage(self, frame: Frame) -> str | None:
-        found = re.fullmatch(r"\D*(\d)\D{0,2}(\d)\D*", self._text(frame, STAGE))
-        if not found:
+        found = self._stage(frame, STAGE)
+        if found is None:
+            found = self._stage(frame, STAGE_ONE)
+            if found and not found.startswith("1-"):
+                return None
+        return found
+
+    def _stage(self, frame: Frame, box: Box) -> str | None:
+        text, score = self.text.texts([self.hud.crop(frame, box)])[0]
+        found = re.fullmatch(r"\D*(\d)\D{0,2}(\d)\D*", text)
+        if not found or score < STAGE_SCORE:
             return None
         stage, rnd = int(found[1]), int(found[2])
         return f"{stage}-{rnd}" if 1 <= stage <= 9 and 1 <= rnd <= STAGE_ROUNDS.get(stage, 7) else None
 
     def level(self, frame: Frame) -> int | None:
-        found = re.search(r"\d+", self._text(frame, LEVEL))
-        return int(found[0]) if found and 1 <= int(found[0]) <= MAX_LEVEL else None
+        return level_of(self._text(frame, LEVEL))
 
     def xp(self, frame: Frame) -> tuple[int, int] | None:
         found = re.fullmatch(r"\D*(\d{1,2})\s*/\s*(\d{1,3})\D*", self._text(frame, XP))
@@ -128,23 +189,109 @@ class HudReader:
         value = self.text.numbers([self.hud.crop(frame, GOLD)])[0]
         return value if value is not None and value <= MAX_GOLD else None
 
-    def unit_count(self, frame: Frame) -> tuple[int, int] | None:
-        found = re.fullmatch(r"\D*(\d{1,2})\s*/\s*(\d{1,2})\D*", self._text(frame, UNIT_COUNT))
-        if not found:
-            return None
-        on, cap = int(found[1]), int(found[2])
-        return (on, cap) if 0 <= on <= cap + 1 and 1 <= cap <= MAX_LEVEL + 4 else None
+    def unit_count(self, frame: Frame, level: int | None = None) -> tuple[int, int] | None:
+        """备战时棋盘上的大字“6/6”：场上人数和人口。level 是现在的等级，人口不会比它小，用来挑掉读错的。"""
+        wide, narrow = (text for text, _ in self.text.texts(
+            [self.hud.crop(frame, UNIT_COUNT_WIDE), self.hud.crop(frame, UNIT_COUNT)]))
+        return _count(wide, level, wide=True) or _count(narrow, level)
 
-    def health(self, frame: Frame) -> tuple[int, int] | None:
-        """自己的血量和现在排第几：玩家列表里字最大的那一行。"""
+    def health(self, frame: Frame) -> tuple[int, int | None] | None:
+        """自己的血量和现在排第几：玩家列表里字最大的那一行。
+
+        每回合打完，玩家列表会换成几秒伤害统计：自己的血量挪到最上面，下面是一个个英雄的伤害。这时看不出排第几。"""
         rows = [self.hud.crop(frame, HEALTH.moved(dy=k * HEALTH_PITCH)) for k in range(PLAYERS)]
         big = [sum(h >= OWN_HEALTH_HEIGHT for _, _, _, h in glyphs(row)) for row in rows]
         order = sorted((k for k in range(PLAYERS) if big[k]), key=lambda k: -big[k])
         for k in order:
             value = self.text.numbers([rows[k]])[0]
             if value is not None and value <= MAX_HEALTH:
-                return value, k + 1
+                # 玩家列表里别人的血量不在框里，偶尔把名字的笔画认成 1；读得出别的数字、认得出英雄头像的就是伤害统计
+                damage = k == 0 and (any(n is not None and set(str(n)) != {"1"} for n in self.text.numbers(rows[1:])) or bool(self.team(frame)))
+                return -value if negative(rows[k]) else value, None if damage else k + 1
         return None
+
+    def team(self, frame: Frame) -> list[list[Any]]:
+        """伤害统计里自己上场的英雄，从上到下，每个是 [id, 几星]。没在显示伤害统计时是空的。"""
+        for dx in self.hud.team_dxs(frame) if self.fighters else []:
+            rows: list[list[Any]] = []
+            for k in range(TEAM_ROWS):
+                unit = self.fighters.match(self.hud, frame, TEAM_X + dx, TEAM_Y0 + k * TEAM_PITCH)
+                edge, below = (self.hud.crop(frame, box.moved(dx, k * TEAM_PITCH)) for box in (TEAM_FRAME, TEAM_STARS))
+                rows.append([unit, frame_stars(edge, below)] if unit else ["", None])
+            while rows and not rows[-1][0]:       # 英雄从第一行往下连着排：后面的是真没有
+                rows.pop()
+            if rows:
+                return rows
+        return []
+
+    def again(self, kind: str, frame: Frame, before: Any) -> Any:
+        """照着以前的读数重看一帧（见 ONLY）。取到的帧差了一点，看到的不是同一样东西时是 None。"""
+        if kind != "team":
+            raise ValueError(kind)
+        now = self.team(frame)
+        return now if [unit for unit, _ in now] == [unit for unit, _ in before] else None
+
+    # ---- 打完了 ----
+
+    def result(self, frame: Frame) -> dict[str, Any] | None:
+        """出局画面、结算页上写的第几名；结算页上还有最后场上的英雄。"""
+        place = next(filter(None, (place_of(line.text) for line in self.text.lines(self.hud.crop(frame, RESULT_TOP)))), None)
+        if place is None:
+            middle = place_of(self._text(frame, PLACE))
+            return {"place": middle} if middle else None
+        y = RESULT_Y0 + (place - 1) * RESULT_ROW
+        page = self._page(frame, y)
+        if page is None:
+            return {"place": place}
+        found = [self.units.match(page, frame, x, y) for x in RESULT_XS]
+        more = 0
+        if found[-1] is None:       # 最后一格不是头像：可能写着“+3”
+            digits = re.search(r"\d+", self.text.texts([page.crop(frame, RESULT_MORE.moved(dy=y - RESULT_Y0))])[0][0])
+            more = int(digits[0]) if digits and int(digits[0]) <= MAX_LEVEL else 0
+        xs = RESULT_XS[:RESULT_SLOTS - 1 if more else max((k + 1 for k, unit in enumerate(found) if unit), default=0)]
+        return {
+            "place": place, "units": [unit or "" for unit, _ in zip(found, xs)], "stars": [_result_stars(page, frame, x, y) for x in xs],
+            "items": [list(self.worn.worn(page, frame, x, y + RESULT_ITEM_DY)) if self.worn else [] for x in xs], "more": more,
+        }
+
+    def _page(self, frame: Frame, y: float) -> Hud | None:
+        """结算页是按多大画的：上次的大小对得上就用它，不然从小到大试一遍，看哪种大小认得出 y 那一行的头像。没找到是 None。"""
+        if self.units is None:
+            return None
+        spots = [(x, y) for x in RESULT_XS]
+
+        def seen(size: float) -> tuple[int, int]:
+            """(认出几个不同的英雄, 几格)"""
+            found = [unit for spot in spots if (unit := self.units.match(self.hud.zoomed(size), frame, *spot))]
+            return len(set(found)), len(found)
+
+        if frame.t - self._paged > PAGE_GONE:
+            self._wait, self._try_at = PAGE_RETRY, frame.t
+        self._paged = frame.t
+        now = seen(self._size)
+        known = now[0] >= PAGE_LEAST
+        missed = known and now[1] < sum(self.units.drawn(self.hud.zoomed(self._size), frame, *spot) for spot in spots)
+        if (missed or not known) and frame.t >= self._try_at:
+            # 认出来几个、还有几格认不出来的，多半是第一眼看的时候页面正滑进来，量偏了一点，越往右偏得越多：只在附近试
+            near = np.arange(self._size - PAGE_NEAR, self._size + PAGE_NEAR, PAGE_SIZES[2])
+            sizes, few = (near, spots) if known else (np.arange(*PAGE_SIZES), spots[:PAGE_FIRST])
+            size = self._exact(frame, max(sizes.tolist(), key=lambda size: self.units.score(self.hud.zoomed(size), frame, few)), spots)
+            found = seen(size)
+            if found > now and found[0] >= PAGE_LEAST:
+                self._size, known = size, True
+            else:
+                self._try_at, self._wait = frame.t + self._wait, 2 * self._wait
+        elif known:
+            # 页面滑进来的时候量的，偏得少时头像照样认得出，下面几行的星星和装备却对不上了：每看一眼都再量准一点
+            self._size = self._exact(frame, self._size, spots)
+        return self.hud.zoomed(self._size) if known else None
+
+    def _exact(self, frame: Frame, size: float, spots: Sequence[tuple[float, float]]) -> float:
+        """大小差不多对了以后，照每个头像还偏多少，算出准确的大小。"""
+        across = self.hud.offset(frame, "center")
+        off = [(x + across, y, found) for x, y in spots if (found := self.units.find(self.hud.zoomed(size), frame, x, y, PAGE_REACH))]
+        far = sum(x * x + y * y for x, y, _ in off)
+        return float(size * (1 + sum(x * dx + y * dy for x, y, (dx, dy) in off) / far)) if far else size
 
     # ---- 商店 ----
 
@@ -156,6 +303,9 @@ class HudReader:
         for k, (text, _) in zip(ask, texts):
             cost = costs[k]
             match = self.names.units.match(text, self.names.by_cost.get(cost) if cost else None)
+            exact = self.names.units.match(text)
+            if exact and exact.score == 1.0 and (match is None or match.score < 1.0):
+                match = exact           # 按住牌往外拖时整张变暗，颜色会看成别的费用：名字一字不差，信名字
             out[k] = match.id if match and (cost or match.score >= 0.85) else None
         return out
 
@@ -198,26 +348,117 @@ class HudReader:
 
     # ---- 选择界面 ----
 
-    def choosing(self, frame: Frame) -> bool:
-        text = normalize_name(self._text(frame, CHOICE_HEADER))
-        return any(_alike(text, word) for word in CHOICE_WORDS)
+    def choosing(self, frame: Frame) -> str:
+        """正在选什么：augment 是画面中间的三选一海克斯，item 是从屏幕底部滑上来的几件装备。没在选是空的。"""
+        for kind, header in (("augment", CHOICE_HEADER), ("item", ITEMS_HEADER)):
+            text = normalize_name(self._text(frame, header))
+            if any(_alike(text, word) for word in CHOICE_WORDS):
+                return kind
+        return ""
 
-    def choice(self, frame: Frame) -> Choice | None:
-        """三选一界面上的几张卡：海克斯，或者几件装备。"""
-        h, w = frame.image.shape[:2]
-        band = title_band(w, h)
-        image = frame.image[band.top:band.top + band.height, band.left:band.left + band.width]
+    def choice(self, frame: Frame, kind: str) -> Choice | None:
+        """摆着哪几张卡。kind 是 choosing() 说的。还在滑上来、一张都没认出来时是 None。"""
+        _, _, w, h = self.hud.window(frame)
+        if kind == "augment":
+            cards = [c.match.augment.id for c in detect_cards(self._lines(frame, title_band(w, h)), self.names.augments, h)]
+        else:
+            band = item_band(w, h)
+            found = detect_items(self._lines(frame, band), self.names.items, band, h)
+            cards = [match.item.id for _, match in sorted(found.cards.items())] if found else []
+        return Choice(kind, tuple(cards)) if cards else None
+
+    def _lines(self, frame: Frame, band: Band) -> list[OcrLine]:
+        """游戏画面里这一条上的字，坐标是这一条里的像素。"""
+        left, top, _, h = self.hud.window(frame)
+        left, top = max(0, left + band.left), max(0, top + band.top)
+        image = frame.image[top:top + band.height, left:left + band.width]
         scale = ocr_scale(h)
-        if scale != 1.0:
+        if scale < 1.02:                          # 差这么点不值得放大
+            scale = 1.0
+        else:
             import cv2
 
             image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-        lines = unscale_lines(self.text.lines(image), scale)
-        cards = detect_cards(lines, self.names.augments, h)
-        if cards:
-            return Choice("augment", tuple(c.match.augment.id for c in cards))
-        items = _same_row(((line, self.names.items.match(line.text)) for line in lines), h)
-        return Choice("item", tuple(items)) if len(items) >= 2 else None
+        return unscale_lines(self.text.lines(image), scale)
+
+
+def _count(text: str, level: int | None, wide: bool = False) -> tuple[int, int] | None:
+    """“10/10”、“6/6” → (场上人数, 人口)。
+
+    人口是两位数时字更宽，要用宽的框；宽的框在一位数时会带进左边的头盔图标，窄的框在两位数时两头都缺，
+    所以各管各的。大字的斜杠常常认成 1：“3/3”读成“313”。"""
+    if wide:
+        found = re.fullmatch(r"\D*(\d{1,2})\s*/\s*(1\d)\D*", text)
+    else:
+        found = re.fullmatch(r"\D*(\d)\s*/\s*1?(\d)\D*", text)
+        if not found and level is not None:
+            found = re.fullmatch(r"\D*\d?(\d)1(\d)\D*", text)
+    if not found:
+        return None
+    on, cap = int(found[1]), int(found[2])
+    lowest = level or 1
+    return (on, cap) if 1 <= on <= cap + 1 and lowest <= cap <= (level or MAX_LEVEL) + MAX_EXTRA_UNITS else None
+
+
+def place_of(text: str) -> int | None:
+    """“6TH PLACE”、“第六名” → 6。空格常常认不出来，1 会认成 I。"""
+    plain = "".join(c for c in text.upper() if c.isalnum())
+    found = re.search(r"([1-8IL])(?:ST|ND|RD|TH)PLACE", plain)
+    if found:
+        return int(found[1]) if found[1].isdigit() else 1
+    found = re.search(rf"第([1-8{RANKS}])名", plain)
+    if found:
+        return int(found[1]) if found[1].isdigit() else RANKS.index(found[1]) + 1
+    return None
+
+
+def level_of(text: str) -> int | None:
+    """“6级”“Lvl. 6” → 6。画面糊的时候 Lvl. 会读成 Lv1.，那个 1 不是等级。"""
+    found = re.findall(r"\d+", re.sub(r"[vVyY][lL1Ii|!]\W*", " ", text))
+    return int(found[-1]) if found and 1 <= int(found[-1]) <= MAX_LEVEL else None
+
+
+def frame_stars(edge: np.ndarray, below: np.ndarray) -> int:
+    """伤害统计里的头像是几星。edge 是边框的上沿：棕色一星，银色两星；below 是下沿，三星压着黄色的星星。
+
+    边框一星中位 (80, 60, 45)，两星 (108, 127, 136)。三星的金框有深有浅，红色从 73 到 171，一半和棕色分不开，所以看星星。"""
+    import cv2
+
+    r, _, b = np.median(edge.reshape(-1, 3), axis=0)
+    hue, full, light = cv2.split(cv2.cvtColor(below, cv2.COLOR_RGB2HSV))
+    yellow = int(((hue >= 19) & (hue <= 33) & (full > 110) & (light > 150)).sum())
+    return 3 if yellow >= GOLD_STARS or (b < r and r >= GOLD_FRAME) else 2 if b >= r else 1
+
+
+def stale(version: int) -> tuple[str, ...] | None:
+    """第 version 版的读数，后来哪几种的认法改过。None 是改得多，要全部重认。"""
+    later = range(version + 1, VERSION + 1)
+    return tuple(dict.fromkeys(kind for v in later for kind in ONLY[v])) if all(v in ONLY for v in later) else None
+
+
+def _result_stars(page: Hud, frame: Frame, x: float, y: float) -> int:
+    """结算页上的头像几星：上沿居中画着两颗银的或者三颗金的，一星不画。头像自己的边框也可能是银的、金的，所以还要看空当。"""
+    def color(k: float) -> tuple[float, float, float]:
+        cx, cy = x + k * RESULT_STAR_PITCH, y + RESULT_STAR_DY
+        return tuple(page.crop(frame, Box(cx - 2, cy - 2, cx + 2, cy + 2)).mean(axis=(0, 1)))
+
+    left, right, middle = color(-0.5), color(0.5), color(0)
+    if _silver(left) and _silver(right) and not _silver(middle):
+        return 2
+    if all(_gold(c) for c in (color(-1), middle, color(1))) and not (_gold(left) and _gold(right)):
+        return 3
+    return 1
+
+
+def _silver(color: Sequence[float]) -> bool:
+    """结算页上两星的颜色，量到的是 (165, 178, 175)。"""
+    return min(color) >= 130 and max(color) - min(color) <= 40
+
+
+def _gold(color: Sequence[float]) -> bool:
+    """结算页上三星的颜色，量到的是 (186, 152, 67)。"""
+    r, g, b = color
+    return r >= 150 and g >= 100 and r - b >= 60
 
 
 def _alike(text: str, word: str) -> bool:
@@ -235,41 +476,40 @@ def _idle_count(text: str, first: int) -> int | None:
     return value if 1 <= value < first else None
 
 
-def _same_row(found: Iterable[tuple[OcrLine, Any]], height: float) -> list[str]:
-    """名字在同一排上的几张卡（从左到右）。"""
-    hits = [(line, match) for line, match in found if match is not None]
-    best: list[tuple[OcrLine, Any]] = []
-    for line, _ in hits:
-        row = [(l, m) for l, m in hits if abs(l.cy - line.cy) <= 0.015 * height]
-        if len(row) > len(best):
-            best = row
-    return [m.id for l, m in sorted(best, key=lambda x: x[0].cx)]
-
-
 # ---- 先对准 ------------------------------------------------------------------
 
 
 NAME_FRAMES = 8
 
 
-def calibrate(frames: Iterable[Frame], languages: Sequence[Names], text: TextReader) -> tuple[Hud, Names, float] | None:
-    """用几十帧对准底部那一条，并看商店名字用哪种语言认得多。返回 (Hud, 名字表, 认出来的比例)，对不上时 None。"""
+def calibrate(frames: Iterable[Frame], languages: Sequence[Names], text: TextReader, ruler: Ruler | None = None,
+              place: Place = STRAIGHT) -> tuple[Hud, Names, float] | None:
+    """用几十帧对准画面，并看商店名字用哪种语言认得多。返回 (Hud, 名字表, 认出来的比例)，对不上时 None。
+
+    ruler 用来量整张画面偏了多少；已经知道怎么摆的，就给 place。"""
     kept: dict[int, list[Frame]] = {}      # 偏移差不多的放一起，每组只留几帧（一帧 1080p 有 6 MB）
     shifts: list[float | None] = []
     for frame in frames:
-        dx = find_bar(frame)
+        dx = find_bar(frame, place)
         if dx is None:
             continue
         shifts.append(dx)
+        if ruler:
+            ruler.look(frame, dx)
         group = kept.setdefault(round(dx / 3), [])
         if len(group) < NAME_FRAMES:
             group.append(frame)
     dx = settle_bar(shifts)
     if dx is None:
         return None
-    hud = Hud(dx)
     near = round(dx / 3)
     good = [f for k in (near, near - 1, near + 1) for f in kept.get(k, [])][:NAME_FRAMES]
+    moved = ruler.place() if ruler else place
+    if moved != place:
+        again = settle_bar(find_bar(frame, moved) for frame in good)
+        if again is not None:              # 摆正以后反而找不到商店的话，是量错了
+            dx, place = again, moved
+    hud = Hud(dx, place)
     best: tuple[float, Names] | None = None
     for names in languages:
         reader = HudReader(names, text, hud)
@@ -293,12 +533,17 @@ def calibrate(frames: Iterable[Frame], languages: Sequence[Names], text: TextRea
 FAST, NORMAL, AWAY = 0.1, 0.2, 0.4        # 隔多少秒看一帧：商店刚变过；平时；底部那条不在时
 FAST_FOR = 3.0                            # 商店变过以后快多久
 EVERY = {                                 # 每样东西至少隔多少秒再看一次
-    "stage": 1.0, "level": 1.0, "units": 1.0, "items": 1.0, "traits": 1.0, "augments": 3.0, "health": 2.0,
-    "choice": 0.6, "gold": 0.0,
+    "stage": 1.0, "level": 1.0, "units": 1.0, "items": 0.5, "traits": 1.0, "augments": 3.0, "health": 2.0,
+    "choice": 0.6, "result": 0.8, "gold": 0.0, "team": 0.8,
 }
 REFRESH = {"gold": 2.0, "traits": 8.0}    # 看起来没变也隔这么久重认一次，免得一次认错一直错下去
 CALM_TRAITS = 4                           # 羁绊栏最费时间：连着几次都没变（打架时），就慢慢隔到几秒看一次
 UNKNOWN_TICKS = 3                         # 商店里有格子连着几帧都认不出来，就先记成没认出来
+
+
+def clearness(result: Mapping[str, Any]) -> tuple[int, int, int]:
+    """第几名、结算页这一眼看清了多少：几个英雄、几件装备、几颗星。页面淡出的时候头像还认得出，装备和星星已经看不清了。"""
+    return sum(map(bool, result.get("units", ()))), sum(map(len, result.get("items", ()))), sum(result.get("stars", ()))
 
 
 def ink(crop: np.ndarray) -> np.ndarray:
@@ -318,7 +563,12 @@ class Scanner:
     def __init__(self, reader: HudReader, emit: Callable[[Reading], None]) -> None:
         self.reader = reader
         self.emit = emit
-        self._last: dict[str, Any] = {}
+        self._new_game()
+
+    def _new_game(self, stage: str | None = None) -> None:
+        """上一局的东西都忘掉：一样的值在新的一局里也要重新记。"""
+        self._last: dict[str, Any] = {"stage": stage} if stage else {}
+        self._over = ""                   # 这一局在哪个回合结束的，还没结束是空
         self._due: dict[str, float] = {}
         self._ink: dict[str, np.ndarray] = {}
         self._read_at: dict[str, float] = {}
@@ -333,6 +583,8 @@ class Scanner:
             return False
         self._last[kind] = value
         self.emit(Reading(round(t, 2), kind, value))
+        if kind == "stage":
+            self._last.pop("units", None)         # 每回合的人数都重新记一次：没记到就是这回合没看到
         if kind in ("stage", "bar", "shop", "units"):
             self._calm = 0
             self._due["traits"] = min(self._due.get("traits", t), t + EVERY["traits"])
@@ -357,14 +609,20 @@ class Scanner:
     def feed(self, frame: Frame) -> float:
         t, reader = frame.t, self.reader
         if self._is_due("stage", t):
-            stage = reader.stage(frame)
+            stage, before = reader.stage(frame), self._last.get("stage", "")
             if stage:
                 self._put(t, "stage", stage)
+                if stage < "2" < before and not self._over:
+                    self._new_game(stage)             # 没看到上一局的名次，又从第一阶段开始了
         visible = reader.hud.bar_visible(frame)
-        self._put(t, "bar", visible)
-        if not visible:
-            self._choice(frame)
-            return AWAY
+        if visible and self._last.get("stage", "9-9") < self._over:
+            self._new_game(self._last["stage"])       # 出局以后回合变小了，自己的商店也回来了：下一局
+        if not self._over:
+            self._team(frame)                         # 选装备时底部那一条看不见，伤害统计还在
+        if self._over or not visible:                 # 出局以后看的都是别人的棋盘，不用认
+            self._put(t, "bar", False)
+            return self._away(frame)
+        self._put(t, "bar", True)
         if self._last.get("choice"):
             self._put(t, "choice", None)
         self._read_shop(frame)
@@ -379,7 +637,7 @@ class Scanner:
             if xp:
                 self._put(t, "xp", list(xp))
         if self._is_due("units", t):
-            units = reader.unit_count(frame)
+            units = reader.unit_count(frame, self._last.get("level"))
             if units:
                 self._put(t, "units", list(units))
         if self._is_due("traits", t) and self._text_changed("traits", frame, TRAITS):
@@ -387,28 +645,75 @@ class Scanner:
             changed = bool(traits) and self._put(t, "traits", traits)
             self._calm = 0 if changed else min(self._calm + 1, CALM_TRAITS)
             self._due["traits"] = t + EVERY["traits"] * max(1, self._calm)
-        if reader.items and self._is_due("items", t):
-            self._put(t, "items", list(reader.items.read(reader.hud, frame)))
+        self._items(frame)
         if reader.augments and self._is_due("augments", t):
             augments = reader.augments.read(reader.hud, frame)
             if augments:
                 self._put(t, "augments", [list(ids) for ids in augments])
         if self._is_due("health", t):
-            health = reader.health(frame)
-            if health:
-                self._put(t, "health", list(health))
+            self._health(frame)
         return FAST if t < self._busy_until else NORMAL
+
+    def _away(self, frame: Frame) -> float:
+        """底部那一条看不见：在选东西、看别人的棋盘，或者打完了。"""
+        self._result(frame)
+        if not self._over:
+            self._choice(frame)
+        return AWAY
+
+    def away_again(self, before: Mapping[str, Any]) -> Callable[[Frame], float]:
+        """重看底部那一条看不见的一段（见 look_away_again）。before 是这一段开始时每样东西是什么。"""
+        self._last = dict(before)
+        return self._away
+
+    def _items(self, frame: Frame) -> None:
+        if self.reader.items and self._is_due("items", frame.t):
+            self._put(frame.t, "items", list(self.reader.items.read(self.reader.hud, frame)))
+
+    def _team(self, frame: Frame) -> None:
+        if not self._is_due("team", frame.t):
+            return
+        team = self.reader.team(frame)
+        if team:
+            self._put(frame.t, "team", team)
+        else:
+            self._last.pop("team", None)          # 收起来以后再出现的是另一回合的，一样也要重新记
+
+    def _health(self, frame: Frame) -> None:
+        found = self.reader.health(frame)
+        if found:
+            value, rank = found
+            before = self._last.get("health") or [None, None]
+            self._put(frame.t, "health", [value, rank or before[1]])     # 看不出排第几时，还是刚才那个
+
+    def _result(self, frame: Frame) -> None:
+        # 最后一下扣血时，底部那一条已经没了。没有回合数的是回了大厅，那时右边的数字不是血量
+        if not self._over and self._is_due("health", frame.t) and self.reader.stage(frame):
+            self._health(frame)
+        if not self._is_due("result", frame.t):
+            return
+        found = self.reader.result(frame)
+        if not found:
+            return
+        before = self._last.get("result")
+        if before and clearness(found) < clearness(before):
+            return
+        self._over = self._over or self._last.get("stage") or "9-9"
+        self._put(frame.t, "result", found)
 
     def _choice(self, frame: Frame) -> None:
         if not self._is_due("choice", frame.t):
             return
-        if not self.reader.choosing(frame):
+        kind = self.reader.choosing(frame)
+        if not kind:
             if self._last.get("choice"):
                 self._put(frame.t, "choice", None)
             return
-        choice = self.reader.choice(frame)
+        choice = self.reader.choice(frame, kind)
         if choice:
             self._put(frame.t, "choice", {"kind": choice.kind, "cards": list(choice.cards)})
+        if kind == "item":
+            self._items(frame)                # 面板只盖住商店。先记下来，关上以后才看得出多了哪件
 
     def _read_shop(self, frame: Frame) -> None:
         hud = self.reader.hud
@@ -439,19 +744,97 @@ class Scanner:
         self._put(frame.t, "shop", list(self._shop))
 
 
+def _watch(source: Generator[Frame, float, None], look: Callable[[Frame], float | None],
+           progress: Callable[[float], None] | None = None) -> None:
+    """从头看到尾：look 看一帧，返回隔多少秒要下一帧，不用再看了是 None。"""
+    try:
+        frame = next(source)
+        while (wait := look(frame)) is not None:
+            if progress:
+                progress(frame.t)
+            frame = source.send(wait)
+        source.close()
+    except StopIteration:
+        pass
+
+
 def scan(frames: Callable[[], Iterator[Frame]] | Any, reader: HudReader,
          progress: Callable[[float], None] | None = None) -> list[Reading]:
     """把一段录像（video.Video 或者测试里的假录像）从头看到尾。它要有 frames()：每次 send 隔多少秒要下一帧。"""
     out: list[Reading] = []
-    scanner = Scanner(reader, out.append)
-    source = frames.frames() if hasattr(frames, "frames") else frames()
-    try:
-        frame = next(source)
-        while True:
-            wait = scanner.feed(frame)
-            if progress:
-                progress(frame.t)
-            frame = source.send(wait)
-    except StopIteration:
-        pass
+    _watch(frames.frames() if hasattr(frames, "frames") else frames(), Scanner(reader, out.append).feed, progress)
     return out
+
+
+def hidden(readings: Iterable[Reading], end: float) -> list[tuple[float, float]]:
+    """自己还没出局、底部那一条却看不见的那几段：选海克斯、选装备都在这里面。"""
+    out: list[tuple[float, float]] = []
+    since: float | None = None
+    for r in readings:
+        if r.kind == "bar" and not r.value:
+            since = r.t if since is None else since
+        elif since is not None and r.kind in ("bar", "result"):
+            out.append((since, r.t))
+            since = None
+    return out if since is None else [*out, (since, end)]
+
+
+def look_away_again(readings: Sequence[Reading], reader: HudReader, end: float,
+                    frames: Callable[[float, float], Generator[Frame, float, None]]) -> list[Reading]:
+    """选了什么、第几名这些的认法改过：只重看底部那一条看不见的那几段，别的读数不动。frames(从, 到) 给出那一段的画面。"""
+    gaps = hidden(readings, end)
+    out = [r for r in readings if r.kind != "choice" and not (r.kind in AWAY_KINDS and any(t0 <= r.t < t1 for t0, t1 in gaps))]
+    for t0, t1 in gaps:
+        found: list[Reading] = []
+        before = {**{r.kind: r.value for r in readings if r.kind in AWAY_KINDS and r.t < t0}, "choice": None}
+        before.pop("result", None)                # 这一局还没打完：以前有的是上一局的
+        _watch(frames(t0, t1), Scanner(reader, found.append).away_again(before))
+        found = [r for r in found if r.t < t1]
+        out += found
+        now = {**before, **{r.kind: r.value for r in found}}
+        if now["choice"]:
+            out.append(Reading(t1, "choice", None))
+        if t1 >= end:
+            continue
+        # 读数只记变了的。这一段结束时和原来看到的不一样，原来后面又没再记过，就补一条，不然会一直当成这次最后看到的
+        was = {**before, **{r.kind: r.value for r in readings if t0 <= r.t <= t1}}
+        soon = {r.kind for r in readings if t1 < r.t <= t1 + EVERY.get(r.kind, 0.0)}
+        out += [Reading(t1, kind, was[kind]) for kind in ("health", "items") if kind in was and was[kind] != now.get(kind) and kind not in soon]
+    return sorted(out, key=lambda r: r.t)
+
+
+def finished(readings: Iterable[Reading], end: float) -> list[tuple[float, float]]:
+    """每一局打完以后的那一段：从看到第几名，到下一局自己的商店又出来。"""
+    out: list[tuple[float, float]] = []
+    since = None
+    for r in [*readings, Reading(end, "bar", True)]:
+        if r.kind == "result" and since is None:
+            since = r.t
+        elif r.kind == "bar" and r.value and since is not None:
+            out.append((since, r.t))
+            since = None
+    return out
+
+
+def look_at_results_again(readings: Sequence[Reading], reader: HudReader, end: float,
+                          frames: Callable[[float, float], Generator[Frame, float, None]]) -> list[Reading]:
+    """结算页上头像的认法改过：每一局打完以后的那一段再看一遍，用这次认出来的，别的读数不动。"""
+    spans = finished(readings, end)
+    old = lambda r: r.kind == "result" and "units" in r.value and any(t0 <= r.t < t1 for t0, t1 in spans)  # noqa: E731
+    out = [replace(r, value={"place": r.value["place"]}) if old(r) else r for r in readings if not old(r) or r.t in {t0 for t0, _ in spans}]
+    for t0, t1 in spans:
+        seen: list[Reading] = []
+        last = math.inf                        # 最后一眼看到认得出头像的结算页是什么时候
+
+        def look(frame: Frame) -> float | None:
+            nonlocal last
+            found = reader.result(frame)
+            if found and "units" in found:
+                last = frame.t
+                if not seen or clearness(found) > clearness(seen[-1].value):
+                    seen.append(Reading(round(frame.t, 2), "result", found))
+            return EVERY["result"] if frame.t <= last + PAGE_CLOSED else None
+
+        _watch(frames(t0, t1), look)
+        out += seen
+    return sorted(out, key=lambda r: r.t)

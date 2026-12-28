@@ -8,3 +8,6 @@ dist/
 .pytest_cache/
 .cache/
 *.log
+# 自己的录像和认出来的结果：很大，画面里也有别人的名字，不进仓库
+/temp/
+*.readings.jsonl
