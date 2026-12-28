@@ -29,7 +29,7 @@ from tft_helper.data.snapshot import Snapshot
 
 # ---- 游戏规则：S19，Esports Tales 和 SeeMeta 两个网站一致，换赛季要改 ----
 POOL = {1: 30, 2: 25, 3: 18, 4: 10, 5: 9}        # 每张牌全桌一共几份
-KINDS = {1: 14, 2: 13, 3: 14, 4: 13, 5: 8}       # 同一费有几种牌
+KINDS = {1: 14, 2: 13, 3: 14, 4: 13, 5: 8}       # 同一费有几种牌，要先解锁的不算
 ODDS = {                                         # 等级 → 商店每一格出各费的概率
     6: {1: .30, 2: .40, 3: .25, 4: .05, 5: 0.0},
     7: {1: .16, 2: .30, 3: .43, 4: .10, 5: .01},
@@ -51,6 +51,7 @@ LOCK: dict[int, tuple[Round, Round]] = {
 MIN_SHARE = 0.008        # 选取率低于这个数的阵容不列：样本少，而且多半要特定的海克斯或装备
 MAX_AVG = 4.65           # 平均名次差于这个数的阵容不列
 OTHERS_GONE = 0.15       # 同费的其他牌平均被拿走多少
+OPENED = 1               # 你大搜的时候，这一费平时另外解锁了几种：解锁一种，牌池里就多一种，要追的那张就少见一点
 STILL_COMING = 0.6       # 你大搜的时候，别人已经拿到最后张数的几成
 START = {2: 5, 3: 4, 4: 1}            # 平时开始大搜时手里几张（按费用）
 RIVAL_HOLDS = {2: 6.0, 3: 6.0, 4: 2.5}    # 一家同行这时大约拿着几张
@@ -72,18 +73,18 @@ def round_text(value: Round) -> str:
     return f"{value[0]}-{value[1]}"
 
 
-def slot_chance(level: int, cost: int, left: float) -> float:
-    """在 level 级，商店的一格正好出某张 cost 费的牌的概率；left 是牌池里它还剩几张。"""
-    left = max(0.0, left)
-    return ODDS[level][cost] * left / ((KINDS[cost] - 1) * POOL[cost] * (1 - OTHERS_GONE) + left)
+def slot_chance(level: int, cost: int, left: float, others: int = 0) -> float:
+    """在 level 级，商店的一格正好出某张 cost 费的牌的概率；left 是牌池里它还剩几张，others 是同费的别的牌有几种（0 = 没写，按平时）。"""
+    left, others = max(0.0, left), others or KINDS[cost] - 1 + OPENED
+    return ODDS[level][cost] * left / (others * POOL[cost] * (1 - OTHERS_GONE) + left)
 
 
 @lru_cache(maxsize=None)
-def hit_chance(level: int, cost: int, need: int, shops: int, have: int, gone: float) -> float:
-    """在 level 级看 shops 次商店，把一张 cost 费的牌从 have 张凑到 need 张的概率；gone 是别人拿走的张数。"""
+def hit_chance(level: int, cost: int, need: int, shops: int, have: int, gone: float, others: int = 0) -> float:
+    """在 level 级看 shops 次商店，把一张 cost 费的牌从 have 张凑到 need 张的概率；gone 是别人拿走的张数，others 见 slot_chance。"""
     if have >= need:
         return 1.0
-    more = [slot_chance(level, cost, POOL[cost] - gone - have - k) for k in range(need - have)]      # 已经又买到 k 张时，下一格还是它的概率
+    more = [slot_chance(level, cost, POOL[cost] - gone - have - k, others) for k in range(need - have)]      # 已经又买到 k 张时，下一格还是它的概率
     got = [1.0] + [0.0] * (need - have)          # got[k]：又买到 k 张的概率
     for _ in range(shops * 5):                   # 一次商店 5 格
         for k in range(need - have - 1, -1, -1):
@@ -320,6 +321,11 @@ class Planner:
         """平时同桌另外有几家在用这张牌。"""
         return 7 * sum(c.share * self.stats[c.id].rates.get(unit, 0.0) for c in self.all)
 
+    def others(self, unit: str, opened: int = OPENED) -> int:
+        """牌池里和它同费的别的牌有几种。opened：另外解锁了几种，没写按平时。"""
+        info = self.snap.units[unit]
+        return KINDS[info.cost] - (not info.unlockable) + opened
+
     def _find_keys(self, comp: Comp) -> tuple[KeyUnit, ...]:
         stats, level = self.stats[comp.id], self.level(comp)
         carry, _ = itemplan.main_units(self.snap, comp, self.generic)
@@ -348,7 +354,7 @@ class Planner:
         for key in self.keys(comp):
             have = (copies or {}).get(key.unit, START[key.cost])
             taken = (gone or {}).get(key.unit, self.usual[key.unit])
-            states.append(KeyState(key, have, taken, hit_chance(level, key.cost, key.need, shops, have, round(taken, 2))))
+            states.append(KeyState(key, have, taken, hit_chance(level, key.cost, key.need, shops, have, round(taken, 2), self.others(key.unit))))
         weights = sum(s.key.weight for s in states)
         place = sum(s.key.weight * (s.chance * s.key.hit + (1 - s.chance) * s.key.miss) for s in states) / weights
         return place, tuple(states)
@@ -509,7 +515,7 @@ class Planner:
 
         def least(rivals: int) -> int | None:
             gone = rivals * RIVAL_HOLDS[key.cost]
-            return next((h for h in range(key.need) if hit_chance(level, key.cost, key.need, shops, h, gone) >= enough), None)
+            return next((h for h in range(key.need) if hit_chance(level, key.cost, key.need, shops, h, gone, self.others(key.unit)) >= enough), None)
 
         return key, tuple(least(n) for n in (0, 1, 2))
 

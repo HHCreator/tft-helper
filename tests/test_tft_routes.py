@@ -22,7 +22,7 @@ import pytest  # noqa: E402
 from tft_fake import ASHE, DRAVEN, QIYANA, THRESH, details, fake, planner, snap  # noqa: E402,F401  （fixture）
 from tft_helper.data.metatft import MetaTftError  # noqa: E402
 from tft_helper.dev import routes, routes_load  # noqa: E402
-from tft_helper.dev.routes import Advice, Hand, Planner, hit_chance  # noqa: E402
+from tft_helper.dev.routes import KINDS, Advice, Hand, Planner, hit_chance  # noqa: E402
 from tft_helper.kit import cli  # noqa: E402
 from tft_helper.kit.cache import CachingClient  # noqa: E402
 from tft_helper.kit.sites import SiteError  # noqa: E402
@@ -41,7 +41,7 @@ def name(snap) -> dict[str, str]:
 
 
 def test_chance_of_one_card_matches_the_formula():
-    share = 0.30 * 10 / (12 * 10 * 0.85 + 10)      # 8 级，每格出四费的概率 × 这张牌在剩下四费里占多少
+    share = 0.30 * 10 / (13 * 10 * 0.85 + 10)      # 8 级，每格出四费的概率 × 这张牌在剩下四费里占多少；别的 12 种，加上平时另外解锁的一种
     assert hit_chance(8, 4, 1, 3, 0, 0.0) == pytest.approx(1 - (1 - share) ** 15)
 
 
@@ -51,6 +51,16 @@ def test_chance_grows_with_copies_and_shrinks_with_rivals():
     crowded = [hit_chance(6, 2, 9, 50, 5, n * 6.0) for n in range(4)]
     assert crowded == sorted(crowded, reverse=True) and crowded[3] < 0.01
     assert hit_chance(7, 3, 9, 55, 3, 12.0) == 0.0          # 牌池里剩的不够 9 张
+
+
+def test_every_unlocked_champion_makes_the_others_rarer(planner):
+    """解锁一种，牌池里同费的就多一种；平时那几种里不算要解锁的，所以追的那张自己要解锁时，别的多一种。"""
+    free, locked = "DA_Qiyana19", "DA_Ashe19"
+    assert not planner.snap.units[free].unlockable and planner.snap.units[locked].unlockable
+    assert [planner.others(free, n) for n in (0, 1, 3)] == [KINDS[2] - 1, KINDS[2], KINDS[2] + 2] and planner.others(locked, 0) == KINDS[2]
+    assert planner.others(free) == planner.others(free, 1)                  # 没写按平时另外解锁一种
+    chances = [hit_chance(6, 2, 9, 50, 5, 6.0, planner.others(free, n)) for n in range(4)]
+    assert chances == sorted(chances, reverse=True) and chances[1] == hit_chance(6, 2, 9, 50, 5, 6.0) and chances[0] > chances[3] + 0.05
 
 
 # ---- 从阵容详情里取数 ----------------------------------------------------------

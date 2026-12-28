@@ -13,7 +13,7 @@ from test_vod_game import Log
 from tft_fake import ASHE, DRAVEN, QIYANA, THRESH, details, planner, snap  # noqa: F401 — fixture
 from vod_fake import table, unit, units, zh  # noqa: F401 — fixture
 from tft_helper.dev.follow import follow
-from tft_helper.dev.routes import KINDS, ODDS, OTHERS_GONE, POOL, Hand, hit_chance, slot_chance
+from tft_helper.dev.routes import KINDS, ODDS, OPENED, OTHERS_GONE, POOL, Hand, hit_chance, slot_chance
 from tft_helper.vod import cli
 from tft_helper.vod import course as K
 from tft_helper.vod import digest as D
@@ -83,7 +83,8 @@ def test_what_a_broken_streak_costs(zh):
 
 def test_the_chance_of_one_slot():
     left = POOL[4] - 3
-    assert slot_chance(8, 4, left) == pytest.approx(ODDS[8][4] * left / ((KINDS[4] - 1) * POOL[4] * (1 - OTHERS_GONE) + left)) and slot_chance(8, 4, -1) == 0.0
+    assert slot_chance(8, 4, left, 15) == pytest.approx(ODDS[8][4] * left / (15 * POOL[4] * (1 - OTHERS_GONE) + left)) and slot_chance(8, 4, -1) == 0.0
+    assert slot_chance(8, 4, left) == slot_chance(8, 4, left, KINDS[4] - 1 + OPENED)
     assert hit_chance(8, 4, 1, 1, 0, 3.0) == pytest.approx(1 - (1 - slot_chance(8, 4, left)) ** 5)
 
 
@@ -91,24 +92,39 @@ def test_a_roll_down_is_judged_by_what_he_held_before(planner):
     """追的是搜之前最接近凑齐的主 C，不是他后来走的；该见到几张按每一批那时牌池里还剩几张算。"""
     ashe, qiyana, draven = (planner.carry(planner.snap.comp(c)) for c in (ASHE, QIYANA, DRAVEN))
     routes = [SimpleNamespace(comp=planner.snap.comp(c)) for c in (DRAVEN, QIYANA, ASHE)]
-    hand = Hand(copies={ashe.unit: 7, qiyana.unit: 5, draven.unit: 2}, now=(3, 2))
+    twos = {u.id for u in planner.snap.units.values() if u.cost == ashe.cost and u.unlockable} - {ashe.unit}
+    hand = Hand(copies={ashe.unit: 7, qiyana.unit: 5, draven.unit: 2}, now=(3, 2), sealed=frozenset(twos))
+    alone, full = planner.others(ashe.unit, 0), planner.others(ashe.unit, len(twos))              # 二费里另外一种都没解锁、全解锁了
     offers = [Offer(0, "still", (ashe.unit,) * 5, 6), Offer(1, "refresh", (ashe.unit, "x", "", None, "y"), 6), *(Offer(t, "roll", (ashe.unit, *"xyzw"), 6) for t in range(2, 9))]
     r = Round("3-2", 0, 30, level=6, level_start=6, gold_start=50, gold_end=20, rolls=7, offers=offers, bought=[ShopEvent(1.5, "buy", ashe.unit), ShopEvent(9, "buy", "x")])
     down = K._down(r, hand, Stock(copies={ashe.unit: 8}), routes, planner)
     assert (down.unit, down.have, down.after, down.need, down.done) == (ashe.unit, 7, 8, 9, False)
     assert (down.paid, down.shops, down.seen, down.gold, down.left) == (7, 8, 8, 50, 20)             # 没换过的那批上回合数过了
     left = POOL[ashe.cost] - planner.usual[ashe.unit] - 7
-    assert down.due == pytest.approx(3 * slot_chance(6, ashe.cost, left) + 7 * 5 * slot_chance(6, ashe.cost, left - 1), abs=0.01)
-    assert down.chance == pytest.approx(hit_chance(6, ashe.cost, 9, 8, 7, round(planner.usual[ashe.unit], 2)), abs=0.001) and down.most > down.chance
+    gone = round(planner.usual[ashe.unit], 2)
+    assert down.due == pytest.approx(3 * slot_chance(6, ashe.cost, left, alone) + 7 * 5 * slot_chance(6, ashe.cost, left - 1, alone), abs=0.01)
+    assert down.chance == pytest.approx(hit_chance(6, ashe.cost, 9, 8, 7, gone, alone), abs=0.001) and down.most > down.chance
+    # 别的二费解锁得越多，要追的越少见
+    crowded = K._down(r, replace(hand, sealed=frozenset()), Stock(copies={ashe.unit: 8}), routes, planner)
+    assert len(twos) and crowded.due < down.due and crowded.chance == pytest.approx(hit_chance(6, ashe.cost, 9, 8, 7, gone, full), abs=0.001)
     # 搜了两次才升 7 级：每一批照那一刻的等级算该见到几张，机会照搜得最多的那一级算；这回合占得最久的是几级不管用
     late = replace(r, level=6, offers=[replace(o, level=7) if o.t >= 4 else o for o in offers])
     down = K._down(late, hand, Stock(copies={ashe.unit: 8}), routes, planner)
-    assert (down.level, down.shops, down.seen) == (7, 8, 8) and down.chance == pytest.approx(hit_chance(7, ashe.cost, 9, 8, 7, round(planner.usual[ashe.unit], 2)), abs=0.001)
-    assert down.due == pytest.approx(3 * slot_chance(6, ashe.cost, left) + 2 * 5 * slot_chance(6, ashe.cost, left - 1) + 5 * 5 * slot_chance(7, ashe.cost, left - 1), abs=0.01)
+    assert (down.level, down.shops, down.seen) == (7, 8, 8) and down.chance == pytest.approx(hit_chance(7, ashe.cost, 9, 8, 7, gone, alone), abs=0.001)
+    early, then = (slot_chance(level, ashe.cost, left - 1, alone) for level in (6, 7))
+    assert down.due == pytest.approx(3 * slot_chance(6, ashe.cost, left, alone) + 2 * 5 * early + 5 * 5 * then, abs=0.01)
     assert K._down(replace(r, offers=[replace(o, level=None) for o in offers]), hand, Stock(), routes, planner) is None                       # 没看到几级
     assert K._down(replace(r, rolls=4), hand, Stock(), routes, planner) is None
     assert K._down(r, replace(hand, copies={ashe.unit: 9, qiyana.unit: 9, draven.unit: 9}), Stock(), routes, planner) is None                 # 都凑齐了，不是在追谁
     assert K._down(r, replace(hand, sealed=frozenset({ashe.unit})), Stock(), routes, planner).unit == qiyana.unit                              # 没解锁的搜不到
+
+
+def test_the_first_card_of_an_unlocked_champion_is_not_drawn(zh):
+    """刚解锁的英雄，第一张固定会来，不算进各费的比例；以后再来的才是抽的。没换过的、没看到几级的也不算。"""
+    ashe, lux = units("Ashe Lux")
+    offers = [Offer(0, "still", (lux,) * 5, 5), Offer(1, "refresh", (lux, None, "", lux, ashe), 5), Offer(2, "roll", (ashe, lux, "", "", ""), 6), Offer(3, "roll", (ashe,) * 5)]
+    assert zh.units[ashe].unlockable and not zh.units[lux].unlockable
+    assert list(K._drawn(Game([Round("2-1", 0, 30, offers=offers)]), zh)) == [(5, lux), (5, lux), (6, ashe), (6, lux)]
 
 
 def test_the_calibration_of_the_roll_downs():

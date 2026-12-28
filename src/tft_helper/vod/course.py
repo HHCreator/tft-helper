@@ -94,7 +94,7 @@ class Kept:
 class Course:
     beats: tuple[Beat, ...] = ()
     downs: tuple[Down, ...] = ()
-    shops: tuple[tuple[int, int, int], ...] = ()                 # (几级, 几费, 商店里出现了几张)
+    shops: tuple[tuple[int, int, int], ...] = ()                 # (几级, 几费, 商店里抽出来几张)
     bridges: tuple[tuple[int, tuple[str, ...]], ...] = ()        # 每级的最后一个棋盘
     kept: tuple[Kept, ...] = ()
     mishaps: tuple[tuple[str, int], ...] = ()                    # (哪种不顺, 从第几个回合起能改)
@@ -107,7 +107,7 @@ class Course:
 def course(game: Game, stock: Sequence[Stock], hands: Sequence[Hand], final: Collection[str], snap: Snapshot, planner: Planner | None) -> Course:
     """planner 是 None（旧版本的录像、没取到阵容详情）时，和选路有关的都没有。"""
     beats = _beats(game)
-    shops = Counter((o.level, snap.unit_cost(u)) for r in game.rounds for o in r.offers if o.level and o.kind != "still" for u in o.units if u)
+    shops = Counter((level, snap.unit_cost(u)) for level, u in _drawn(game, snap))
     out = Course(beats, shops=tuple((*key, n) for key, n in sorted(shops.items())),
                  bridges=tuple({r.level: r.board.units for r in game.rounds if r.board and r.level}.items()))
     if planner is None:
@@ -118,6 +118,16 @@ def course(game: Game, stock: Sequence[Stock], hands: Sequence[Hand], final: Col
     return replace(
         out, downs=downs, kept=tuple(_kept(game, stock, hands, advice, final)), mishaps=tuple(_mishaps(game, beats, downs, hands, snap, planner)),
         spots=tuple(_spot(beats[k], hands[k], likes[k], advice[k], planner) for k, r in enumerate(game.rounds) if r.stage in SPOTS))
+
+
+def _drawn(game: Game, snap: Snapshot) -> Iterable[tuple[int, str]]:
+    """商店里照概率抽出来的牌：(那时几级, 谁)。刚解锁的英雄，第一张固定来在下一批最右一格，不是抽的，不算。"""
+    seen: set[str] = set()
+    for o in (o for r in game.rounds for o in r.offers):
+        units = [u for u in o.units if u]
+        if o.level and o.kind != "still":
+            yield from ((o.level, u) for u in units if u in seen or not snap.units[u].unlockable)
+        seen.update(units)
 
 
 def _beats(game: Game) -> tuple[Beat, ...]:
@@ -156,12 +166,13 @@ def _down(r: Round, hand: Hand, later: Stock, routes: Sequence[Route], planner: 
         return None
     key = max(keys, key=lambda k: mine.get(k.unit, 0) / k.need)          # 一样近的，照新选路的先后
     have, gone = mine.get(key.unit, 0), planner.usual[key.unit]
+    others = planner.others(key.unit, sum(u.cost == key.cost and u.unlockable and u.id not in hand.sealed and u.id != key.unit for u in planner.snap.units.values()))
     bought = [e.t for e in r.bought if e.unit == key.unit]
     seen, due = 0, 0.0
     for o in (o for o in offers if o.level in ODDS):
         seen += o.units.count(key.unit)
-        due += sum(map(bool, o.units)) * slot_chance(o.level, key.cost, POOL[key.cost] - gone - have - sum(t < o.t for t in bought))
-    chance, most = (hit_chance(level, key.cost, key.need, len(offers) + more, have, round(gone, 2)) for more in (0, (r.gold_end or 0) // 2))
+        due += sum(map(bool, o.units)) * slot_chance(o.level, key.cost, POOL[key.cost] - gone - have - sum(t < o.t for t in bought), others)
+    chance, most = (hit_chance(level, key.cost, key.need, len(offers) + more, have, round(gone, 2), others) for more in (0, (r.gold_end or 0) // 2))
     return Down(r.stage, level, r.gold_start, r.gold_end, r.rolls, len(offers), key.unit, have, max(have + len(bought), later.copies.get(key.unit, 0)),
                 key.need, round(chance, 3), round(most, 3), seen, round(due, 2))
 
