@@ -104,7 +104,7 @@ def guide_html(snap: Snapshot) -> str:
     if trait is None:
         return dim("这个赛季没有合奏。")
     desc = re.sub(r"[（(]/\d+[)）]", "", trait.desc)                  # 说明最后的“(现在几层/7)”，几层只有游戏里才有
-    parts = [f"<b>{e(trait.name)}</b>　{' / '.join(str(n) for n in trait.breakpoints)} 人"]
+    parts = [f"<b>{e(trait.name)}</b>　{'、'.join(f'{n} 人' for n in trait.breakpoints)}各有一档加成"]
     parts += [e(line) for line in desc.splitlines() if line.strip()]
     if trait.id in ORBS:
         parts.append(ORBS[trait.id])

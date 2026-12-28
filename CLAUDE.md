@@ -60,10 +60,10 @@ Windows 才能跑的部分（截图、卸载脚本、打包）在 GitHub Actions
 
 ## 合规（改功能前先看）
 
-Riot 的 TFT 政策不允许对局中的应用根据玩家当前的对局状态给建议，也不允许局内显示海克斯胜率、平均名次。所以：
+Riot 的 TFT 政策不允许对局中的应用根据玩家当前的对局状态给建议、提供实时动态信息，也不允许局内显示海克斯胜率、平均名次。所以：
 
-- 局内认海克斯（`vision/`、`ui/badges.py`、`ui/live.py`）只显示 MetaTFT 的强度档；
-- 认装备推荐阵容、选路在 `src/tft_helper/dev/`，只有 `--dev` 或 `TFT_HELPER_DEV=1` 时加载，`packaging/TftHelper.spec` 不打包它，
+- 局内认海克斯（`vision/`、`ui/badges.py`、`ui/live.py`）只显示 MetaTFT 的强度档和分类（对谁都一样，见 `data/augtags.py`）；
+- 认装备推荐阵容、选路、购买框标记（已有的棋子、合奏棋子，用户 2026-12-28 定的只放开发版）在 `src/tft_helper/dev/`，只有 `--dev` 或 `TFT_HELPER_DEV=1` 时加载，`packaging/TftHelper.spec` 不打包它，
   exe 自检会检查。不要把它挪到别的包里，也不要在公开版里默认打开。
 - 录像识别 `src/tft_helper/vod/` 同样不打包，只处理录好的文件，不要接到小窗或正在进行的对局上。
 - 局内认选装备（`vision/items.py`）只显示装备评级和适配英雄的档位（对谁都一样），不看玩家场上有谁、手里有什么。
@@ -71,4 +71,4 @@ Riot 的 TFT 政策不允许对局中的应用根据玩家当前的对局状态�
 ## 改了局内识别以后
 
 用录好的对局跑一遍真正的识别流程（只离线用，不打包）：`PYTHONPATH=src python3 -m tft_helper.vod.live 录像.mp4 --summary`，
-去掉 `--summary` 会列出认出的每一次。选装备的假面板用 `tests/pick_fake.py` 画。
+去掉 `--summary` 会列出认出的每一次，加 `--shop` 改成跑购买框标记（`dev/shop.py`）。选装备的假面板用 `tests/pick_fake.py` 画，购买框用 `tests/shop_fake.py`。

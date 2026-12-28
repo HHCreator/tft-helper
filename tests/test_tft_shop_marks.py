@@ -148,7 +148,7 @@ def test_marks_in_the_screenshot_do_not_confuse_it(overlay, snap):
 
 def test_guide_takes_its_numbers_from_the_data(snap):
     text = guide_html(snap)
-    assert "<b>合奏</b>　3 / 5 人" in text and "每【灵光一闪】7次" in text and "/7)" not in text
+    assert "<b>合奏</b>　3 人、5 人各有一档加成" in text and "每【灵光一闪】7次" in text and "/7)" not in text
     assert "第 2 阶段银色" in text
     assert "<b>意外之礼</b>：" in text and "35%" in text
     assert "<b>娑娜</b> 本来就有合奏" in text and "20次" in text
