@@ -91,6 +91,19 @@ def test_unit_item_aug(run):
     assert "能合成：" in out and "无尽之刃(+拳套)" in out
     _, out, _ = run("aug", "闪若金鳞")
     assert "强度榜 S" in out and "花式射手 德莱文(S)" in out
+    assert "分类：装备/经济：优质装备 持续经济" in out
+
+
+def test_augs_by_kind(run, capsys):
+    _, out, _ = run("augs", "--kind")
+    assert "【经济：大量经济 要连败 持续经济 给刷新】1 个：存心失利(金S)" in out and "没有分类" not in out
+    _, out, _ = run("augs", "--kind", "装备", "纹章", "--json")
+    assert json.loads(out) == {"装备：大量装备 纹章": ["羁绊树(彩S)"]}
+    _, out, _ = run("augs", "--kind", "经济", "--rarity", "银", "-q", "刷新")
+    assert "D个痛快！(银A)" in out and "存心失利" not in out
+    with pytest.raises(SystemExit):
+        run("augs", "--kind", "没有这种")
+    assert "没有这种" in capsys.readouterr().err
 
 
 def test_items_table(run, fake):

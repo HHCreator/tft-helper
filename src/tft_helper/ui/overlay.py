@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import time
-from typing import Callable
+from typing import Callable, Sequence
 
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QIcon, QMouseEvent
@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from tft_helper import __version__, advisor, itemplan
+from tft_helper.data import augtags
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.models import Comp, CompDetail
 from tft_helper.data.snapshot import Snapshot
@@ -674,16 +675,18 @@ class ItemsPage(QWidget):
 
 class AugmentsPage(QWidget):
     RARITIES = (("全部", ""), ("银", "Silver"), ("金", "Gold"), ("彩", "Prismatic"))
+    KINDS = (("全部", ""), *((kind, kind) for kind in augtags.KINDS))
 
     def __init__(self) -> None:
         super().__init__()
         self.snap: Snapshot | None = None
         self.target: Comp | None = None
         self.rarity = ""
+        self.kind = ""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        # 局内自动认出的三张（只有强度档，见 vision/watcher.py）；没开识别时不显示
+        # 局内自动认出的三张（只有强度档和分类，见 vision/watcher.py）；没开识别时不显示
         self.live_view = AugmentView()
         self.live = rich_label()
         self.live.setObjectName("live")
@@ -691,19 +694,11 @@ class AugmentsPage(QWidget):
         self.live.hide()
         layout.addWidget(self.live)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("输入海克斯名字（选海克斯时搜一下这三张）")
+        self.search.setPlaceholderText("海克斯名字，或者标注：延迟经济、优质装备、要连败……")
         self.search.setClearButtonEnabled(True)
         layout.addWidget(self.search)
-        bar = QHBoxLayout()
-        group = QButtonGroup(self)
-        for i, (label, value) in enumerate(self.RARITIES):
-            b = QPushButton(label)
-            b.setCheckable(True)
-            b.setChecked(i == 0)
-            b.clicked.connect(lambda _c=False, v=value: self._set_rarity(v))
-            group.addButton(b)
-            bar.addWidget(b)
-        bar.addStretch(1)
+        layout.addLayout(self._choices("分类", self.KINDS, self._set_kind))
+        bar = self._choices("品质", self.RARITIES, self._set_rarity)
         self.count_label = QLabel()
         self.count_label.setStyleSheet(f"color:{DIM}; font-size:11px")
         bar.addWidget(self.count_label)
@@ -737,8 +732,29 @@ class AugmentsPage(QWidget):
         self.live.setText(render.live_augments_html(self.live_view))
         self.live.show()
 
+    def _choices(self, title: str, options: Sequence[tuple[str, str]], choose: Callable[[str], None]) -> QHBoxLayout:
+        """一排只能选一个的按钮，默认选第一个（全部）。"""
+        bar = QHBoxLayout()
+        name = QLabel(title)
+        name.setStyleSheet(f"color:{DIM}; font-size:11px")
+        bar.addWidget(name)
+        group = QButtonGroup(self)
+        for i, (label, value) in enumerate(options):
+            b = QPushButton(label)
+            b.setCheckable(True)
+            b.setChecked(i == 0)
+            b.clicked.connect(lambda _c=False, v=value: choose(v))
+            group.addButton(b)
+            bar.addWidget(b)
+        bar.addStretch(1)
+        return bar
+
     def _set_rarity(self, value: str) -> None:
         self.rarity = value
+        self.rebuild()
+
+    def _set_kind(self, value: str) -> None:
+        self.kind = value
         self.rebuild()
 
     def rebuild(self) -> None:
@@ -758,10 +774,12 @@ class AugmentsPage(QWidget):
         for aug in order:
             if self.rarity and aug.rarity != self.rarity:
                 continue
-            if q and q not in advisor._norm(aug.name):
+            if self.kind and self.kind not in aug.kinds:
+                continue
+            if q and not any(q in advisor._norm(text) for text in (aug.name, *aug.kinds, *aug.details)):
                 continue
             label = rich_label(render.augment_row_html(aug, comp_tier=comp_tiers.get(aug.id, "")))
-            label.setToolTip(f"<b>{aug.name}</b><br>{aug.desc.replace(chr(10), '<br>')}")
+            label.setToolTip(render.augment_tooltip(aug))
             label.setContentsMargins(4, 3, 4, 3)
             self.rows_layout.insertWidget(self.rows_layout.count() - 1, label)
             shown += 1

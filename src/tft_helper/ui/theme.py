@@ -13,6 +13,8 @@ TIER_COLORS = {"S": "#ff8a3d", "A": "#c56cf0", "B": "#4da3ff", "C": "#3ec28f", "
 COST_COLORS = {1: "#b8bcc6", 2: "#3fc072", 3: "#3a9cff", 4: "#c46bff", 5: "#ffb93b"}
 SPECIAL_COST_COLOR = "#ff7aa8"
 RARITY_COLORS = {"Silver": "#c4ccd8", "Gold": "#e9c35c", "Prismatic": "#dc96ff"}
+# 海克斯的主类：装备蓝、经济黄、战力红、特殊灰紫
+KIND_COLORS = {"装备": "#62b0f5", "经济": "#f4c64f", "战力": "#ff7f6e", "特殊": "#b3abd6"}
 TEXT = "#e8ebf2"
 DIM = "#98a1b3"
 GOOD = "#3ec28f"
@@ -107,6 +109,11 @@ def p(html_text: str, top: int = 0) -> str:
 def tier_badge(tier: str) -> str:
     color = TIER_COLORS.get(tier, DIM)
     return f'<span style="color:#11151f; background:{color}; font-weight:bold">&nbsp;{e(tier)}&nbsp;</span>'
+
+
+def kind_badge(kind: str) -> str:
+    color = KIND_COLORS.get(kind, DIM)
+    return f'<span style="color:#11151f; background:{color}; font-size:10px; font-weight:bold">&nbsp;{e(kind)}&nbsp;</span>'
 
 
 def pct(value: float | None, digits: int = 1) -> str:

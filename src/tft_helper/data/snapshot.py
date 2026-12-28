@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
+from tft_helper.data.augtags import classify
 from tft_helper.data.metatft import MetaTftClient, MetaTftError
 from tft_helper.data.models import (
     Augment,
@@ -188,11 +189,10 @@ def parse_lookup(lookup: dict[str, Any]) -> tuple[dict[str, Unit], dict[str, Tra
         api = raw.get("apiName")
         if not api:
             continue
+        desc = plain_text(raw.get("desc"), raw.get("curveValues"))
+        kinds, details = classify(raw, desc)
         augments[api] = Augment(
-            api,
-            strip_markup(raw.get("name")) or pretty_id(api),
-            raw.get("rarity") or "",
-            plain_text(raw.get("desc"), raw.get("curveValues")),
+            api, strip_markup(raw.get("name")) or pretty_id(api), raw.get("rarity") or "", desc, kinds=kinds, details=details,
         )
     return units, traits, items, augments
 
@@ -421,9 +421,7 @@ def build_snapshot(raw: dict[str, Any], lang: str = "zh_cn") -> Snapshot:
     comps, total = parse_comps(raw["comps_data"], raw["comps_stats"], raw.get("comp_augment_tiers"), units, traits, names)
     tiers = parse_augment_tiers(raw.get("augment_tiers"))
     tier_of = {aug: label for label, ids in tiers.items() for aug in ids}
-    augments = {
-        k: Augment(a.id, a.name, a.rarity, a.desc, tier_of.get(k, "")) for k, a in augments.items()
-    }
+    augments = {k: dataclasses.replace(a, tier=tier_of.get(k, "")) for k, a in augments.items()}
     unit_stats, item_stats = parse_unit_items(raw.get("unit_items"))
     data = (raw["comps_data"].get("results") or {}).get("data") or {}
     meta = lookup.get("_metadata") or {}

@@ -1,10 +1,10 @@
 """盖在游戏画面上的透明小标签：
 
-- 海克斯三选一时，在每张卡的标题上方显示 MetaTFT 的强度档（AugmentBadges）；
+- 海克斯三选一时，在每张卡的标题上方显示 MetaTFT 的强度档和分类（AugmentBadges，分类见 data/augtags.py）；
 - 选装备时，在每张卡片上名字下面的空处显示装备的评级和适配英雄（ItemBadges）。
 
-只显示档位（S / A / B / C / D，不在强度榜上的海克斯写“未上榜”），不显示胜率和平均名次（Riot 的规定，
-见 vision/watcher.py）。推算出有卡、但没认出来的位置，显示一个灰色的“没认出”，免得以为只有这几张。
+只显示档位（S / A / B / C / D，不在强度榜上的海克斯写“未上榜”）和这张卡本身给什么，对谁都一样；不显示胜率和
+平均名次（Riot 的规定，见 vision/watcher.py）。推算出有卡、但没认出来的位置，显示一个灰色的“没认出”，免得以为只有这几张。
 
 鼠标点击会穿透这些窗口落到游戏上：它们不接收任何输入，也不改动游戏画面。窗口只有几个标签那么大
 （不是整个游戏画面），而且只在要显示的东西变化时重画。截图时也截不到它们（见 vision/screen.py）。
@@ -16,24 +16,54 @@ import math
 from typing import Sequence
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from tft_helper import advisor
+from tft_helper.data.models import Augment
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.store import DataStore
-from tft_helper.ui.theme import TIER_COLORS
+from tft_helper.ui.theme import KIND_COLORS, TIER_COLORS
 from tft_helper.ui.widgets import draw_framed_portrait, draw_tier
 from tft_helper.vision.screen import Rect
 from tft_helper.vision.watcher import AugmentView
 
 FONT = "Microsoft YaHei UI"
-LABEL_W = 112
+LABEL_W = 112          # 至少这么宽（没有分类的、没认出的也是）
 LABEL_H = 30
+MAX_ROOM = 0.35        # 最多占游戏画面高度的这个比例：相邻两张卡的中心相距约 0.376
+MAX_DETAILS = 3        # 细标注最多写几个
+SEPARATOR = " · "
+CHIP_PAD = 5
 GAP = 6
 MARGIN = 3
 TEXT = "#e8ebf2"
 GREY = "#9aa3b5"
+
+
+def small_font(bold: bool = False) -> QFont:
+    return QFont(FONT, 9, QFont.Weight.Bold if bold else QFont.Weight.Normal)
+
+
+def text_width(text: str, bold: bool = False) -> float:
+    return QFontMetricsF(small_font(bold)).horizontalAdvance(text)
+
+
+def label_text(aug: Augment, room: float) -> tuple[str, float]:
+    """标签上主类后面的那行字，和整个标签多宽。房间不够时少写几个细标注。"""
+    fixed = LABEL_H - 8 + 10 + 8 + sum(text_width(k, True) + 2 * CHIP_PAD + 4 for k in aug.kinds)
+    if not aug.kinds:
+        return ("强度档" if aug.tier else "未上榜"), LABEL_W
+    details = [] if aug.tier else ["未上榜"]
+    details += aug.details[:MAX_DETAILS]
+    while details and fixed + 2 + text_width(SEPARATOR.join(details)) > room:
+        details.pop()
+    text = SEPARATOR.join(details)
+    return text, max(LABEL_W, fixed + (2 + text_width(text) if text else 0))
+
+
+def label_room(view: AugmentView, dpr: float) -> float:
+    return MAX_ROOM * view.game.height / dpr
 
 
 def label_rects(view: AugmentView, dpr: float) -> tuple[list[QRectF], list[QRectF]]:
@@ -42,12 +72,13 @@ def label_rects(view: AugmentView, dpr: float) -> tuple[list[QRectF], list[QRect
     if g is None:
         return [], []
 
-    def above(rect) -> QRectF:
+    def above(rect, width: float = LABEL_W) -> QRectF:
         cx = (rect.left - g.left + rect.width / 2) / dpr
         top = (rect.top - g.top) / dpr
-        return QRectF(cx - LABEL_W / 2, top - LABEL_H - GAP, LABEL_W, LABEL_H)
+        return QRectF(cx - width / 2, top - LABEL_H - GAP, width, LABEL_H)
 
-    return [above(c.title) for c in view.cards], [above(m) for m in view.missing]
+    room = label_room(view, dpr)
+    return [above(c.title, label_text(c.augment, room)[1]) for c in view.cards], [above(m) for m in view.missing]
 
 
 class GameLabels(QWidget):
@@ -130,13 +161,16 @@ class AugmentBadges(GameLabels):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        room = label_room(self.view, self.dpr())
         for card, rect in zip(self.view.cards, self._labels):
-            self._paint_label(p, rect, card.augment.tier)
+            self._paint_label(p, rect, card.augment, room)
         for rect in self._gaps:
             paint_missing(p, rect)
         p.end()
 
-    def _paint_label(self, p: QPainter, rect: QRectF, tier: str) -> None:
+    def _paint_label(self, p: QPainter, rect: QRectF, aug: Augment, room: float) -> None:
+        """左边的方块是强度档，然后是主类（有底色），后面是细标注。"""
+        tier = aug.tier
         color = QColor(TIER_COLORS.get(tier, GREY))
         paint_box(p, rect, color if tier else None)
         square = QRectF(rect.left() + 5, rect.top() + 4, rect.height() - 8, rect.height() - 8)
@@ -146,11 +180,20 @@ class AugmentBadges(GameLabels):
         p.setPen(QColor("#11151f"))
         p.setFont(QFont(FONT, 11, QFont.Weight.Bold))
         p.drawText(square, Qt.AlignmentFlag.AlignCenter, tier or "?")
-        text = rect.adjusted(square.width() + 10, 0, -4, 0)
+        x = square.right() + 5
+        for kind in aug.kinds:
+            chip = QRectF(x, square.top() + 2, text_width(kind, True) + 2 * CHIP_PAD, square.height() - 4)
+            path = QPainterPath()
+            path.addRoundedRect(chip, 3, 3)
+            p.fillPath(path, QColor(KIND_COLORS.get(kind, GREY)))
+            p.setPen(QColor("#11151f"))
+            p.setFont(small_font(True))
+            p.drawText(chip, Qt.AlignmentFlag.AlignCenter, kind)
+            x = chip.right() + 4
         p.setPen(QColor(TEXT if tier else GREY))
-        p.setFont(QFont(FONT, 9))
-        p.drawText(text, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                   "强度档" if tier else "未上榜")
+        p.setFont(small_font())
+        p.drawText(QRectF(x + (2 if aug.kinds else 0), rect.top(), rect.right() - x, rect.height()),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label_text(aug, room)[0])
 
 
 class ItemBadges(GameLabels):
