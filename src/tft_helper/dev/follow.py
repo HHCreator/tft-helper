@@ -1,6 +1,6 @@
 """新选路：手里的东西指着哪条路，就先照哪条走（开发者功能，还在和 routes.py 比哪个准）。
 
-原来的选路先拿装备筛，再按预计名次排。拿高手的直播回放一比，他们最后走的那条多半早被筛掉了（见 docs/ROUTES.md 的“新选路”）。
+原来的选路先拿装备筛，再按预计名次排，手里的装备一时接不上的路就看不到了（见 docs/ROUTES.md 的“新选路”）。
 这里一样都不拿来筛，每条路按这几样东西（FACTORS）打分，照 WEIGHTS 加起来，高的排前面：
 
 1. 过渡：走这条路的人，这个等级时场上是不是也是手里这几个（场上的加上备战席上的）。四费的路前期全靠打工的人，
@@ -25,14 +25,14 @@ from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, 
 
 FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了")
 SHOWN = 3                     # 列几条路
-# 从哪一回合起 → 每多一件装备、每多用得上一个人……各加几分。2026-12-25 照头 57 局录像定死：
+# 从哪一回合起 → 每多一件装备、每多用得上一个人……各加几分。2026-12-25 照当时的录像定死：
 # 以后的新录像只拿来给它打分，打过分的不能再拿来改它
 WEIGHTS: tuple[tuple[Round, dict[str, float]], ...] = (
     ((1, 1), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.3}),
     ((3, 5), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.5, "关键牌": 3.0}),
     ((4, 2), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 0.5, "解锁了": 2.0, "关键牌": 3.0}),
 )
-# 在几级大搜 → 从哪一回合起就照它搭、最晚哪一回合。追二费的高手 3-1 以前全定了；四费的三阶段就把架子搭好一半，名次好得多
+# 在几级大搜 → 从哪一回合起就照它搭、最晚哪一回合
 OPEN: dict[int, tuple[Round, Round]] = {6: ((2, 1), (3, 1)), 7: ((3, 5), (4, 1)), 8: ((3, 5), (5, 1)), 9: ((5, 1), (9, 9))}
 JOINED, LEAST = 0.5, 3        # 手里有一半以上、至少 3 个是它的人，就是已经在走这条路了：过了最晚的回合也列
 CLOSE = 0.5                   # 分数差这么多以内算差不多，挑预计名次好的
@@ -149,7 +149,7 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None) ->
     for _, score, comp, clues in listed[:SHOWN]:
         items = planner.items(comp, hand)
         route = planner.route(comp, hand, items, planner.fit(comp, items), ready=hand.now >= OPEN[planner.level(comp)][0])
-        # 手里几张不算进预计名次：高手定下来的那回合，主 C 手里中位只有 0 到 1 张，照样打得好
+        # 手里几张不算进预计名次：大搜以前本来就没几张
         routes.append(replace(route, place=route.place - route.cards, cards=0.0, score=score, clues=clues))
     near = [r for r in routes if led is None and r.score >= routes[0].score - CLOSE] or routes[:1]
     pick = min(near, key=lambda r: r.place, default=None)
