@@ -106,7 +106,7 @@ class Course:
 
 def course(game: Game, stock: Sequence[Stock], hands: Sequence[Hand], final: Collection[str], snap: Snapshot, planner: Planner | None) -> Course:
     """planner 是 None（旧版本的录像、没取到阵容详情）时，和选路有关的都没有。"""
-    beats = _beats(game)
+    beats = beats_of(game)
     shops = Counter((level, snap.unit_cost(u)) for level, u in _drawn(game, snap))
     out = Course(beats, shops=tuple((*key, n) for key, n in sorted(shops.items())),
                  bridges=tuple({r.level: r.board.units for r in game.rounds if r.board and r.level}.items()))
@@ -130,7 +130,8 @@ def _drawn(game: Game, snap: Snapshot) -> Iterable[tuple[int, str]]:
         seen.update(units)
 
 
-def _beats(game: Game) -> tuple[Beat, ...]:
+def beats_of(game: Game) -> tuple[Beat, ...]:
+    """每回合的样子，和开打以前连着赢（输）了几回合。"""
     out, streak = [], 0
     for r, after in zip(game.rounds, (*game.rounds[1:], None)):
         now = Beat(r.stage, r.level_start, r.gold_start, r.health, r.rank, streak)

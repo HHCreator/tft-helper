@@ -90,6 +90,17 @@ def _scores(planner: Planner, hand: Hand, comp: Comp, usual: dict[str, float]) -
     )
 
 
+def weights_at(now: Round) -> dict[str, float]:
+    """这回合每样东西各加几分。"""
+    return next(w for since, w in reversed(WEIGHTS) if now >= since)
+
+
+def points(planner: Planner, hand: Hand, comp: Comp) -> dict[str, float]:
+    """这个阵容各样东西各加了几分：看得出为什么指着它。"""
+    weights = weights_at(hand.now)
+    return {name: weights.get(name, 0.0) * x for name, x in zip(FACTORS, _scores(planner, hand, comp, _usual(planner, _level(hand))))}
+
+
 def held(hand: Hand) -> frozenset[str]:
     """手里有谁：场上的，加上写了有几张的（备战席上的也说明想走哪条路）。"""
     return hand.on | {u for u, n in (hand.copies or {}).items() if n}
@@ -140,7 +151,7 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None) ->
     found = lines(planner, hand) if found is None else found
     if not found or not (held(hand) or hand.toward or hand.augments or not hand.empty):
         return Advice((), None, ())
-    known, weights = {c.id for c in planner.comps}, next(w for since, w in reversed(WEIGHTS) if hand.now >= since)
+    known, weights = {c.id for c in planner.comps}, weights_at(hand.now)
 
     def total(scores: Sequence[float]) -> float:
         return sum(weights.get(name, 0.0) * x for name, x in zip(FACTORS, scores))
@@ -149,7 +160,7 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None) ->
     for line in found:
         led = any(hand.led & set(c.name_ids) for c in line.comps)
         fits = [(total(own), c.share, c) for c, own in zip(line.comps, line.each)
-                if c.id in known and (c.avg <= MAX_AVG or led) and _in_time(planner, hand, c)]
+                if c.id in known and (c.avg <= MAX_AVG or led) and in_time(planner, hand, c)]
         trusted = [x for x in fits if planner.gaps.get(x[-1].id, 0.0) < DOUBT]
         if trusted:                      # 同一条路里的几个阵容，列手里的东西最合的那个
             listed.append((led, total(line.scores), max(trusted, key=lambda x: x[:2])[-1], line.scores))
@@ -192,7 +203,7 @@ def joined(hand: Hand, comp: Comp) -> bool:
     return len(mine & set(comp.units)) >= max(LEAST, JOINED * len(mine))
 
 
-def _in_time(planner: Planner, hand: Hand, comp: Comp) -> bool:
+def in_time(planner: Planner, hand: Hand, comp: Comp) -> bool:
     """还来不来得及走：过了最晚的回合，只有已经在走的、主 C 已经有好几张的还算。"""
     return hand.now <= OPEN[planner.level(comp)][1] or joined(hand, comp) or planner.started(comp, hand)
 

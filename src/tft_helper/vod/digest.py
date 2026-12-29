@@ -20,13 +20,14 @@ from tft_helper.dev.follow import follow, same_line
 from tft_helper.dev.routes import LOCK, TIE, Advice, Hand, Planner, round_text, strong_comps
 from tft_helper.vod.choice import SHOWN_ROUTES, Choice, Lead, choice, leads, pointing
 from tft_helper.vod.course import Course, course
-from tft_helper.vod.game import MIN_TURN, Game, Round, carousel, final_comp, position, stage_key
+from tft_helper.vod.game import MIN_TURN, Game, Round, carousel, final_comp, position
+from tft_helper.vod.hand import in_hand
 from tft_helper.vod.nudge import Nudge, fields, nudge_text, nudges, used_from
 from tft_helper.vod.prep import Prep, arrivals, came, pieces_text, prepare, windfalls
 from tft_helper.vod.stock import Stock, stocks
 from tft_helper.vod.truth import Check
 from tft_helper.vod.truth import text as check_text
-from tft_helper.vod.unlock import Errand, errand_text, first_seen, lately, unlocked, wanted
+from tft_helper.vod.unlock import Errand, errand_text, lately, unlocked, wanted
 
 POINTS = tuple(round_text(start) for start, _ in LOCK.values())    # 3-2、3-5、4-2、5-1
 EARLY = ("2-2", "2-5")        # 有的路二阶段就定了，这时也给选路打两次分：只在汇总里写猜中几成，不列手里有什么
@@ -336,24 +337,14 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
     comp_id, hits, on_board, at = final_comp(game, snap)
     comp = snap.comp(comp_id) if comp_id else None
     rounds, later = game.rounds[:at + 1], any(r.board for r in game.rounds[at + 1:])       # 赢定以后有人会乱摆着玩：后面的不算变阵
-    points, early, held, top, since, before_on = [], [], stocks(game, snap), "", first_seen(game), ()
-    in_hand: list[Hand] = []            # 每回合开始时手里有什么
+    points, early, held, top = [], [], stocks(game, snap), ""
     clues: list[tuple[str, ...]] = []
     pointed = nudges(game, held, snap)
+    hands = in_hand(game, held, snap, pointed)               # 每回合开始时手里有什么
     ended = set(on_board) | (set() if later else set(game.final))
-    for k, (r, stock) in enumerate(zip(game.rounds, held)):
+    for r, stock, hand in zip(game.rounds, held, hands):
         before, top = top, next(iter(r.fought), top)         # 选秀那回合不打，看再前一回合的
         on = r.board.units if r.board else ()
-        had, before_on = before_on, on or before_on          # 这回合开始时场上还是上回合那些人
-        # 解锁了就会出现在商店里：到这回合还一次都没见过的，当还没解锁
-        sealed = frozenset(u for u, unit in snap.units.items() if unit.unlockable and since.get(u, k + 1) > k)
-        by_now = [n for n in pointed if position(n.stage) <= position(r.stage)]
-        hand = Hand(
-            Counter(stock.built), Counter(stock.parts), stock.copies, {}, stage_key(r.stage), sealed, frozenset(had),
-            frozenset(p.picked for p in game.picks if p.kind == "augment" and p.picked and position(p.stage) <= position(r.stage)),
-            frozenset(t for n in by_now for t in n.toward), frozenset(t for n in by_now if stage_key(n.stage)[0] <= 2 for t in n.toward),
-        )
-        in_hand.append(hand)
         found = choice(planner, hand, comp) if planner is not None and comp is not None else None
         clues.append(pointing(found, hand.now))
         if r.stage not in (*EARLY, *POINTS):
@@ -363,7 +354,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
             point = replace(point, choice=found, leads=leads(found))
         if planner is not None and not old:
             advice = planner.advise(hand)
-            locked = tuple(u for u in planner.locked(advice.pick.comp) if u in sealed) if advice.pick else ()
+            locked = tuple(u for u in planner.locked(advice.pick.comp) if u in hand.sealed) if advice.pick else ()
             point = replace(judge(point, advice, comp), locked=locked, sealed=tuple(c.id for c in advice.sealed))
             if comp is not None:
                 newer = follow(planner, hand)
@@ -374,7 +365,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
     settled = settled_at(rounds, line) if comp else ""
     turns = moves(game, held, snap)[:sum(r.board is not None for r in rounds)]
     if planner is not None and not old:
-        turns = _geared(turns, game, held, in_hand, planner, snap)
+        turns = _geared(turns, game, held, hands, planner, snap)
     return Digest(
         label, game.place, comp_id, hits, len(on_board) if comp else 0, settled, game.rounds[-1].stage,
         game.augments, tuple(points), turns, tuple(doubts(game, snap)),
@@ -388,12 +379,12 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         carry=_carried(game, held, comp, settled, planner) if planner and comp else None,
         fields=fields(rounds, snap), nudges=pointed, until=rounds[-1].stage if later else "", early=tuple(early),
         prep=prepare(game, held, snap, line, on_board, clues) if comp else None,
-        course=course(game, held, in_hand, on_board, snap, None if old else planner),
+        course=course(game, held, hands, on_board, snap, None if old else planner),
         errands=tuple(e for e in game.errands if position(e.seen) <= position(rounds[-1].stage)),
     )
 
 
-def _geared(turns: Sequence[Turn], game: Game, held: Sequence[Stock], in_hand: Sequence[Hand], planner: Planner, snap: Snapshot) -> tuple[Turn, ...]:
+def _geared(turns: Sequence[Turn], game: Game, held: Sequence[Stock], hands: Sequence[Hand], planner: Planner, snap: Snapshot) -> tuple[Turn, ...]:
     """换了一条路的回合，写上手里的装备（算上这回合得到的）原来那条、新的那条各用得上几件。"""
     order = {r.stage: k for k, r in enumerate(game.rounds)}
     out = []
@@ -402,7 +393,7 @@ def _geared(turns: Sequence[Turn], game: Game, held: Sequence[Stock], in_hand: S
         if None not in pair and not same_line(*pair):
             k = order[t.stage]
             stock = held[min(k + 1, len(held) - 1)]
-            hand = replace(in_hand[k], built=Counter(stock.built), parts=Counter(stock.parts))
+            hand = replace(hands[k], built=Counter(stock.built), parts=Counter(stock.parts))
             t = replace(t, gear=tuple(round(sum(min(1.0, rate) for _, rate in planner.items(c, hand)), 2) for c in pair))
         out.append(t)
     return tuple(out)

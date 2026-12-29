@@ -221,8 +221,8 @@ def _tool(ident: str) -> str:
     return REFORGER if "reforger" in plain else REMOVER if "remover" in plain else ""
 
 
-def stocks(game: Game, snap: Snapshot) -> list[Stock]:
-    """每回合开始时的家底。"""
+def stocks(game: Game, snap: Snapshot, kept: int = KEPT) -> list[Stock]:
+    """每回合开始时的家底。kept 见 hands()。"""
     ledger = Ledger(snap)
     for r in game.rounds:
         for t, events in groupby(r.items, key=lambda e: e.t):
@@ -236,7 +236,7 @@ def stocks(game: Game, snap: Snapshot) -> list[Stock]:
 
     out: list[Stock] = []
     since = -math.inf
-    for r, copies in zip(game.rounds, hands(game, snap)[0]):
+    for r, copies in zip(game.rounds, hands(game, snap, kept)[0]):
         until = min(r.set_at, r.t1)
         coming = tuple(p.item for p in ledger.pieces if p.new and since <= p.t0 < until and p.item in ledger.whole | ledger.single)
         out.append(Stock(*ledger.held(r.t0 + STAGE_LAG), copies, coming))         # 选秀拿的，回合刚开始那一下才到装备栏
@@ -252,11 +252,11 @@ def sale_value(cost: int, stars: int) -> int:
     return cost * 3 ** (stars - 1) - (stars > 1 and cost > 1)
 
 
-def hands(game: Game, snap: Snapshot) -> tuple[list[dict[str, int]], list[tuple[Sale, tuple[tuple[str, int], ...]]]]:
+def hands(game: Game, snap: Snapshot, kept: int = KEPT) -> tuple[list[dict[str, int]], list[tuple[Sale, tuple[tuple[str, int], ...]]]]:
     """(每回合开始时手里各有几张, 每次卖的多半是谁)：买了加，卖了减，再照看到的星级改。
 
     野怪掉的、选秀拿的看不到，在场上才知道有。看得到金币变多了多少，看不到卖的是谁：按卖的价钱对，先猜这回合从场上下来的、
-    以后再没上过场也没再买的。"""
+    以后再没上过场也没再买的。kept：没看出他卖了的，过几回合没上场、没再买就当卖了。"""
     rounds = game.rounds
     active = [{*(r.board.units if r.board else ()), *r.fought, *(e.unit for e in r.bought)} for r in rounds]
     last = {u: k for k, units in enumerate(active) for u in units}            # 最后一次上场或者买它是第几回合
@@ -267,7 +267,7 @@ def hands(game: Game, snap: Snapshot) -> tuple[list[dict[str, int]], list[tuple[
     for k, r in enumerate(rounds):
         held = {}
         for u in dict.fromkeys((*copies, *board)):
-            if last[u] >= k - KEPT and (copies[u] > 0 or u in board):
+            if last[u] >= k - kept and (copies[u] > 0 or u in board):
                 held[u] = min(max(copies[u], u in board), 3 ** _stars(rounds, u, k) - 1)
         out.append(held)
         # 三张一定会合起来：打的时候是一星，回合开始时最多两张（多的是卖了）；两星至少三张（没见他买的，是野怪掉的、海克斯给的）
