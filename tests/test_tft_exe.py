@@ -26,7 +26,7 @@ from tft_helper.vod.store import READINGS, load_readings
 from vod_fake import HEIGHT, Painter, Screen, trait_panel
 
 EXE = os.environ.get("TFT_HELPER_EXE", "")
-SHOT = os.environ.get("TFT_HELPER_EXE_SHOT", "")        # 屏幕截图存到哪（看看小窗上写了什么）
+SHOT = os.environ.get("TFT_HELPER_EXE_SHOT", "")        # 屏幕截图存到哪（没通过时 build.yml 会传上去，看看小窗上写了什么）
 STAGES = ("2-1", "2-2", "2-3")
 
 GAME = r"""
@@ -173,6 +173,12 @@ def test_the_packaged_app_follows_a_game(tmp_path):
         game.stdin.flush()
         time.sleep(seconds)
 
+    def shoot() -> None:
+        if SHOT and not Path(SHOT).exists():
+            grabber = screen.make_grabber()
+            grabber.grab(screen.Rect(0, 0, width, height)).save(SHOT)
+            grabber.close()
+
     def ours() -> list[screen.WindowInfo]:
         return [w for w in screen._win32().windows() if w.pid == app.pid and w.rect and w.rect.height > 300]
 
@@ -196,15 +202,13 @@ def test_the_packaged_app_follows_a_game(tmp_path):
         show(0, 12)
         show(1, 3)
         show(2, 12)
-        if SHOT:
-            grabber = screen.make_grabber()
-            grabber.grab(screen.Rect(0, 0, width, height)).save(SHOT)
-            grabber.close()
+        shoot()
         show(3, 5)
         game.kill()
         closed = time.time()
         wait("游戏关掉以后存下这一局", lambda: any(f.stat().st_mtime > closed + 5 for f in live.glob("*.json")), 60)     # 打的时候隔一分钟也存一次
     finally:
+        shoot()                                                                 # 前面就没通过时，看看停在哪
         for process in (game, app):
             if process is not None:
                 process.kill()

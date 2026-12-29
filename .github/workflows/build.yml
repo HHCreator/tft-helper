@@ -66,7 +66,7 @@ jobs:
           TFT_HELPER_EXE_SHOT: ${{ github.workspace }}\game-window.png
           PYTHONIOENCODING: utf-8
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'pull_request'
+        if: failure()
         with:
           name: game-window
           path: game-window.png
