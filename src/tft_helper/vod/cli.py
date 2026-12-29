@@ -46,7 +46,8 @@ from tft_helper.vod.icons import (
     item_order,
 )
 from tft_helper.vod.reader import VERSION, HudReader, Names, Reading, calibrate, look_at_results_again, look_away_again, scan, stale
-from tft_helper.vod.tape import READINGS, Tape, join, recorded, short_names, stem_of, who
+from tft_helper.vod.store import PART, READINGS, Keeper, load_halfway, load_readings, save_readings
+from tft_helper.vod.tape import Tape, join, recorded, short_names, stem_of, who
 from tft_helper.vod.text import TextReader
 from tft_helper.vod.video import Video, VideoError
 
@@ -209,41 +210,24 @@ def _named(frames: Sequence[Frame], reader: HudReader) -> int:
     return sum(bool(n) for f in frames for n in reader.shop_names(f, reader.hud.shop_costs(f)))
 
 
-# ---- 存、读原始读数 ------------------------------------------------------------
-
-
-def save_readings(path: Path, readings: Sequence[Reading], meta: dict[str, Any]) -> None:
-    lines = [json.dumps({"meta": meta}, ensure_ascii=False)]
-    lines += [json.dumps([r.t, r.kind, r.value], ensure_ascii=False) for r in readings]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def load_readings(path: Path) -> tuple[list[Reading], dict[str, Any]]:
-    try:
-        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-        meta = rows[0]["meta"]
-        return [Reading(float(t), str(kind), value) for t, kind, value in rows[1:]], meta
-    except (OSError, ValueError, LookupError, TypeError) as exc:
-        raise VideoError(f"读不了 {path.name}：要用这个工具存的 {READINGS} 文件") from exc
-
-
 # ---- 干活 --------------------------------------------------------------------
 
 
 class Progress:
-    """每隔一阵说一声看到哪了、大概还要多久。"""
+    """每隔一阵说一声看到哪了、大概还要多久。since 是这次从第几秒接着看的，不给就是从头。"""
 
-    def __init__(self, start: float, end: float, every: float = 15.0) -> None:
+    def __init__(self, start: float, end: float, since: float | None = None, every: float = 15.0) -> None:
         self.start, self.end, self.every = start, end, every
+        self.since = start if since is None else since
         self.began = self.said = time.monotonic()
 
     def __call__(self, t: float) -> None:
         now = time.monotonic()
-        if now - self.said < self.every or self.end <= self.start or t <= self.start:
+        if now - self.said < self.every or self.end <= self.start or t <= self.since:
             return
         self.said = now
         share = min(1.0, (t - self.start) / (self.end - self.start))
-        left = (now - self.began) * (1 - share) / share
+        left = (now - self.began) * max(0.0, self.end - t) / (t - self.since)
         from tft_helper.vod.report import clock
 
         print(f"  看到 {clock(t)}（{share:.0%}），还要大约 {max(1, round(left / 60))} 分钟", file=sys.stderr, flush=True)
@@ -254,12 +238,24 @@ def recognize(session: Session, path: Path, args: argparse.Namespace) -> tuple[l
     print(f"{path.name}：{video.width}×{video.height}，{video.fps:.0f} 帧/秒", file=sys.stderr)
     if video.height < 700:
         print("提示：画面高度不到 720，商店和羁绊的小字可能认不准，最好用 1080p 的录像", file=sys.stderr)
-    reader = session.reader(video, args.lang, args.bar, args.place)
+    part = part_of(path, args)
+    about = {"bytes": path.stat().st_size, "asked": [args.start, args.end], "version": VERSION,
+             "told": [args.lang, args.bar, args.place and list(astuple(args.place))]}
+    begun, found = load_halfway(part, about) or (None, {})
+    if begun:                              # 画面怎么摆的、哪种语言都照上次的，不用再对一遍
+        reader = session.reader(video, found["lang"], found["bar"], Place(*found["place"]))
+        video = Video(path, begun.t, args.end)
+    else:
+        reader = session.reader(video, args.lang, args.bar, args.place)
     lang = next(k for k, v in LANGS.items() if v == reader.names.snap.lang)
-    print(f"{_aligned(reader)}。开始认，可以去做别的事。", file=sys.stderr, flush=True)
+    from tft_helper.vod.report import clock
+
+    print(f"{_aligned(reader)}。" + (f"上次认到 {clock(begun.t)} 断了，从那里接着认（想从头认的话先删掉 {part.name}）。" if begun
+                                    else "开始认，可以去做别的事。"), file=sys.stderr, flush=True)
     end = args.end if args.end is not None else video.duration
     began = time.monotonic()
-    readings = scan(video, reader, Progress(args.start, end))
+    readings = scan(video, reader, Progress(args.start, end, begun and begun.t), begun,
+                    Keeper(part, {**about, "lang": lang, "bar": reader.hud.bar_dx, "place": astuple(reader.hud.place)}))
     last = max([r.t for r in readings], default=end)
     meta = {"video": path.name, "start": args.start, "end": round(max(last, min(end, video.duration or end)), 2),
             "asked": [args.start, args.end], "size": [video.width, video.height], "lang": lang, "bar": reader.hud.bar_dx,
@@ -293,6 +289,12 @@ def saved_of(path: Path, args: argparse.Namespace) -> Path:
     return path if path.name.endswith(READINGS) else (args.out or path.parent) / f"{path.stem}{READINGS}"
 
 
+def part_of(path: Path, args: argparse.Namespace) -> Path:
+    """这个录像认到一半的先存在哪。只看其中一段的另外存，不和看整个的混。"""
+    some = "" if not args.start and args.end is None else f".{args.start:g}-{'' if args.end is None else format(args.end, 'g')}"
+    return saved_of(path, args).with_name(f"{path.stem}{some}{PART}")
+
+
 def _renew(path: Path, meta: Mapping[str, Any]) -> str:
     """读数是以前认的、认法后来改过时，怎么换成新的。已经是新的是空。"""
     version = meta.get("version", 1)
@@ -320,6 +322,7 @@ def readings_of(session: Session, path: Path, args: argparse.Namespace, quiet: b
             return readings, meta
     readings, meta = recognize(session, path, args)
     save_readings(saved, readings, meta)
+    part_of(path, args).unlink(missing_ok=True)
     return readings, meta
 
 

@@ -96,6 +96,7 @@ ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",), 11: ("result"
 AWAY_KINDS = ("choice", "items", "health", "result")
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 RESULT_XS = tuple(RESULT_X0 + k * RESULT_PITCH for k in range(RESULT_SLOTS))      # 结算页上一行头像的中心
+PAGE_STATE = ("_size", "_paged", "_wait", "_try_at")          # HudReader 看过前面的结算页才知道的
 MAX_EXTRA_UNITS = 4           # 人口最多比等级多几个（海克斯、金铲铲冠冕给的）
 OWN_HEALTH_HEIGHT = 14        # 自己的血量字比别人的大：1080p 上 16~17 像素，别人的最多 11
 INK = 130                     # 三个通道都比这亮的算“字”
@@ -118,6 +119,15 @@ class Reading:
     t: float
     kind: str
     value: Any
+
+
+@dataclass(frozen=True)
+class Halfway:
+    """认到一半的样子，给 scan() 就从那里接着认。"""
+
+    t: float                   # 从第几秒看起
+    readings: list[Reading]
+    state: dict[str, Any]      # Scanner.state()
 
 
 class Names:
@@ -565,6 +575,15 @@ class Scanner:
         self.emit = emit
         self._new_game()
 
+    def state(self) -> dict[str, Any]:
+        """看过前面的画面才记着的东西。换一个 Scanner 用 recall() 放回去，接着认的就和没停过一样。"""
+        return {"scanner": {k: v for k, v in vars(self).items() if k not in ("reader", "emit")},
+                "page": {k: getattr(self.reader, k) for k in PAGE_STATE}}
+
+    def recall(self, state: Mapping[str, Any]) -> None:
+        vars(self).update(state["scanner"])
+        vars(self.reader).update(state["page"])
+
     def _new_game(self, stage: str | None = None) -> None:
         """上一局的东西都忘掉：一样的值在新的一局里也要重新记。"""
         self._last: dict[str, Any] = {"stage": stage} if stage else {}
@@ -745,11 +764,13 @@ class Scanner:
 
 
 def _watch(source: Generator[Frame, float, None], look: Callable[[Frame], float | None],
-           progress: Callable[[float], None] | None = None) -> None:
-    """从头看到尾：look 看一帧，返回隔多少秒要下一帧，不用再看了是 None。"""
+           progress: Callable[[float], None] | None = None, after: Callable[[float], None] | None = None) -> None:
+    """从头看到尾：look 看一帧，返回隔多少秒要下一帧，不用再看了是 None。每看完一帧，告诉 after 下一帧从第几秒看起。"""
     try:
         frame = next(source)
         while (wait := look(frame)) is not None:
+            if after:
+                after(frame.t + wait)
             if progress:
                 progress(frame.t)
             frame = source.send(wait)
@@ -758,11 +779,18 @@ def _watch(source: Generator[Frame, float, None], look: Callable[[Frame], float 
         pass
 
 
-def scan(frames: Callable[[], Iterator[Frame]] | Any, reader: HudReader,
-         progress: Callable[[float], None] | None = None) -> list[Reading]:
-    """把一段录像（video.Video 或者测试里的假录像）从头看到尾。它要有 frames()：每次 send 隔多少秒要下一帧。"""
+def scan(frames: Callable[[], Iterator[Frame]] | Any, reader: HudReader, progress: Callable[[float], None] | None = None,
+         begun: Halfway | None = None, keep: Callable[[Halfway], None] | None = None) -> list[Reading]:
+    """把一段录像（video.Video 或者测试里的假录像）从头看到尾。它要有 frames()：每次 send 隔多少秒要下一帧。
+
+    每看完一帧把认到哪了告诉 keep。拿它给过的那份当 begun，录像从 begun.t 放起，就接着往下认。"""
     out: list[Reading] = []
-    _watch(frames.frames() if hasattr(frames, "frames") else frames(), Scanner(reader, out.append).feed, progress)
+    scanner = Scanner(reader, out.append)
+    if begun:
+        out += begun.readings
+        scanner.recall(begun.state)
+    _watch(frames.frames() if hasattr(frames, "frames") else frames(), scanner.feed, progress,
+           (lambda t: keep(Halfway(t, out, scanner.state()))) if keep else None)
     return out
 
 

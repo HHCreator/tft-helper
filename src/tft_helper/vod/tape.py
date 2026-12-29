@@ -2,6 +2,8 @@
 
 直播回放常常一小时存一个文件，文件和文件之间还会少几十秒。每个文件照样分开认、分开存读数，拼回合的时候再看：
 后一个文件的开头是不是前一个没打完的那一局。是的话把那半局挪到前一个后面，不用重新认。
+
+有的主播打到一半会切去看别人的直播，那边的回合、等级、金币也会被读进来：放进 Tape 的时候先去掉。
 """
 
 from __future__ import annotations
@@ -13,16 +15,32 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any, Callable, Generator, Sequence
 
-from tft_helper.vod.game import at, game_over, levels, owned_augments, position, spans, split_rounds
+from tft_helper.vod.game import (
+    FAR_STAGE,
+    LONG_ENOUGH,
+    SHORTEST_ROUND,
+    STAGE_LAG,
+    Span,
+    at,
+    game_over,
+    levels,
+    owned_augments,
+    position,
+    spans,
+    split_rounds,
+    stages,
+)
 from tft_helper.vod.hud import Frame
 from tft_helper.vod.reader import Reading
+from tft_helper.vod.store import READINGS
 from tft_helper.vod.video import Video
 
-READINGS = ".readings.jsonl"
 RECORD = ".metatft.json"      # 一局一个文件的录像，旁边放着 MetaTFT 对这一局的记录（truth.py）
 SEAM = 1.0                    # 接的地方隔开几秒（真正少了多久不知道）
 MOST_MISSED = 4               # 换文件时最多少几个回合：再多就当成别的局
 SHORT = 16                    # 录像的名字多宽就不用缩了（一个汉字算两格）
+LONGEST_ROUND = 130.0         # 秒：一回合最长多久，是要选海克斯的那几回合
+BACK = 0.5                    # 秒：切回自己的画面以后，商店和金币比回合号先读到，早不了这么久
 
 
 def recorded(path: Path) -> str:
@@ -80,6 +98,62 @@ def _width(text: str) -> int:
     return sum(1 if c.isascii() else 2 for c in text)
 
 
+def _step(line: Sequence[Span], span: Span) -> int | None:
+    """span 接在 line 这一串回合后面的话，往前走了几回合；接不上是 None。
+
+    走了几回合和过了多久要对得上。往回退一两个回合的是认错了，或者在回放刚才那一段，也算接得上。"""
+    top = max(line, key=lambda s: (position(s.value), s.t0))
+    step, passed = position(span.value) - position(top.value), span.t0 - top.t0
+    if step < 0:
+        return step if step >= -FAR_STAGE and position(span.value) > 4 else None
+    return step if (step - 1) * SHORTEST_ROUND <= passed <= (step + 1) * LONGEST_ROUND else None
+
+
+def visits(readings: Sequence[Reading], end: float) -> list[tuple[float, float]]:
+    """打到一半切去看别人直播的是哪几段。
+
+    把回合号一段一段接成几串：接得上哪一串就放进哪一串，都接不上的另起一串。两串交叉着的，是在两边来回切，看得久的那串是自己的。
+    一局打完再开一局的，两串一前一后不交叉；剪过的录像回合一下跳得老远，可是不会再回来。
+    自己已经打完的那一串，留在里面接着看的还算它，走开以后再见到的就不是它了。"""
+    over = [r.t for r in readings if r.kind == "result" or (r.kind == "health" and r.value[0] <= 0)]
+    found = stages(readings, end)
+    lines: list[list[Span]] = []
+    home: dict[int, int] = {}                 # 第几段 → 放进了哪一串。一闪而过、接不上刚才那一串的是认错了，哪一串都不放
+    for k, span in enumerate(found):
+        sure = span.seconds >= LONG_ENOUGH
+        steps = [(step < 0, abs(step), -i) for i, line in enumerate(lines) if (step := _step(line, span)) is not None
+                 and (i == home.get(k - 1) or (sure and not any(s.t0 <= t < s.t1 for s in line for t in over)))]
+        if steps:
+            home[k] = -min(steps)[2]
+        elif sure:
+            home[k] = len(lines)
+            lines.append([])
+        if k in home:
+            lines[home[k]].append(span)
+    long = [sum(s.seconds for s in line) for line in lines]
+    away = [k in home and any(long[i] > long[home[k]] and line[0].t0 < span.t0 < line[-1].t0 for i, line in enumerate(lines))
+            for k, span in enumerate(found)]
+    out: list[tuple[float, float]] = []
+    for k, span in enumerate(found):
+        after = next((j for j in range(k + 1, len(found)) if j in home), k)
+        if away[k] or (k not in home and (away[after] or (out and out[-1][1] == span.t0))):       # 哪一串都没放的，跟着旁边的走
+            out[-1:] = [(out[-1][0], span.t1)] if out and out[-1][1] == span.t0 else [*out[-1:], (span.t0, span.t1)]
+    return out
+
+
+def only_mine(readings: Sequence[Reading], end: float) -> list[Reading]:
+    """去掉切去看别人直播的那几段，当成那会儿看不见自己的画面。"""
+    out = sorted(readings, key=lambda r: r.t)
+    for t0, t1 in visits(out, end):
+        t0, t1 = t0 - STAGE_LAG, t1 - BACK
+        now = {r.kind: r.value for r in out if r.kind in ("bar", "choice") and r.t < t1}         # 切回来的时候是开着还是关着
+        gone = {r.kind for r in out if t0 <= r.t < t1}
+        out = [*(r for r in out if r.t < t0), Reading(t0, "bar", False),
+               *(Reading(t1, kind, value) for kind, value in now.items() if kind in gone or kind == "bar"),
+               *(r for r in out if r.t >= t1)]
+    return out
+
+
 @dataclass
 class Tape:
     path: Path
@@ -91,6 +165,7 @@ class Tape:
 
     def __post_init__(self) -> None:
         self.name = self.name or stem_of(self.path)
+        self.readings = only_mine(self.readings, float(self.meta.get("end", 0.0)))
 
     @property
     def end(self) -> float:
