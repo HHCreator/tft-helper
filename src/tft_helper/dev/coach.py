@@ -73,9 +73,9 @@ class Cue(NamedTuple):
 
 
 class Coach:
-    def __init__(self, planner: Planner, table: TraitTable | None = None, *, margin: float = MARGIN, stay: float = STAY, grow: float = GROW, kept: int = KEPT) -> None:
+    def __init__(self, planner: Planner, *, margin: float = MARGIN, stay: float = STAY, grow: float = GROW, kept: int = KEPT) -> None:
         self.planner = planner
-        self.table = table or TraitTable.from_snapshot(planner.snap)
+        self.table = TraitTable.from_snapshot(planner.snap, quick=True)
         self.margin, self.stay, self.grow, self.kept = margin, stay, grow, kept
         self.readings: list[Reading] = []
         self._began: float | None = None         # 这一局从第几秒开始的
@@ -94,7 +94,7 @@ class Coach:
 
     def renew(self, planner: Planner) -> None:
         """数据更新了（每小时一次）：这一局接着看，只换数据。"""
-        self.planner, self.table = planner, TraitTable.from_snapshot(planner.snap)
+        self.planner, self.table = planner, TraitTable.from_snapshot(planner.snap, quick=True)
         comps = {c.id: c for c in planner.comps}
         self._pick = comps.get(self._pick.id) if self._pick else None
         self._listed = tuple(comps[c.id] for c in self._listed if c.id in comps)

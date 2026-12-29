@@ -110,7 +110,7 @@ class Journal:
     def _finish(self, t: float, planner: Planner) -> None:
         """打完了：最后走的是哪条，那几个回合列没列中。"""
         snap = planner.snap
-        games = build(self.readings, snap, TraitTable.from_snapshot(snap), t + SETTLED_S)
+        games = build(self.readings, snap, TraitTable.from_snapshot(snap, quick=True), t + SETTLED_S)
         if not games:
             return
         ident, hits, on, _ = final_comp(games[-1], snap)

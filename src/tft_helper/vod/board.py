@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -31,6 +32,9 @@ from tft_helper.data.snapshot import Snapshot
 
 MAX_SOLUTIONS = 600
 MAX_STEPS = 60_000
+# 正在打的时候（TraitTable.quick），每看一眼都要把前面的回合重算一遍，不能慢：羁绊栏的数字一个都没读出来时什么组合都对得上，
+# 算十几秒也算不出名堂。所以一份羁绊栏最多看这么多次英雄（零点几秒），留这么多种组合，算过的记着
+QUICK_LOOKS, QUICK_OPTIONS, QUICK_KEPT = 300_000, 1500, 400
 STARS = 3
 MAX_ON_BOARD = 12          # 最高一档比这还多的羁绊，数的肯定不是人（K/DA 最高 21）
 MAX_HIDDEN = 8             # 羁绊栏 9 行以外最多还有几个：现在的阵容里最多 4 个，过渡的棋盘杂一点
@@ -126,10 +130,12 @@ class TraitTable:
     starred: set[str] = field(default_factory=set)                    # 数星级总和的羁绊
     first: dict[str, int] = field(default_factory=dict)               # 第一档要几个人
     twins: dict[str, tuple[str, ...]] = field(default_factory=dict)   # 同名但羁绊不同的英雄（两个阿卡丽）
+    quick: bool = False                                               # 正在打的时候用：算得快，见 QUICK_LOOKS
+    known: dict[tuple, list["Candidate"]] = field(default_factory=dict, compare=False, repr=False)      # 算过的（quick 时才记）
 
     @classmethod
-    def from_snapshot(cls, snap: Snapshot) -> "TraitTable":
-        table = cls()
+    def from_snapshot(cls, snap: Snapshot, quick: bool = False) -> "TraitTable":
+        table = cls(quick=quick)
         by_name: dict[str, list[str]] = {}
         for unit in snap.champions():
             table.units[unit.id] = frozenset(unit.traits)
@@ -207,10 +213,11 @@ def _needs(panel: TraitPanel, table: TraitTable, emblems: Counter[str], misread:
 
 
 def _search(need: _Need, table: TraitTable, size: int, owned: Collection[str], strangers: int,
-            sure: Collection[str] = ()) -> list[frozenset[str]]:
-    """所有对得上的组合，没见他买过的英雄最多 strangers 个，sure 里的一定在。
+            sure: Collection[str], left_to_look: list[float]) -> list[frozenset[str]]:
+    """所有对得上的组合，没见他买过的英雄最多 strangers 个，sure 里的一定在。left_to_look[0] 是还能看几次英雄，看完就不找了。
     每一步挑“还缺人、可选的英雄最少”的羁绊，轮流试它的每个英雄，买过的先试。"""
     low, high = dict(need.low), dict(need.high)
+    left_to_look[0] -= len(table.units)
     fits = [u for u, traits in table.units.items()
             if u not in sure and sum(t not in high and t not in table.loose for t in traits) <= need.hidden
             and all(high.get(t, 1) > 0 for t in traits)]
@@ -254,7 +261,8 @@ def _search(need: _Need, table: TraitTable, size: int, owned: Collection[str], s
     def walk(pool: list[str]) -> None:
         nonlocal steps
         steps += 1
-        if len(found) >= MAX_SOLUTIONS or steps > MAX_STEPS:
+        left_to_look[0] -= len(pool)
+        if len(found) >= MAX_SOLUTIONS or steps > MAX_STEPS or left_to_look[0] < 0:
             return
         open_traits = [t for t, v in low.items() if v > 0]
         if not open_traits:
@@ -301,24 +309,38 @@ def candidates(
     """一份羁绊栏对得上的所有组合。owned 是买过的和以前在场的英雄；从最合理的假设开始，说得通就不再放宽。
 
     sure 是看到头像、一定在场的，spare 是除了它们最多还有几个。它们和羁绊栏说不通时，试试假设其中一行读错了；还是不行就当没看到。"""
-    owned = {same for unit in (*owned, *sure) for same in table.same_name(unit)}
-    emblems = tuple(emblems)
+    emblems, sure = tuple(emblems), tuple(sure)
+    if not table.quick:
+        return _explain(panel, table, size, owned, emblems, weight, sure, spare, math.inf)
+    key = panel, size, frozenset(owned), emblems, sure, spare
+    if key not in table.known:
+        if len(table.known) >= QUICK_KEPT:
+            table.known.clear()
+        table.known[key] = _explain(panel, table, size, owned, emblems, 1.0, sure, spare, QUICK_LOOKS)[:QUICK_OPTIONS]
+    return [replace(c, weight=c.weight * weight) for c in table.known[key]]
+
+
+def _explain(panel: TraitPanel, table: TraitTable, size: int, owned: Collection[str], emblems: tuple[str, ...], weight: float,
+             sure: tuple[str, ...], spare: int | None, looks: float) -> list[Candidate]:
+    """candidates() 真正算的那一段。looks 是最多看几次英雄。"""
+    owned, left = {same for unit in (*owned, *sure) for same in table.same_name(unit)}, [looks]
     if sure:
         rows = [t for t in dict.fromkeys(table.alias.get(r.trait, r.trait) for r in panel.rows) if t not in table.loose]
         twins = [frozenset(seen) for seen in product(*(table.same_name(u) for u in dict.fromkeys(sure)))]    # 同名的头像一样
-        found = [(c, seen) for seen in twins for c in _candidates(panel, table, size, owned, emblems, weight, seen, spare=spare)]
+        found = [(c, seen) for seen in twins for c in _candidates(panel, table, size, owned, emblems, weight, left, seen, spare=spare)]
         fine = [c for c, seen in found if spare is None or len(c.units - seen) <= spare]
         found = [c for c, _ in found]
         if not any(len(c.emblems) <= len(emblems) for c in fine):        # 要假设戴着没见过的纹章，不如也看看是不是读错了
-            found += [c for t in rows for seen in twins for c in _candidates(panel, table, size, owned, emblems, weight, seen, t)]
+            found += [c for t in rows for seen in twins for c in _candidates(panel, table, size, owned, emblems, weight, left, seen, t)]
         if found:
             return found
-    return _candidates(panel, table, size, owned, emblems, weight)
+        left = [looks]
+    return _candidates(panel, table, size, owned, emblems, weight, left)
 
 
-def _candidates(panel: TraitPanel, table: TraitTable, size: int, owned: Collection[str], emblems: Iterable[str], weight: float,
+def _candidates(panel: TraitPanel, table: TraitTable, size: int, owned: Collection[str], emblems: Iterable[str], weight: float, left: list[float],
                 sure: frozenset[str] = frozenset(), misread: str = "", spare: int | None = None) -> list[Candidate]:
-    """misread：假设这个羁绊的数字读错了；这时不再另外假设没见过的纹章。"""
+    """misread：假设这个羁绊的数字读错了；这时不再另外假设没见过的纹章。left[0] 是还能看几次英雄。"""
     known = Counter(table.alias.get(t, t) for t in emblems)
     traits = [t for t in dict.fromkeys(table.alias.get(r.trait, r.trait) for r in panel.rows)
               if t not in table.loose and t not in table.starred and sum(t in x for x in table.units.values()) > 1]
@@ -326,11 +348,11 @@ def _candidates(panel: TraitPanel, table: TraitTable, size: int, owned: Collecti
     found: dict[tuple[frozenset[str], tuple[str, ...]], Candidate] = {}
 
     def attempt(extra: Counter[str], strangers: int) -> None:
-        need = _needs(panel, table, extra, misread)
+        need = _needs(panel, table, extra, misread) if left[0] > 0 else None
         if need is None:
             return
         used = tuple(sorted(extra.elements()))
-        for units in _search(need, table, size + 1, owned, strangers, sure):
+        for units in _search(need, table, size + 1, owned, strangers, sure, left):
             unread = panel.covered and any(t not in need.high and t not in table.loose for u in units for t in table.units[u])
             found.setdefault((units, used), Candidate(units, used, weight * (UNREAD if unread else 1.0), agrees=not misread))
 

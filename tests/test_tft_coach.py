@@ -100,6 +100,15 @@ def test_parts_on_champions_are_not_on_the_bench(zh, table):  # noqa: F811
     assert list(after.bench) == bench("ChainVest") and after.hand.parts == before.hand.parts
 
 
+def test_parts_just_used_are_not_on_the_bench(zh, table):  # noqa: F811
+    """开着四选一的面板时，没把握的那格看不够久，整个装备栏要等面板关了才重新算数；刚用掉的不能等到那时候才去掉。"""
+    unsure, start = f"?{item('ChainVest')}", Log(zh, table)(0, bar=True, stage="3-1", level=5).board(3, "Olaf Taric")
+    log = start(5, items=[unsure, *bench("BFSword SparringGloves")])(20, bar=False, choice={"kind": "item", "cards": ["DA_InfinityEdge"]})
+    log(21, items=["", *bench("BFSword SparringGloves")])(22, items=[unsure, *bench("BFSword SparringGloves")])(24, items=[unsure, *bench("SparringGloves")])
+    seen = lambda t: Counter(now(log.rows, zh, table, t).bench)  # noqa: E731
+    assert seen(23) == Counter(bench("ChainVest BFSword SparringGloves")) and seen(25) == Counter(bench("ChainVest SparringGloves"))
+
+
 def test_only_the_game_being_played(zh, table):  # noqa: F811
     first, end = played(zh, table)
     again = Log(zh, table)(end + 60, bar=True, stage="1-2", level=2, gold=3)(end + 100, stage="1-3")(end + 140, stage="1-4")(end + 180, stage="2-1")

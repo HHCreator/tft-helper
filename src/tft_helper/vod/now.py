@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
 
@@ -111,7 +112,9 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
     rounds = tuple(game.rounds[:-1])
     met = {u: k for u, k in first_seen(game).items() if u in snap.units and snap.units[u].unlockable}
     fresh = tuple(u for u, k in met.items() if k >= len(rounds) - 2) if whole else ()
-    bench = next((span.value for span in reversed(benches(settled, until))), ())
+    # 有格子看不清时（正开着四选一的面板），benches() 要等看清楚了才把用掉的去掉，这时叫人合就晚了：最后那一眼里还有的才算
+    glance = Counter(i.removeprefix(UNSURE) for i in last.get("items", ()))
+    bench = tuple((Counter(next((span.value for span in reversed(benches(settled, until))), ())) & glance).elements())
     out = Now(current.value, current.t0, hand, held[-1], rounds, tuple(game.picks), last, beats_of(game)[-2].streak, bench, whole, unlocked=frozenset(met), opened=fresh)
     return replace(out, hand=replace(hand, now=stage_key(current.value), on=frozenset(out.board), sealed=hand.sealed if whole else frozenset()))
 
