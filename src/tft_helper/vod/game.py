@@ -363,14 +363,36 @@ def top_two(left: int, rank: int | None) -> int | None:
     return None if rank not in (1, 2) else 2 if left <= 0 else 1
 
 
-def stages(readings: Iterable[Reading], end: float) -> list[Span]:
-    """回合号的时间线，去掉认错的那一眼：只待了几秒又退回来，退到的接得上更早的那个。鼠标挡住一半，“1-2”会读成“1-3”。
+def _glance(value: str) -> float:
+    """比这么多秒还短的，才会是认错的那一眼。第一阶段还没什么可回放的，退回来的都是认错了，所以待得久一点也算。"""
+    return SHORTEST_ROUND if position(value) <= 4 else LONG_ENOUGH
 
-    第一阶段还没什么可回放的，退回来的都是认错了，所以待得久一点也算。"""
+
+def _switch_once(found: list[Span]) -> list[Span]:
+    """两个回合号来回闪的（“1-2”“1-3”“1-2”“1-3”），其实只换过一次：从哪儿换认错的秒数最少，就算从哪儿换的。"""
+    out, i = list(found), 0
+    while i < len(out):
+        run = out[i:i + 1]
+        for span in out[i + 1:]:
+            if span.value != run[-2].value if len(run) > 1 else position(span.value) < position(run[0].value):
+                break
+            run.append(span)
+        wrong = {k: [*run[1:k:2], *run[k + k % 2::2]] for k in range(1, len(run) + 1)}          # 从第 k 段换的话，认错的是哪几段
+        k = min(wrong, key=lambda k: sum(s.seconds for s in wrong[k]))
+        if len(run) > 2 and all(s.seconds < _glance(run[1].value) for s in wrong[k]):
+            out[i:i + len(run)] = [Span(part[0].t0, part[-1].t1, value) for part, value in ((run[:k], run[0].value), (run[k:], run[1].value)) if part]
+            i += k < len(run)      # 换成的那个，后面还可能和再下一个来回闪
+        else:
+            i += 1
+    return out
+
+
+def stages(readings: Iterable[Reading], end: float) -> list[Span]:
+    """回合号的时间线，去掉认错的那一眼。鼠标挡住一半，“1-2”会读成“1-3”：要么来回闪，要么只待了几秒又退回来，退到的接得上更早的那个。"""
     out: list[Span] = []
-    for span in spans(readings, "stage", end):
-        short = SHORTEST_ROUND if out and position(out[-1].value) <= 4 else LONG_ENOUGH
-        if len(out) > 1 and out[-1].seconds < short and position(out[-2].value) <= position(span.value) < position(out[-1].value):
+    for span in _switch_once(spans(readings, "stage", end)):
+        if (len(out) > 1 and out[-1].seconds < _glance(out[-1].value)
+                and position(out[-2].value) <= position(span.value) < position(out[-1].value)):
             wrong = out.pop()
             out[-1] = Span(out[-1].t0, wrong.t1, out[-1].value)
         if out and out[-1].value == span.value:

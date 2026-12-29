@@ -110,10 +110,25 @@ def test_a_round_number_half_covered_for_a_moment():
             log(t, stage=stage)
         (timeline,) = split_rounds(log.rows, 150)
         assert [(s.value, s.t0) for s in timeline] == list(zip((seen[0], *seen[2:]), (0, 37, 70, 110)))
+
+
+@pytest.mark.parametrize("seen, real", [
     # 来回闪了好几次、一次有七秒的
-    log = Log()(0, stage="1-1")(30, stage="1-2")(50, stage="1-3")(57, stage="1-2")(63, stage="1-3")(66, stage="1-2")(73, stage="1-3")(110, stage="1-4")
+    ("0 1-1, 30 1-2, 50 1-3, 57 1-2, 63 1-3, 66 1-2, 73 1-3, 110 1-4", "0 1-1, 30 1-2, 73 1-3, 110 1-4"),
+    # 真换过去才七秒，闪了一下上一回合：从真换过去的时候算起
+    ("0 1-2, 44 1-3, 64 1-4, 71 1-3, 73 1-4, 110 2-1", "0 1-2, 44 1-3, 64 1-4, 110 2-1"),
+    # 刚换过去的那一回合，后面又和再下一回合来回闪
+    ("0 1-1, 30 1-2, 33 1-1, 40 1-2, 70 1-3, 75 1-2, 95 1-3, 120 1-4", "0 1-1, 40 1-2, 95 1-3, 120 1-4"),
+    # 第二阶段起退回去待得久的可能是在回放，不当成认错了
+    ("0 2-1, 30 2-2, 60 2-3, 70 2-2, 80 2-3, 120 2-5", "0 2-1, 30 2-2, 60 2-3, 120 2-5"),
+])
+def test_round_numbers_going_back_and_forth(seen, real):
+    """两个回合号来回闪，其实只换过一次：从哪儿换认错的秒数最少，就从哪儿换。"""
+    log = Log()
+    for t, stage in map(str.split, seen.split(", ")):
+        log(float(t), stage=stage)
     (timeline,) = split_rounds(log.rows, 150)
-    assert [(s.value, s.t0) for s in timeline] == [("1-1", 0), ("1-2", 30), ("1-3", 73), ("1-4", 110)]
+    assert ", ".join(f"{s.t0:g} {s.value}" for s in timeline) == real
 
 
 def test_missing_rounds_are_accepted_when_they_last(zh):
