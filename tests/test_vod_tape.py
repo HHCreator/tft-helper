@@ -169,6 +169,16 @@ def test_two_rounds_going_on_at_the_same_time():
     assert T.visits(rows, 400.0) == [(137, 156), (171, 204)]
 
 
+def test_staying_to_watch_after_going_out():
+    """自己出局以后留在里面看别人打完，再开下一局：看的那几回合还是这一局的，不是切去看别人的直播。"""
+    stages = [*((60 * k, stage) for k, stage in enumerate(("1-1", "1-2", "1-3", "1-4", "2-1", "2-2", "2-3"))),
+              (420, "2-5"), (480, "2-6"), (540, "2-7"), (640, "1-1"), (700, "1-2"), (740, "1-3"), (800, "3-3"), (820, "1-4"), (880, "2-1")]
+    rows = [Reading(float(t), "stage", stage) for t, stage in stages]
+    out = [Reading(t, "health", [0, 8]) for t in (415.0, 450.0, 500.0, 560.0)]
+    rows = sorted([*rows, *out], key=lambda r: r.t)
+    assert T.visits(rows, 1000.0) == [(800, 820)]                # 下一局里又切回去看了一眼的，才是
+
+
 def test_nothing_is_dropped_when_nobody_else_was_watched(whole):
     """打完一局接着打下一局、回合号认错了一会儿、录像剪掉了一段：都不是在看别人。"""
     rows, end = whole

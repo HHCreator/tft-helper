@@ -32,6 +32,7 @@ QUIET = 60.0                  # 秒：自己的商店不见了、这么久没再
 AFTERMATH = 15.0              # 秒：打完以后玩家列表还看得到这么久（真实录像里十几秒后离开对局）
 FAR_STAGE = 3                 # 一下跳过这么多回合以上时，要停留 LONG_ENOUGH 秒才信
 LONG_ENOUGH = 6.0
+SHORTEST_ROUND = 20.0         # 秒：一回合再快也要这么久
 REFRESH_BEFORE, REFRESH_AFTER = 3.0, 4.0   # 回合开始前后这么多秒里换的那一次商店是自动刷新，不是搜牌
 PAID_AFTER = 2.5              # 回合开始后这么多秒里金币变多是发钱，再往后是卖牌
 SETTLE = 0.5                  # 秒：从选海克斯、选秀回来，界面出全要这么久。这时金币变了是走开时变的
@@ -362,15 +363,28 @@ def top_two(left: int, rank: int | None) -> int | None:
     return None if rank not in (1, 2) else 2 if left <= 0 else 1
 
 
+def stages(readings: Iterable[Reading], end: float) -> list[Span]:
+    """回合号的时间线，去掉认错的那一眼：只待了几秒又退回来，退到的接得上更早的那个。鼠标挡住一半，“1-2”会读成“1-3”。
+
+    第一阶段还没什么可回放的，退回来的都是认错了，所以待得久一点也算。"""
+    out: list[Span] = []
+    for span in spans(readings, "stage", end):
+        short = SHORTEST_ROUND if out and position(out[-1].value) <= 4 else LONG_ENOUGH
+        if len(out) > 1 and out[-1].seconds < short and position(out[-2].value) <= position(span.value) < position(out[-1].value):
+            wrong = out.pop()
+            out[-1] = Span(out[-1].t0, wrong.t1, out[-1].value)
+        if out and out[-1].value == span.value:
+            out[-1] = Span(out[-1].t0, span.t1, span.value)
+        else:
+            out.append(span)
+    return out
+
+
 def split_rounds(readings: Sequence[Reading], end: float) -> list[list[Span]]:
     """每局的回合时间线。回合号变小就是新的一局。"""
     games: list[list[Span]] = []
-    for span in spans(readings, "stage", end):
+    for span in stages(readings, end):
         current = games[-1] if games else None
-        if (current and len(current) > 1 and current[-1].seconds < LONG_ENOUGH
-                and position(current[-2].value) <= position(span.value) < position(current[-1].value)):
-            wrong = current.pop()      # 只待了几秒又退回来：鼠标挡住一半，“1-2”读成了“1-3”
-            current[-1] = Span(current[-1].t0, wrong.t1, current[-1].value)
         if current:
             step = position(span.value) - position(current[-1].value)
             if step == 0:

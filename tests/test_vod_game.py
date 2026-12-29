@@ -104,12 +104,16 @@ def test_a_new_game_starts_when_the_round_number_starts_over():
 
 def test_a_round_number_half_covered_for_a_moment():
     """鼠标挡住一半，“1-2”读成了“1-3”，几秒以后又读对了：不是开了新的一局，中间那回合也还在。"""
-    for stages in (("1-1", "1-3", "1-2", "1-3", "1-4"), ("2-1", "2-4", "2-2", "2-3", "2-4")):
+    for seen in (("1-1", "1-3", "1-2", "1-3", "1-4"), ("2-1", "2-4", "2-2", "2-3", "2-4")):
         log = Log()
-        for t, stage in zip((0, 32, 37, 70, 110), stages):
+        for t, stage in zip((0, 32, 37, 70, 110), seen):
             log(t, stage=stage)
         (timeline,) = split_rounds(log.rows, 150)
-        assert [(s.value, s.t0) for s in timeline] == list(zip((stages[0], *stages[2:]), (0, 37, 70, 110)))
+        assert [(s.value, s.t0) for s in timeline] == list(zip((seen[0], *seen[2:]), (0, 37, 70, 110)))
+    # 来回闪了好几次、一次有七秒的
+    log = Log()(0, stage="1-1")(30, stage="1-2")(50, stage="1-3")(57, stage="1-2")(63, stage="1-3")(66, stage="1-2")(73, stage="1-3")(110, stage="1-4")
+    (timeline,) = split_rounds(log.rows, 150)
+    assert [(s.value, s.t0) for s in timeline] == [("1-1", 0), ("1-2", 30), ("1-3", 73), ("1-4", 110)]
 
 
 def test_missing_rounds_are_accepted_when_they_last(zh):

@@ -18,6 +18,7 @@ from typing import Any, Callable, Generator, Sequence
 from tft_helper.vod.game import (
     FAR_STAGE,
     LONG_ENOUGH,
+    SHORTEST_ROUND,
     STAGE_LAG,
     Span,
     at,
@@ -27,6 +28,7 @@ from tft_helper.vod.game import (
     position,
     spans,
     split_rounds,
+    stages,
 )
 from tft_helper.vod.hud import Frame
 from tft_helper.vod.reader import Reading
@@ -37,7 +39,7 @@ RECORD = ".metatft.json"      # 一局一个文件的录像，旁边放着 MetaT
 SEAM = 1.0                    # 接的地方隔开几秒（真正少了多久不知道）
 MOST_MISSED = 4               # 换文件时最多少几个回合：再多就当成别的局
 SHORT = 16                    # 录像的名字多宽就不用缩了（一个汉字算两格）
-ROUND_LEAST, ROUND_MOST = 20.0, 130.0      # 秒：一回合最短、最长多久。最长的是要选海克斯的那几回合
+LONGEST_ROUND = 130.0         # 秒：一回合最长多久，是要选海克斯的那几回合
 BACK = 0.5                    # 秒：切回自己的画面以后，商店和金币比回合号先读到，早不了这么久
 
 
@@ -104,23 +106,23 @@ def _step(line: Sequence[Span], span: Span) -> int | None:
     step, passed = position(span.value) - position(top.value), span.t0 - top.t0
     if step < 0:
         return step if step >= -FAR_STAGE and position(span.value) > 4 else None
-    return step if (step - 1) * ROUND_LEAST <= passed <= (step + 1) * ROUND_MOST else None
+    return step if (step - 1) * SHORTEST_ROUND <= passed <= (step + 1) * LONGEST_ROUND else None
 
 
 def visits(readings: Sequence[Reading], end: float) -> list[tuple[float, float]]:
     """打到一半切去看别人直播的是哪几段。
 
     把回合号一段一段接成几串：接得上哪一串就放进哪一串，都接不上的另起一串。两串交叉着的，是在两边来回切，看得久的那串是自己的。
-    一局打完再开一局的，两串一前一后不交叉；剪过的录像回合一下跳得老远，可是不会再回来。"""
+    一局打完再开一局的，两串一前一后不交叉；剪过的录像回合一下跳得老远，可是不会再回来。
+    自己已经打完的那一串，留在里面接着看的还算它，走开以后再见到的就不是它了。"""
     over = [r.t for r in readings if r.kind == "result" or (r.kind == "health" and r.value[0] <= 0)]
-    found = spans(readings, "stage", end)
+    found = stages(readings, end)
     lines: list[list[Span]] = []
     home: dict[int, int] = {}                 # 第几段 → 放进了哪一串。一闪而过、接不上刚才那一串的是认错了，哪一串都不放
     for k, span in enumerate(found):
         sure = span.seconds >= LONG_ENOUGH
-        steps = [(step < 0, abs(step), -i) for i, line in enumerate(lines)
-                 if (sure or i == home.get(k - 1)) and (step := _step(line, span)) is not None
-                 and not any(s.t0 <= t < s.t1 for s in line for t in over)]
+        steps = [(step < 0, abs(step), -i) for i, line in enumerate(lines) if (step := _step(line, span)) is not None
+                 and (i == home.get(k - 1) or (sure and not any(s.t0 <= t < s.t1 for s in line for t in over)))]
         if steps:
             home[k] = -min(steps)[2]
         elif sure:
