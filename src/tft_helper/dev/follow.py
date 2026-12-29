@@ -21,7 +21,7 @@ from typing import Collection, Iterable, Mapping, Sequence
 
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, round_text
+from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, Route, round_text
 
 FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了")
 SHOWN = 3                     # 列几条路
@@ -177,13 +177,13 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None, st
         elif fits:
             doubted.append((total(line.scores), fits[0][-1]))
     listed.sort(key=lambda x: (-x[1], x[2].avg))
-    led = next((x for x in listed if x[0]), None)
+    held_on = {x[2].id: x[1] + next((more for c, more in stay if same_line(c, x[2])), 0.0) for x in listed}
+    led = max((x for x in listed if x[0]), key=lambda x: held_on[x[2].id], default=None)       # 几条都被指着的，也要高出那么多才换
     if led is not None:
         listed.remove(led)
         listed.insert(0, led)
     if stay:
-        held_on = [x[1] + next((more for c, more in stay if same_line(c, x[2])), 0.0) for x in listed]
-        kept = sorted(range(len(listed)), key=lambda k: (listed[k] is not led, -held_on[k], k))[:SHOWN]
+        kept = sorted(range(len(listed)), key=lambda k: (listed[k] is not led, -held_on[listed[k][2].id], k))[:SHOWN]
         listed = [listed[k] for k in sorted(kept)]
     routes = []
     for _, score, comp, clues in listed[:SHOWN]:
@@ -191,10 +191,15 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None, st
         route = planner.route(comp, hand, items, planner.fit(comp, items), ready=hand.now >= OPEN[planner.level(comp)][0])
         # 手里几张不算进预计名次：大搜以前本来就没几张
         routes.append(replace(route, place=route.place - route.cards, cards=0.0, score=score, clues=clues))
-    near = [r for r in routes if led is None and r.score >= routes[0].score - CLOSE] or routes[:1]
-    pick = min(near, key=lambda r: r.place, default=None)
+    pick = (best(routes) if led is None else routes[0]) if routes else None
     least = min((r.score for r in routes), default=-math.inf)
     return Advice(tuple(routes), pick, tuple(c for score, c in doubted if score >= least))
+
+
+def best(routes: Sequence[Route]) -> Route:
+    """分数最高的，和差不多高的几条里，预计名次最好的那条。"""
+    top = max(r.score for r in routes)
+    return min((r for r in routes if r.score >= top - CLOSE), key=lambda r: r.place)
 
 
 def headline(advice: Advice) -> str:

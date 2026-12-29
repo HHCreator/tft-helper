@@ -3,7 +3,8 @@
 读数一条条喂进来（feed），要看的时候 look(t)：手里有什么照现在为止的读数算（vod/now.py），三条路照选路的算法排（follow.py），
 该提醒什么照 tips.py 的规矩。它们都不记得上一次的样子，这里只管“和上一次比”：
 
-- 首选不能喊来喊去：新的那条要比原来的高出 MARGIN 分才换，刚拿到指路的纹章、原来那条已经来不及了的例外；
+- 首选不能喊来喊去：新的那条要比原来的高出 MARGIN 分才换，这一局每换过一次再多要 GROW 分；一回合最多换一次。
+  刚拿到指路的纹章、原来那条已经来不及了的例外；
 - 只在新的一回合、来了四费五费、凑出两星、拿到指路的纹章时看要不要换。买了便宜牌、掉了散件、选完海克斯不看；
   场上换了谁，等这回合打完再看：搜牌的时候场上换来换去，还没定；
 - 已经列着的路，别的要高出 STAY 分才顶得掉；
@@ -21,7 +22,7 @@ from typing import Collection, NamedTuple
 
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.follow import OPEN, Line, follow, going_on, held, in_time, lines, points, same_line, telling
+from tft_helper.dev.follow import OPEN, Line, best, follow, going_on, held, in_time, lines, points, same_line, telling
 from tft_helper.dev.routes import Advice, Hand, Planner, Round, Route, round_text
 from tft_helper.dev.tips import DEAR, Scene, Tip, Weighing, closed, tips, weighing
 from tft_helper.vod.board import TraitTable
@@ -29,9 +30,9 @@ from tft_helper.vod.game import star_guess
 from tft_helper.vod.now import KEPT, Now, now, this_game
 from tft_helper.vod.reader import Reading
 
-MARGIN = 1.0                  # 换首选：别的路要比原来的首选高出这么多分
-GROW = 0.0                    # 这一局每换过一次首选，再换就要多高出这么多分
-STAY = 0.3                    # 列着的三条：别的路要高出这么多分才换掉一条
+MARGIN = 1.5                  # 换首选：别的路要比原来的首选高出这么多分
+GROW = 0.5                    # 这一局每换过一次首选，再换就要多高出这么多分
+STAY = 1.0                    # 列着的三条：别的路要高出这么多分才换掉一条
 FROM = (2, 1)                 # 从这回合开始排路：第一阶段手里还没什么
 KEEP = 4000                   # 攒了这么多条读数，就把前面几局的扔掉
 
@@ -72,10 +73,11 @@ class Cue(NamedTuple):
 
 
 class Coach:
-    def __init__(self, planner: Planner, table: TraitTable | None = None, *, margin: float = MARGIN, stay: float = STAY, grow: float = GROW, kept: int = KEPT) -> None:
+    def __init__(self, planner: Planner, table: TraitTable | None = None, *, margin: float = MARGIN, stay: float = STAY, grow: float = GROW,
+                 kept: int = KEPT, loyal: bool = False) -> None:
         self.planner = planner
         self.table = table or TraitTable.from_snapshot(planner.snap)
-        self.margin, self.stay, self.grow, self.kept = margin, stay, grow, kept
+        self.margin, self.stay, self.grow, self.kept, self.loyal = margin, stay, grow, kept, loyal
         self.readings: list[Reading] = []
         self._began: float | None = None         # 这一局从第几秒开始的
         self._forget()
@@ -84,6 +86,7 @@ class Coach:
         """新的一局。"""
         self._pick: Comp | None = None
         self._switched = 0                       # 换过几次首选
+        self._switched_at: Round | None = None   # 上一次是哪回合换的
         self._listed: tuple[Comp, ...] = ()      # 上一次列着的
         self.going: set[str] = set()             # 过了最晚的回合时看到已经在走的阵容
         self._hand: Hand | None = None           # 首选上一次真排第一时手里有什么：和它比，才说得出别的路凭什么追上来
@@ -124,7 +127,7 @@ class Coach:
         if seen.found is None:
             return View(seen.now)
         hand, cue = seen.now.hand, _cue(self.planner.snap, seen.now.hand)
-        quiet, self.cue = cue == self.cue, cue                   # quiet：没发生值得换路的事
+        quiet, self.cue = cue == self.cue or hand.now == self._switched_at, cue      # quiet：没发生值得换路的事，或者这回合已经换过了
         hold = math.inf if quiet else self._more
         stay = [(c, hold if self._pick and same_line(c, self._pick) else self.stay) for c in self._listed]
         self.going |= {c.id for c in self.planner.comps if hand.now > OPEN[self.planner.level(c)][1] and going_on(self.planner, hand, c)}
@@ -146,15 +149,16 @@ class Coach:
         new, old = advice.pick, next((r for r in advice.routes if self._pick and same_line(r.comp, self._pick)), None)
         if new is None:
             return old
-        first = new is old                       # 原来的首选现在也排第一
-        if old is not None and not first:
-            led = bool(hand.led & set(new.comp.name_ids)) and not self._hand_led(new)
-            if not led and (quiet or max(r.score for r in advice.routes) < old.score + self._more):
-                new = old
+        first = new is old if self.loyal else False          # 原来的首选现在也排第一
+        if old is not None and not first and not (hand.led & set(new.comp.name_ids) and not self._hand_led(new)):
+            top = best(advice.routes)            # 早就指着的那条不再提到最前，和别的一样看高出几分
+            first = top is old
+            new = old if quiet or top.score < old.score + self._more else top
         if self._pick is None or not same_line(new.comp, self._pick):
             self._why = because(self.planner, self._hand, hand, self._pick, new, self.going)
             self._since, first = round_text(hand.now), True
-            self._switched += self._pick is not None
+            if self._pick is not None:
+                self._switched, self._switched_at = self._switched + 1, hand.now
         if first:
             self._hand = hand
         self._pick = new.comp

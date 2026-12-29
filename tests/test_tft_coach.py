@@ -13,7 +13,7 @@ import pytest
 
 from test_vod_digest import played
 from test_vod_game import Log, bench
-from tft_fake import ASHE, DRAVEN, THRESH, details, planner, snap  # noqa: F401
+from tft_fake import ASHE, DRAVEN, QIYANA, THRESH, details, planner, snap  # noqa: F401
 from tft_helper.dev import tips as T
 from tft_helper.dev.coach import Coach, Seen, because
 from tft_helper.dev.follow import OPEN, follow, in_time, lines
@@ -60,15 +60,12 @@ def test_before_the_first_round_and_after_the_last(zh, table):  # noqa: F811
 
 
 def test_a_misread_health_does_not_end_the_game_being_played(zh, table):  # noqa: F811
-    """血量认成 0 以下：自己的购买框还在、正在选海克斯、一下掉了太多的，都不是打完了。看完整局时后面会看见购买框回来，现在还没有后面。"""
-    over = lambda log, *times: [now(log.rows, zh, table, t).over for t in times]  # noqa: E731
-    start = lambda hp=30: Log(zh, table)(0, stage="4-2", bar=True, level=7, health=[hp, 2]).shop(1, "Olaf Taric - - -", 10)  # noqa: E731
-    assert over(start()(20, health=[0, 2]), 21, 40) == [False, False]                                   # 购买框还在
-    assert over(start()(20, bar=False)(21, choice={"kind": "augment", "cards": ["DA_ClearMind"]})(23, health=[0, 2]), 24, 60) == [False, False]
-    assert over(start(82)(20, bar=False)(21, health=[-1, 2]), 24, 60) == [False, False]                 # 一下掉了八十多
-    dead = start()(20, bar=False)(21, health=[-3, 2])
-    assert over(dead, 22, 30) == [False, True] and over(dead(26, bar=True), 30) == [False]              # 过几秒才当真；购买框回来了，就是看错了
-    assert over(start()(20, bar=False)(21, result={"place": 5}), 21.5) == [True]                        # 写着第几名的马上就算
+    """选海克斯、选秀时血量常常认成 0 以下。看完整局时后面会看见购买框回来，现在还没有后面：写着第几名才算打完。"""
+    log = Log(zh, table)(0, stage="4-2", bar=True, level=7, health=[30, 2]).shop(1, "Olaf Taric - - -", 10)
+    log(20, bar=False)(21, choice={"kind": "augment", "cards": ["DA_ClearMind"]})(23, health=[-3, 2])
+    late = now(log.rows, zh, table, 50)
+    assert not late.over and late.health == 30
+    assert now(log(55, result={"place": 5}).rows, zh, table, 55.5).over
 
 
 def test_the_winner_is_seen_by_the_shop_being_gone(zh, table):  # noqa: F811
@@ -214,6 +211,42 @@ def test_every_switch_makes_the_next_one_harder(planner, turning):  # noqa: F811
     assert coach.look(420).pick.comp.id == THRESH and coach._more == 1.5
 
 
+def wearing(comp, at, **more) -> Hand:
+    """手里正好是这条路最后的那套人。"""
+    return Hand(copies=dict.fromkeys(comp.units, 1), on=frozenset(comp.units), now=at, **more)
+
+
+def test_one_switch_a_round_at_most(planner):  # noqa: F811
+    """搜牌的那一回合每来一张四费都会再看一眼：换过一次的，这回合不再换，下一回合再看。"""
+    one, two, three = (planner.snap.comp(i) for i in (DRAVEN, THRESH, QIYANA))
+    coach = Coach(planner, margin=0.0, grow=0.0)
+    picks = [coach.think(seen(planner, wearing(c, at))).pick.comp.id for c, at in ((one, (4, 1)), (two, (4, 2)), (three, (4, 2)), (three, (4, 3)))]
+    assert picks == [DRAVEN, THRESH, THRESH, QIYANA]
+
+
+def test_two_routes_pointed_at_do_not_take_turns(planner):  # noqa: F811
+    """两条路都被指着（同一个羁绊的两个主 C）：谁高一点就把谁提到最前，会来回跳。也要高出那么多分才换，原来的首选也一直列着。"""
+    one, two = (planner.snap.comp(i) for i in (DRAVEN, THRESH))
+    both = frozenset({one.units[0], two.units[0]})
+    assert all(both & set(c.name_ids) for c in (one, two))
+    assert follow(planner, wearing(two, (3, 5), led=both)).pick.comp.id == THRESH
+    assert follow(planner, wearing(two, (3, 5), led=both), stay=[(one, 99.0)]).routes[0].comp.id == DRAVEN
+    coach = Coach(planner, margin=99.0)
+    views = [coach.think(seen(planner, wearing(c, at, led=both))) for c, at in ((one, (3, 2)), (two, (3, 5)), (one, (3, 6)), (two, (4, 1)))]
+    assert [v.pick.comp.id for v in views] == [DRAVEN] * 4
+
+
+def test_the_route_pointed_at_wins_once(planner):  # noqa: F811
+    """刚拿到指路的纹章，马上换到它指的那条；以后别的路高出够多，还是会换走，不会又被它拉回来。loyal 是一直不换。"""
+    one, two = (planner.snap.comp(i) for i in (DRAVEN, THRESH))
+    led = frozenset({two.units[0]})
+    for loyal, last in ((False, DRAVEN), (True, THRESH)):
+        coach = Coach(planner, margin=1.0, grow=0.0, loyal=loyal)
+        hands = (wearing(one, (2, 5)), wearing(one, (2, 5), led=led), wearing(one, (2, 6), led=led), wearing(one, (2, 7), led=led))
+        picks = [coach.think(seen(planner, h)).pick.comp.id for h in hands]
+        assert picks == [DRAVEN, THRESH, last, last]
+
+
 def test_a_flash_of_a_wrong_round_is_not_a_new_game(planner, turning):  # noqa: F811
     """回合号闪了一下认错，又退回来：还是这一局，首选不重新挑。"""
     turning(413, stage="3-7")(414, stage="3-6")
@@ -310,6 +343,10 @@ def test_locked_heroes(planner, details):  # noqa: F811
     assert ("烬" in text) == (unit("Jhin") in classic) and ("梅尔" in text) == (unit("Mel") in classic)
     assert said(T.unlocking, scene(mine, "3-6", on="KSante", sealed=[info.id], routes=[THRESH], level=5)) == []       # 离 7 级还远
     assert said(T.unlocking, scene(mine, "3-6", on="KSante", routes=[THRESH], level=6)) == []                          # 已经解锁了
+    other = lambda **more: said(T.unlocking, scene(mine, "3-6", sealed=[info.id], routes=[DRAVEN, THRESH], level=6, **more))  # noqa: E731
+    enough = [mine.snap.short_name(u) for u in sorted(classic - {info.id})][:3]
+    assert other(on="Olaf") == []                                                                                      # 别的路要的，还差得远：不说
+    assert len(other(on="Olaf", copies={u.split("_")[1][:-2]: 1 for u in sorted(classic - {info.id})[:3]})) == 1, enough    # 手里的人够凑齐了
 
 
 def test_who_can_leave_after_an_unlock(planner, details):  # noqa: F811
@@ -408,29 +445,25 @@ def test_two_games_in_a_row_are_two_files(planner, zh, table, tmp_path):  # noqa
 
 
 def test_an_end_that_was_not_the_end(planner, zh, table, tmp_path):  # noqa: F811
-    """当成打完了，后来自己的购买框又回来了：还是这一局，接着记在同一个文件里，以前说过的都在。"""
+    """购买框一分多钟没出现，当成打完了，后来又回来了：还是这一局，接着记在同一个文件里，以前说过的都在。"""
     rows, end = played(zh, table)
     game = build(rows, zh, table, end)[0]
-    middle = next(r for r in game.rounds if r.stage == "3-2")
-    at = middle.t0 + 12
-    fake = [Reading(at - 1, "health", [40, 2]), Reading(at, "bar", False), Reading(at + 1, "health", [-2, 2]),
-            Reading(at + 9, "bar", True), Reading(at + 9.5, "health", [middle.health, 2])]
-    journal = Journal(tmp_path, today=lambda: datetime(2026, 12, 29, 20, 15))
-    broken = sorted([*rows, *fake], key=lambda r: r.t)
-    coach = Coach(planner)
-    early, coach = write(journal, planner, broken, at + 8, coach=coach)
-    assert early[0].startswith("第 2 名") and [s.stage for s in journal.said] == ["3-1", "3-2"]
-    before = list(journal.said)
-    late = ()
-    left = [r for r in broken if r.t > max(x.t for x in journal.readings)]
-    for t in range(int(at) + 8, int(end) + 5, 2):
-        while left and left[0].t <= t:
-            coach.feed(left[0])
-            journal.feed(left.pop(0))
-        late = journal.look(t, coach.look(t), planner)
-        if t == int(at) + 14:
-            assert late == ()
-    assert journal.said[:len(before)] == before and late[0].startswith("第 2 名，最后走的是 古典乐 锤石")
+    at = next(r for r in game.rounds if r.stage == "3-2").t0 + 12
+    rows = sorted([*(r for r in rows if r.t < at), Reading(at, "bar", False), Reading(at + 110, "bar", True),
+                   *(replace(r, t=r.t + 110) for r in rows if r.t >= at)], key=lambda r: r.t)
+    journal, coach = Journal(tmp_path, today=lambda: datetime(2026, 12, 29, 20, 15)), Coach(planner)
+    ended, before = [], []
+    for t in range(0, int(end) + 115, 2):
+        while rows and rows[0].t <= t:
+            coach.feed(rows[0])
+            journal.feed(rows.pop(0))
+        lines = journal.look(t, coach.look(t, quiet=at + 95 < t < at + 110), planner)
+        if lines:
+            ended.append(t)
+            before = before or list(journal.said)
+    gap = next(b for a, b in zip(ended, ended[1:]) if b > a + 2)
+    assert at + 95 < ended[0] < at + 110 < gap and [s.stage for s in before] == ["3-1", "3-2"]
+    assert journal.said[:2] == before and lines[0].startswith("第 2 名，最后走的是 古典乐 锤石")
     assert len(list(tmp_path.glob("*.readings.jsonl"))) == 1
 
 
@@ -463,7 +496,7 @@ def test_the_exam_counts_what_he_crafted_and_why_it_switched(planner, zh, table)
     log(80, stage="2-3").board(84, "Nasus KSante Galio Jhin").shop(85, "- - - - -", 10)
     log(120, stage="2-5").board(124, "Nasus KSante Galio Jhin")(160, stage="2-6")(200, stage="2-7")(240, stage="3-1")(300)
     game = build(log.rows, zh, table, 300)[0]
-    (paper,) = asif.play(game, stocks(game, zh), zh.comp(THRESH), {}, log.rows, [Coach(planner)], 1.0)
+    (paper,) = asif.play(game, stocks(game, zh), zh.comp(THRESH), {}, log.rows, [Coach(planner, margin=1.0)], 1.0)
     assert (paper.said["合装备"], paper.done["合装备"], paper.luck["合装备"]) == (1, 1, 1.0) and not paper.wrong
     assert paper.others["没说就合的"] == 1
     assert dict(paper.switches) == {"新的一回合": 1} and paper.back == 0

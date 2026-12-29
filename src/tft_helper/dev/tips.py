@@ -5,7 +5,8 @@
 
 - 商店里来了前三条用得上的四费五费、首选的关键牌，马上说；四阶段起多半定下来了，只说首选用得上的；
 - 选秀前一回合（几-3）和选秀时，列最想要的散件和英雄，各给哪条路；
-- 前三条里主要英雄还没解锁的，写条件、凑到多少、谁凑得上，赶在打野怪的几-7；解锁了，只为凑条件上的可以换下来；
+- 首选的主要英雄还没解锁的，写条件、凑到多少、谁凑得上，赶在打野怪的几-7；别的路要的，手里的人已经够凑齐条件时才说。
+  解锁了，只为凑条件上的可以换下来；
 - 装备栏里合得出、列出来的路要的装备才说，有几件就列几件，挑哪件自己定；二阶段连着输的时候不说，连赢三回合以上时说能多拿几块；
 - 到了 4-2，血多就攒钱升 9，血少就说现在搜有几成；
 - 掉了散件、选完海克斯，只说合什么，不催换路。
@@ -200,29 +201,37 @@ def wanted_heroes(s: Scene) -> list[str]:
 
 
 def unlocking(s: Scene) -> Iterator[Tip]:
-    """前三条里主要英雄还没解锁的：条件、现在凑到多少，备战席上和商店里谁凑得上。首选的在前，最多说 LOCKED 个。"""
+    """主要英雄还没解锁：条件、现在凑到多少，备战席上和商店里谁凑得上。首选的都说，别的路要的，手里的人够凑齐了才说。最多说 LOCKED 个。"""
     level, snap = s.now.level or 0, s.planner.snap
     locked = [u for r in s.routes for u in s.planner.locked(r.comp) if u in s.hand.sealed and u in s.planner.main(r.comp) and level >= snap.units[u].unlock_level - LEVEL_SOON]
-    for unit in list(dict.fromkeys(locked))[:LOCKED]:
-        info, so_far = snap.units[unit], progress(s, snap.units[unit].unlock)
+    told = 0
+    for unit in dict.fromkeys(locked):
+        info, counted = snap.units[unit], progress(s, snap.units[unit].unlock)
         others = () if unit in s.planner.main(s.routes[0].comp) else tuple(r for r in s.routes if unit in s.planner.main(r.comp))
+        if told == LOCKED or (others and (counted is None or counted[1] < counted[2])):
+            continue
         others = () if any(s.name(unit) in s.titles[r.comp.id] for r in others) else others          # “薇恩那条”要薇恩，不用说
-        mine = wanted(info, sorted(held(s.hand) - (set() if so_far is None else set(s.now.board))), snap)
+        mine = wanted(info, sorted(held(s.hand) - (set() if counted is None else set(s.now.board))), snap)
         shop = wanted(info, [u for u in dict.fromkeys(s.now.shop) if u and u not in held(s.hand)], snap)
         text = f"{s.name(unit)}还没解锁" + (f"（{s.called(others)}要）" if others else "") + f"：{unlock_text(snap, unit).rstrip('。')}"
-        text += "" if so_far is None else f"，场上现在 {so_far}"
-        text += (f"；{'手里' if so_far is None else '备战席上'}能凑的有 {s.names(mine)}" if mine else "") + (f"；商店里有 {s.names(shop)}" if shop else "")
+        text += "" if counted is None else f"，场上现在 {counted[0]}"
+        text += (f"；{'手里' if counted is None else '备战席上'}能凑的有 {s.names(mine)}" if mine else "") + (f"；商店里有 {s.names(shop)}" if shop else "")
+        told += 1
         yield Tip("解锁", f"{text}。最好赶在 {round_text((s.at[0], CREEPS))}", units=(unit, *mine, *shop))
 
 
-def progress(s: Scene, condition: str) -> int | None:
-    """解锁条件要的是几个不同的人、加起来几颗星时，场上现在凑到多少。别的条件数不出来，是 None。"""
+def progress(s: Scene, condition: str) -> tuple[int, int, int] | None:
+    """解锁条件要的是几个不同的人、加起来几颗星时，(场上现在凑到多少, 加上备战席上的有多少, 要多少)。别的条件数不出来，是 None。"""
     found = COUNTED.match(condition)
     if not found:
         return None
     snap, named = s.planner.snap, set(re.findall("【(.+?)】", found[3]))
-    mine = {u for u in s.now.board if u in snap.units and named & {snap.name(t) for t in snap.units[u].traits}}
-    return len(mine) if found[2].startswith("个") else sum(star_guess(max(1, s.have(u))) for u in mine)
+
+    def count(units: Iterable[str]) -> int:
+        mine = {u for u in units if u in snap.units and named & {snap.name(t) for t in snap.units[u].traits}}
+        return len(mine) if found[2].startswith("个") else sum(star_guess(max(1, s.have(u))) for u in mine)
+
+    return count(s.now.board), count({*s.now.board, *held(s.hand)}), int(found[1])
 
 
 def swapping(s: Scene) -> Iterator[Tip]:

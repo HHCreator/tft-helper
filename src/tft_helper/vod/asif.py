@@ -357,14 +357,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--margin", type=float, nargs="+", default=[MARGIN], help=f"换首选要高出几分（默认 {MARGIN}），可以写几个一起比")
     p.add_argument("--stay", type=float, nargs="+", default=[STAY], help=f"换列着的三条要高出几分（默认 {STAY}），可以写几个一起比")
     p.add_argument("--grow", type=float, nargs="+", default=[GROW], help=f"每换过一次首选，再换多要几分（默认 {GROW}），可以写几个一起比")
+    p.add_argument("--loyal", type=int, nargs="+", default=[0], choices=(0, 1), help="指路的海克斯、纹章指着的那条是首选时，要不要一直留到列不出来（1 是）")
     p.add_argument("--trace", type=int, default=0, metavar="几次", help="首选换了这么多次以上的局，把每次怎么换的写出来（只写第一种）")
     p.add_argument("--every", type=float, default=1.0, metavar="秒", help="最快隔多少秒算一次（默认 1）")
     p.add_argument("--limit", type=int, default=0, metavar="几局", help="只考前面几局")
     args = p.parse_args(argv)
 
     def crowd(planner: Planner) -> dict[str, Coach]:
-        return {f"备战席留 {kept} 回合，换首选高出 {margin} 分（每换一次加 {grow}），换列着的高出 {stay} 分": Coach(planner, margin=margin, stay=stay, grow=grow, kept=kept)
-                for kept in args.kept for margin in args.margin for grow in args.grow for stay in args.stay}
+        return {f"备战席留 {kept} 回合，换首选高出 {margin} 分（每换一次加 {grow}），换列着的高出 {stay} 分" + ("，指着的那条不换" if loyal else ""):
+                Coach(planner, margin=margin, stay=stay, grow=grow, kept=kept, loyal=bool(loyal))
+                for kept in args.kept for loyal in args.loyal for margin in args.margin for grow in args.grow for stay in args.stay}
 
     session = cli.Session(False)
     try:
