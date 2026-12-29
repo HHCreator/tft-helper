@@ -159,8 +159,8 @@ def wishes(s: Scene) -> Iterator[Tip]:
 
 
 def _whose(s: Scene, routes: Sequence[Route]) -> str:
-    """只有首选要的不用说，别的写明是哪条路要的。"""
-    return "" if len(routes) == 1 and routes[0] is s.routes[0] else f"，{s.called(routes)}要"
+    """首选要的不用说；几条路都要的、首选不要的才写。"""
+    return "" if s.routes[0] in routes and len(routes) < max(2, len(s.routes)) else f"，{s.called(routes)}要"
 
 
 def wanted_parts(s: Scene) -> list[tuple[str, str, tuple[Route, ...]]]:
@@ -204,6 +204,7 @@ def unlocking(s: Scene) -> Iterator[Tip]:
     for unit in list(dict.fromkeys(locked))[:LOCKED]:
         info, so_far = snap.units[unit], progress(s, snap.units[unit].unlock)
         others = () if unit in s.planner.main(s.routes[0].comp) else tuple(r for r in s.routes if unit in s.planner.main(r.comp))
+        others = () if any(s.name(unit) in s.titles[r.comp.id] for r in others) else others          # “薇恩那条”要薇恩，不用说
         mine = wanted(info, sorted(held(s.hand) - (set() if so_far is None else set(s.now.board))), snap)
         shop = wanted(info, [u for u in dict.fromkeys(s.now.shop) if u and u not in held(s.hand)], snap)
         text = f"{s.name(unit)}还没解锁" + (f"（{s.called(others)}要）" if others else "") + f"：{unlock_text(snap, unit).rstrip('。')}"

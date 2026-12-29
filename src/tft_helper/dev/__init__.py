@@ -4,6 +4,8 @@
 - follow.py：选路的算法，手里的英雄、装备、海克斯最指着哪几条路；
 - routes_page.py：“选路”页；routes_cli.py：同样的选路，命令行用（tools/mtft.py route）；
 - routes.py：每条路的数据、追到的概率、预计名次，和原来的选路（先按装备筛，留着对照）；routes_load.py：取数；
+- coach.py / tips.py：跟着一局打，首选换不换、为什么换、什么时候提醒什么；
+- watch.py / live_page.py：自己看对局画面，“实时”页；journal.py 把每一局记在自己电脑上，replay.py 拿认过的录像当成正在打的放；
 - shop.py / shop_marks.py：在购买框上标出已有的棋子、这一局的合奏棋子，“合奏”页；
 - collab_groups.py：合奏每局从哪几组里抽一组（改版以后要对一遍）；
 - shopbar.py：购买框在画面哪里、几费怎么看，录像识别（tft_helper.vod）也用。

@@ -1,8 +1,8 @@
 # 录像识别工具（vod）
 
 给一局云顶之弈录像，认出每回合的等级、金币、血量、商店、羁绊栏、装备栏和海克斯，推出棋盘上是谁，拼成一页“变阵时间线”。
-目的是攒高手对局的数据，看他们拿到什么海克斯和装备时怎么换阵容。这是研究用的命令行工具，不是小窗的功能：
-只处理录好的视频文件，公开发布的 `TftHelper.exe` 里没有它。
+目的是攒高手对局的数据，看他们拿到什么海克斯和装备时怎么换阵容。这是研究用的命令行工具，处理的是录好的视频文件，
+公开发布的 `TftHelper.exe` 里没有它。开发版小窗的 [“实时”页](TFT-HELPER.md#实时自己看对局画面) 用同一套代码认正在打的对局。
 
 ```
 > py tools\vod.py 对局.mp4
@@ -296,8 +296,9 @@ mp4、mkv、flv、mov 都行。编码用 H.264 最稳；HEVC 和 AV1 只在 Linu
 
 ## 规矩
 
-- **只离线用**，不在对局中运行。Riot 不允许对局中的应用根据玩家当前的对局状态给建议（见 [TFT-HELPER.md](TFT-HELPER.md#安全与合规)），
-  所以 `packaging/TftHelper.spec` 不打包 `tft_helper.vod`，exe 自检和发布流程都会检查。
+- **公开版里没有**。Riot 不允许对局中的应用根据玩家当前的对局状态给建议（见 [TFT-HELPER.md](TFT-HELPER.md#安全与合规)），
+  所以 `packaging/TftHelper.spec` 不打包 `tft_helper.vod`，exe 自检和发布流程都会检查。命令行只离线用；
+  能接到正在打的对局上的只有开发版的“实时”页（`dev/watch.py`），那里认出来的也只留在自己电脑上。
 - **别人的回放只给自己学**：录像、核对图、读数都只留在自己电脑上，不转发、不公开，要拿出去用先问本人。
   `vod.py` 只认给它的文件，自己不下载录像；录像是从网站上来的，先看那个网站的条款。
 - 主播的画面、别的玩家的名字不能放进仓库，测试用的画面都是画出来的（`tests/vod_fake.py`）。
@@ -309,6 +310,7 @@ python3 -m pytest -q tests/test_vod_board.py tests/test_vod_game.py tests/test_v
 python3 -m pytest -q tests/test_vod_reader.py        # 画假画面、拼假录像，从视频文件一直跑到网页，一两分钟
 ```
 
+- 认画面（`reader.py`、`hud.py`、`icons.py`）、拼回合（`game.py`、`stock.py`）改了，开发版的“实时”页也跟着变：再跑一遍 `tests/test_tft_watch.py`、`tests/test_tft_coach.py`。
 - 换赛季：英雄、羁绊、海克斯、图标都从 MetaTFT 现取，不用改代码；要看界面位置（`hud.py`）和特别的羁绊（`board.py` 的 `TraitTable`）还对不对。
 - 改了认法（`reader.py`、`hud.py`、`icons.py`），把 `reader.VERSION` 加一：以前认过的录像会提示可以用 `--again` 重认。
   只改了一两种读数的，写进 `reader.ONLY`：再跑一次时照存下来的时间只重看那几帧，一小时的录像几秒钟，不用重认；底部那一条看不见时才看的（`away`：选海克斯、选装备、第几名）、打完以后结算页上的头像（`result`）重看那几段，一小时的录像一两分钟。
