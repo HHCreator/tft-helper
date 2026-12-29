@@ -473,6 +473,22 @@ def test_doubts_name_the_rounds_that_do_not_add_up(zh, table):
     assert "升了" not in "".join(D.doubts(game, replace(zh, augments={**zh.augments, skip.id: skip})))
 
 
+@pytest.mark.parametrize("desc, odd", [
+    ("你无法选择你的选秀奖励。每次选秀回合获得额外的6玩家生命值和8金币。", False),
+    ("立刻获得4金币、4玩家生命值和4次刷新。", True),                          # 只给 4，多出来 6 还是对不上
+    ("你失去20玩家生命值，但在5个玩家对战回合后，获得3个4费弈子和5金币。", True),
+    ("每损失1玩家生命值，你的队伍获得40生命值和0.4%攻击速度。", True),
+])
+def test_health_an_augment_gives_is_not_a_doubt(zh, table, desc, odd):
+    """有的海克斯会给血：多出来的不比它给的多，就不是认错了。"""
+    log = Log(zh, table)(0, stage="2-3", bar=True, level=4, health=[92, 2])(40, stage="2-4")(80, stage="2-5", health=[98, 2])
+    game = build(log.rows, zh, table, 120.0)[0]
+    assert any("血量从 92 变成 98" in x for x in D.doubts(game, zh))
+    gift = Augment("DA_Gift", "给血的", "gold", desc)
+    game.augments = (gift.id,)
+    assert any("血量" in x for x in D.doubts(game, replace(zh, augments={**zh.augments, gift.id: gift}))) == odd
+
+
 # ---- 一回合的流水账 --------------------------------------------------------------
 
 
