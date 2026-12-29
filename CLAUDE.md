@@ -68,6 +68,13 @@ Riot 的 TFT 政策不允许对局中的应用根据玩家当前的对局状态�
 - 录像识别 `src/tft_helper/vod/` 同样不打包，只处理录好的文件，不要接到小窗或正在进行的对局上。
 - 局内认选装备（`vision/items.py`）只显示装备评级和适配英雄的档位（对谁都一样），不看玩家场上有谁、手里有什么。
 
+## 截图会截到我们自己的窗口
+
+GDI 截屏幕不带 CAPTUREBLT 也会截到盖在游戏上的小窗、标签（2026-12-29 在 Windows 上试出来的，以前的注释写反了）。
+所以标签不能画在要认的字上；小窗盖住海克斯名字时自己让开（`ui/controller.py` 的 `_make_room`）。
+不要改成 PrintWindow（会给游戏发消息、卡它几十毫秒）或者 SetWindowDisplayAffinity（对截图隐身，像外挂），原因写在 `vision/screen.py` 开头。
+真的窗口、真的鼠标的测试是 `tests/test_tft_covered.py`，只在 GitHub Actions 的 Windows 机器上单独跑。
+
 ## 改了局内识别以后
 
 用录好的对局跑一遍真正的识别流程（只离线用，不打包）：`PYTHONPATH=src python3 -m tft_helper.vod.live 录像.mp4 --summary`，

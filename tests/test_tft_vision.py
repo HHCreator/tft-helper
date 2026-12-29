@@ -247,6 +247,10 @@ class Scene:
             draw.rectangle((cx - 60, 123, cx + 60, 149), fill=(color, color, color))
         return img
 
+    def bands(self) -> int:
+        """整条横带截了几次。"""
+        return sum(r.height > 200 for r in self.grabbers[0].grabs)
+
     def watcher(self, augments=AUGS, clock=None) -> AugmentWatcher:
         index = AugmentIndex(augments) if augments is not None else None
 
@@ -280,7 +284,8 @@ def test_watcher_finds_cards_and_reports_screen_positions():
     # 横带从游戏画面 (290, 432) 开始，游戏画面在屏幕 (100, 50)
     first = view.cards[0].title
     assert (first.left, first.top) == (100 + 290 + 264 - 60, 50 + 432 + 136 - 13)
-    assert scene.grabbers[0].grabs[0] == Rect(390, 482, 1340, 259)
+    # 先看三张卡写名字的那一小条，这里名字不在平常的位置，再看整条横带
+    assert scene.grabbers[0].grabs == [Rect(498, 558, 1124, 75), Rect(390, 482, 1340, 259)]
     assert w.ocr_count == 1 and w.last_lines
 
 
@@ -403,7 +408,7 @@ def test_watcher_says_so_when_the_screen_is_black():
     view = w.poll()
     assert view.note == NOTE_BLANK and not view.visible and w.ocr_count == 0
     clock.now += 0.5
-    assert w.poll().note == NOTE_BLANK and len(scene.grabbers[0].grabs) == 1   # 隔一会儿才再截
+    assert w.poll().note == NOTE_BLANK and scene.bands() == 1   # 整条横带隔一会儿才再截
     scene.black = False                    # 改成窗口化以后照常识别
     clock.now += IDLE_OCR_S
     assert w.poll().visible

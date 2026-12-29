@@ -32,6 +32,7 @@ from tft_helper.ui.overlay import Overlay  # noqa: E402
 from tft_helper.ui.store import DataStore  # noqa: E402
 from tft_helper.vision.items import ItemPick, SeenItem  # noqa: E402
 from tft_helper.vision.screen import Rect  # noqa: E402
+from tft_helper.vision.titles import title_rect  # noqa: E402
 from tft_helper.vision.watcher import AugmentView, CaptureResult, SeenCard  # noqa: E402
 
 LOTUS = Augment("DA_Lotus", "珠光莲花", "Gold", "暴击", "A")
@@ -156,11 +157,64 @@ def wait_until(qapp, condition, timeout=5.0):
 def test_menu_has_the_expected_items(setup):
     w = setup.window
     texts = [a.text() for a in w.menu.actions() if a.isVisible() and not a.isSeparator()]
-    assert texts == ["局内显示海克斯、装备评级", "保存识别截图（5 秒后截）", "检查更新…", "打开下载页", f"云顶之弈助手 {__version__}"]
+    assert texts == ["局内显示海克斯、装备评级", "挡住海克斯时自动让开", "保存识别截图（5 秒后截）", "检查更新…", "打开下载页", f"云顶之弈助手 {__version__}"]
     assert w.badges_action.isChecked()       # 默认开着
     w.show_menu()
     assert w.menu.isVisible()
     w.menu.hide()
+
+
+GAME = Rect(0, 0, 1920, 1080)
+
+
+def blocked_view(**more) -> AugmentView:
+    return AugmentView(game=GAME, blocked=True, **more)
+
+
+def test_window_steps_aside_while_it_hides_a_card_and_comes_back(setup, qapp):
+    w, emit, back = setup.window, setup.worker.changed.emit, setup.controller.back_timer
+    assert setup.worker.window == int(w.winId())           # 后台线程要知道小窗在哪
+    w.move(900, 80)
+    size, at = w.size(), w.pos()
+    emit(blocked_view())
+    assert w.chip.isVisibleTo(w) and "自动展开" in w.chip.text() and w.pos() == at
+    emit(seen_view())                                      # 让开以后三张都认出来了
+    assert not back.isActive() and setup.badges.isVisible() and w.chip.isVisibleTo(w)
+    emit(AugmentView(game=GAME))                           # 选完了：过一会儿再展开，免得来回闪
+    assert back.isActive() and w.chip.isVisibleTo(w)
+    back.setInterval(0)
+    back.start()
+    assert wait_until(qapp, lambda: w.panel.isVisibleTo(w))
+    assert w.size() == size and w.pos() == at and "自动展开" not in w.chip.text()
+
+
+def test_chip_moves_below_the_name_it_would_still_hide(setup):
+    w = setup.window
+    w.move(930, 535)                                       # 小窗的左上角正好在中间那张的名字上
+    setup.worker.changed.emit(blocked_view())
+    assert w.y() > title_rect(0, GAME).top + title_rect(0, GAME).height and w.x() == 930
+    w.step_back()
+    assert (w.x(), w.y()) == (930, 535) and w.panel.isVisibleTo(w)
+
+
+def test_window_stays_when_the_user_opens_it_again_or_turned_it_off(setup):
+    w, emit = setup.window, setup.worker.changed.emit
+    emit(blocked_view())
+    w.expand()                                             # 用户自己点开了：这一次三选一不再让
+    emit(blocked_view(note="还挡着"))
+    assert w.panel.isVisibleTo(w)
+    w.step_back()                                          # 选完了，下一次照常让
+    emit(blocked_view())
+    assert w.chip.isVisibleTo(w)
+    w.step_back()
+    w.aside_action.setChecked(False)
+    assert setup.settings.get("step_aside") is False
+    emit(blocked_view(note="又挡着"))
+    assert w.panel.isVisibleTo(w)
+    w.collapse()                                           # 本来就是用户自己缩小的，选完也不展开
+    emit(blocked_view())
+    w.step_back()
+    assert w.chip.isVisibleTo(w)
 
 
 def test_new_snapshot_feeds_the_name_index(setup, snap):
@@ -399,7 +453,7 @@ def test_real_worker_thread_starts_polls_and_stops(qapp):
     polls = threading.Event()
 
     class Watcher:
-        def __init__(self, index, *, items):
+        def __init__(self, index, *, items, cover):
             self.index = index
             self.items = items
             self.closed = False
@@ -427,7 +481,7 @@ def test_real_worker_thread_starts_polls_and_stops(qapp):
 
 def test_worker_survives_errors_in_poll(qapp):
     class Broken:
-        def __init__(self, index, *, items):
+        def __init__(self, index, *, items, cover):
             pass
 
         def poll(self):

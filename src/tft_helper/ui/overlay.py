@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 from typing import Callable, Sequence
 
-from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QIcon, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -52,6 +52,9 @@ from tft_helper.vision.watcher import AugmentView
 WIDTH = 420
 HEIGHT = 680
 MIN_WIDTH = 320
+# 缩小后的小按钮上写什么：平时、海克斯三选一时自己让开的
+CHIP, CHIP_ASIDE = "云顶助手 ▸", "选完海克斯自动展开 ▸"
+CHIP_BELOW = 12            # 小按钮正好盖着海克斯的名字时，往下挪到名字下面多远
 MIN_HEIGHT = 360
 
 
@@ -912,6 +915,8 @@ class Overlay(QWidget):
         self._dragged = False
         self._collapsed = False
         self._expanded_size = None
+        self._aside: tuple[QPoint, QPoint] | None = None   # 自动让开了：原来在哪、小按钮摆在哪
+        self._stay = False                # 让开以后用户又点开了：这一次三选一不再让
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -919,7 +924,7 @@ class Overlay(QWidget):
         self.panel.setObjectName("panel")
         outer.addWidget(self.panel)
         # 缩小后的小按钮用 QLabel：它不接鼠标，按下、拖动、松开都交给窗口，这样既能点开又能拖走
-        self.chip = QLabel("云顶助手 ▸")
+        self.chip = QLabel(CHIP)
         self.chip.setObjectName("chip")
         self.chip.setToolTip("点一下展开，按住可以拖动")
         self.chip.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -995,6 +1000,11 @@ class Overlay(QWidget):
         self.badges_action.setToolTip("海克斯三选一、选装备（锻造器、光明装备）时截取游戏画面认出这几张，"
                                       "在卡片上显示 MetaTFT 的档位，装备还有适配英雄")
         self.badges_action.toggled.connect(self._on_badges_toggled)
+        self.aside_action = menu.addAction("挡住海克斯时自动让开")
+        self.aside_action.setCheckable(True)
+        self.aside_action.setChecked(bool(self.settings.get("step_aside", True)))
+        self.aside_action.setToolTip("海克斯三选一时，小窗盖住了哪张卡的名字就先缩成小按钮，选完再展开。截图里小窗后面的字看不见，不让开就认不出来")
+        self.aside_action.toggled.connect(lambda on: self.settings.set("step_aside", bool(on)))
         self.capture_action = menu.addAction("保存识别截图（5 秒后截）")
         self.capture_action.setToolTip("点了以后切回游戏画面，5 秒后截图，存到本机的 captures 文件夹，认不出来时发给作者")
         self.capture_action.triggered.connect(lambda _c=False: self.save_capture.emit())
@@ -1130,6 +1140,29 @@ class Overlay(QWidget):
         prefix = "刷新失败，继续用之前的数据。" if self.store.snapshot else "数据没下载下来，30 秒后自动重试。"
         self._set_status(span(prefix + error, WARN, size=10))
 
+    # ---- 海克斯三选一时让开 ----
+    def step_aside(self, titles: Sequence[QRect]) -> None:
+        """小窗盖住了海克斯的名字（titles 是三个名字在屏幕上的位置，逻辑坐标）：先缩成小按钮，选完了 step_back 再展开。
+        小按钮也正好盖着名字时，往下挪到名字下面。用户又点开了的，这一次不再让。"""
+        if self._collapsed or self._stay or not self.aside_action.isChecked():
+            return
+        was = self.pos()
+        self.collapse()
+        self.chip.setText(CHIP_ASIDE)
+        self.resize(self.chip.sizeHint())
+        for title in titles:
+            if self.geometry().intersects(title):
+                self.move(was.x(), title.bottom() + CHIP_BELOW)
+                break
+        self._aside = (was, self.pos())
+
+    def step_back(self) -> None:
+        """三选一结束了：自己让开的就回到原来的样子。"""
+        self._stay = False
+        if self._aside is not None:
+            self.expand()
+            self._stay = False
+
     # ---- 缩小 / 展开 ----
     def collapse(self) -> None:
         if self._collapsed:
@@ -1149,6 +1182,12 @@ class Overlay(QWidget):
         self.panel.show()
         self.setMinimumSize(MIN_WIDTH, MIN_HEIGHT)
         self.resize(self._expanded_size or self.sizeHint())
+        if self._aside is not None:
+            was, moved = self._aside
+            self._aside, self._stay = None, True
+            self.chip.setText(CHIP)
+            if self.pos() == moved:       # 没被拖走过，就回原来的地方
+                self.move(was)
 
     def place_default(self) -> None:
         screen = QGuiApplication.primaryScreen()
