@@ -37,6 +37,7 @@ FIRST_LEVEL = 5               # 从升 5 开始写：前面的都是自动升的
 LATEST_FIRST = "3-1"          # 从这回合以后才看到的，算只录到半局：定阵点看不全
 BIG_ROLL = 3                  # 一回合搜这么多次以上才单独写出来
 XP_GIFT = 10                  # 一次给这么多经验的海克斯（时间跳跃给 32），一回合升两三级不奇怪
+HEALTH_GIFT = re.compile(r"(?<!失去)(?<!损失)(?<!\d)(\d+)\s*玩家生命值")      # 给血的海克斯（砍价高手每次选秀给 6），多出来这么多不奇怪
 PICKS = {"augment": "三选一", "item": "选装备"}
 
 
@@ -418,14 +419,16 @@ def doubts(game: Game, snap: Snapshot) -> list[str]:
     """前后对不上的地方。只列回合和原因，画面上再去核对。"""
     out: list[str] = []
     before: Round | None = None
-    gift = any(int(n) >= XP_GIFT for a in game.augments if a in snap.augments for n in re.findall(r"(\d+)\s*经验", snap.augments[a].desc))
+    says = [snap.augments[a].desc for a in game.augments if a in snap.augments]
+    gift = any(int(n) >= XP_GIFT for text in says for n in re.findall(r"(\d+)\s*经验", text))
+    heal = max((int(n) for text in says for n in HEALTH_GIFT.findall(text)), default=0)
     for r in game.rounds:
         why = []
         if before is not None:
             missed = _gap(before.stage, r.stage)
             if missed:
                 why.append(f"前面缺 {missed} 回合")
-            if None not in (before.health, r.health) and r.health > before.health:
+            if None not in (before.health, r.health) and r.health > before.health + heal:
                 why.append(f"血量从 {before.health} 变成 {r.health}")
             if None not in (before.level, r.level) and r.level > before.level + 1 and not gift:
                 why.append(f"一回合升了 {r.level - before.level} 级")
