@@ -25,7 +25,7 @@ from statistics import mean, median
 from typing import Iterator, Sequence
 
 from tft_helper.data.models import Comp
-from tft_helper.dev.coach import MARGIN, Coach, View
+from tft_helper.dev.coach import MARGIN, Coach, Seen, View
 from tft_helper.dev.follow import same_line
 from tft_helper.dev.routes import Planner
 from tft_helper.dev.tips import DEAR
@@ -86,49 +86,62 @@ def spot_times(game: Game) -> dict[str, float]:
     return out
 
 
-def replay(readings: Sequence[Reading], coach: Coach, every: float) -> Iterator[tuple[float, View, float]]:
-    """把读数当成现在才看到的，一条条喂。返回 (几点, 那时显示什么, 算了多久)。"""
+def replay(readings: Sequence[Reading], coach: Coach, every: float) -> Iterator[tuple[float, Seen, float]]:
+    """把读数当成现在才看到的，一条条喂。返回 (几点, 那时看到什么, 算了多久)。"""
     k = 0
     for t in moments(readings, every):
         while k < len(readings) and readings[k].t <= t:
             coach.feed(readings[k])
             k += 1
         began = time.perf_counter()
-        view = coach.look(t)
-        yield t, view, time.perf_counter() - began
+        seen = coach.see(t)
+        yield t, seen, time.perf_counter() - began
 
 
-def play(game: Game, held: Sequence[Stock], comp: Comp, guided: dict[str, int | None], readings: Sequence[Reading], coach: Coach, every: float) -> Played:
-    """一局从头放到尾。guided：看完整局算的，每个定阵点他最后走的排第几。"""
-    out, wait = Played(), spot_times(game)
-    stage_of = {r.stage: k for k, r in enumerate(game.rounds)}
-    pick, three = None, frozenset()
-    told: dict[tuple, tuple[str, float]] = {}
-    for t, view, spent in replay(readings, coach, every):
-        out.spent.append(spent)
+def play(game: Game, held: Sequence[Stock], comp: Comp, guided: dict[str, int | None], readings: Sequence[Reading], minds: Sequence[Coach], every: float) -> list[Played]:
+    """一局从头放到尾，minds 里每个（换首选的分寸不一样）各考一份。guided：看完整局算的，每个定阵点他最后走的排第几。"""
+    papers = [_Paper(coach, spot_times(game)) for coach in minds]
+    for t, seen, spent in replay(readings, minds[0], every):
+        for paper in papers:
+            paper.look(t, seen, spent, comp, guided)
+    for paper in papers:
+        _judge(paper.out, game, held, paper.told, minds[0].planner)
+    return [paper.out for paper in papers]
+
+
+class _Paper:
+    """一份考卷。"""
+
+    def __init__(self, coach: Coach, wait: dict[str, float]) -> None:
+        self.coach, self.wait = coach, wait
+        self.out = Played()
+        self.told: dict[tuple[str, str, str], float] = {}          # (哪种提醒, 哪回合, 说的是谁) → 几点说的
+        self._pick: Comp | None = None
+        self._three: tuple[Comp, ...] = ()
+
+    def look(self, t: float, seen: Seen, spent: float, comp: Comp, guided: dict[str, int | None]) -> None:
+        began = time.perf_counter()
+        view = self.coach.think(seen)
+        self.out.spent.append(spent + time.perf_counter() - began)
         if view.pick is None:
-            continue
-        for stage in [s for s, when in wait.items() if t >= when]:
-            out.spots[stage] = rank(view, comp), guided.get(stage)
-            del wait[stage]
-        if pick is not None and not same_line(pick, view.pick.comp):
-            out.switches += 1
-        now = frozenset(r.comp.id for r in view.routes)
-        if three and any(not any(same_line(coach.planner.snap.comp(a), coach.planner.snap.comp(b)) for b in three) for a in now):
-            out.shuffles += 1
-        pick, three = view.pick.comp, now
+            return
+        for stage in [s for s, when in self.wait.items() if t >= when]:
+            self.out.spots[stage] = rank(view, comp), guided.get(stage)
+            del self.wait[stage]
+        three = tuple(r.comp for r in view.routes)
+        self.out.switches += self._pick is not None and not same_line(self._pick, view.pick.comp)
+        self.out.shuffles += bool(self._three) and any(not any(same_line(a, b) for b in self._three) for a in three)
+        self._pick, self._three = view.pick.comp, three
         for tip in view.tips:
             for about in tip.units[:1] if tip.kind == "买" else tip.items:
-                told.setdefault((tip.kind, view.now.stage, about), (about, t))
-    _judge(out, game, held, told, stage_of, coach.planner)
-    return out
+                self.told.setdefault((tip.kind, view.now.stage, about), t)
 
 
-def _judge(out: Played, game: Game, held: Sequence[Stock], told: dict, stage_of: dict[str, int], planner: Planner) -> None:
-    """说了的他做了没有。没说的四费五费他买不买、随便挑三种散件碰不碰得上，也数出来比。"""
-    snap = planner.snap
-    for (kind, stage, about), (_, t) in told.items():
-        k = stage_of.get(stage)
+def _judge(out: Played, game: Game, held: Sequence[Stock], told: dict[tuple[str, str, str], float], planner: Planner) -> None:
+    """说了的他做了没有。没说的四费五费他买不买，也数出来比。"""
+    snap, order = planner.snap, {r.stage: k for k, r in enumerate(game.rounds)}
+    for (kind, stage, about), t in told.items():
+        k = order.get(stage)
         if k is None:
             continue
         r = game.rounds[k]
@@ -149,7 +162,7 @@ def _judge(out: Played, game: Game, held: Sequence[Stock], told: dict, stage_of:
                 out.others["见到"] += 1
                 out.others["买了"] += any(e.unit == u for e in r.bought)
     for a in (2, 3, 4):
-        k = stage_of.get(f"{a}-5")
+        k = order.get(f"{a}-5")
         got = [i for i in held[k].coming if snap.items[i].kind == "component"] if k is not None else []
         wish = {about for (kind, stage, about) in told if kind == "选秀" and stage_key(stage)[0] == a}
         if got and wish:
@@ -227,8 +240,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 guided = {x.stage: x.guided for x in (*d.early, *d.points)}
                 mine = sorted((r for r in tape.readings if game.t0 - 1 <= r.t <= game.t1), key=lambda r: r.t)
                 held = stocks(game, planner.snap)
-                for kept, margin in ways:
-                    found[kept, margin].append(play(game, held, comp, guided, mine, Coach(planner, margin=margin, kept=kept), args.every))
+                for kept in args.kept:
+                    minds = [Coach(planner, margin=margin, kept=kept) for margin in args.margin]
+                    for margin, played in zip(args.margin, play(game, held, comp, guided, mine, minds, args.every)):
+                        found[kept, margin].append(played)
                 print(f"考了 {len(found[ways[0]])} 局…", file=sys.stderr, flush=True)
     finally:
         session.client.close()

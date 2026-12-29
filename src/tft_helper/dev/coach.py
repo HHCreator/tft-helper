@@ -45,13 +45,21 @@ class View:
         return self.routes[0] if self.routes else None
 
 
+@dataclass(frozen=True)
+class Seen:
+    """这一刻看到的，和照它排出来的路。只看读数，不管上一次说过什么。"""
+
+    now: Now | None = None
+    advice: Advice | None = None                 # 还没到排路的时候是 None
+    late: tuple[Comp, ...] = ()
+
+
 class Coach:
     def __init__(self, planner: Planner, table: TraitTable | None = None, *, margin: float = MARGIN, kept: int = KEPT) -> None:
         self.planner = planner
         self.table = table or TraitTable.from_snapshot(planner.snap)
         self.margin, self.kept = margin, kept
         self.readings: list[Reading] = []
-        self.view = View()
         self._forget()
 
     def _forget(self) -> None:
@@ -67,26 +75,30 @@ class Coach:
 
     def look(self, t: float) -> View:
         """第 t 秒时该显示什么。"""
+        return self.think(self.see(t))
+
+    def see(self, t: float) -> Seen:
+        """第 t 秒时的局面，照它排出来的三条路。"""
         if len(self.readings) > KEEP:
             self.readings = this_game(self.readings, t) or self.readings[-KEEP // 2:]
         found = now(self.readings, self.planner.snap, self.table, t, self.kept)
-        if found is None or found.over:
+        if found is None or found.over or found.hand.now < FROM:
+            return Seen(found)
+        hand, comps = found.hand, self.planner.comps
+        late = tuple(c for c in comps if any(u in hand.sealed and closed(self.planner, u, hand.now) for u in self.planner.main(c)))
+        return Seen(found, follow(self.planner, hand, lines(self.planner, hand, [c for c in comps if c not in late]) if late else None), late)
+
+    def think(self, seen: Seen) -> View:
+        """和上一次比：首选换不换，该提醒什么。"""
+        if seen.now is None or seen.now.over or (self._stage and position(seen.now.stage) < position(self._stage)):
             self._forget()
-            self.view = View(found)
-            return self.view
-        if self._stage and position(found.stage) < position(self._stage):
-            self._forget()
-        self._stage = found.stage
-        if found.hand.now < FROM:
-            self.view = View(found)
-            return self.view
-        late = tuple(c for c in self.planner.comps if any(u in found.hand.sealed and closed(self.planner, u, found.hand.now) for u in self.planner.main(c)))
-        advice = follow(self.planner, found.hand, lines(self.planner, found.hand, [c for c in self.planner.comps if c not in late]) if late else None)
-        pick = self._choose(advice, found.hand)
-        routes = tuple(sorted(advice.routes, key=lambda r: r is not pick))
-        scene = Scene(self.planner, found, routes)
-        self.view = View(found, routes, self._why, self._since, tips(scene), weighing(scene), late)
-        return self.view
+        self._stage = seen.now.stage if seen.now else ""
+        if seen.advice is None:
+            return View(seen.now)
+        pick = self._choose(seen.advice, seen.now.hand)
+        routes = tuple(sorted(seen.advice.routes, key=lambda r: r is not pick))
+        scene = Scene(self.planner, seen.now, routes)
+        return View(seen.now, routes, self._why, self._since, tips(scene), weighing(scene), seen.late)
 
     # ---- 首选 ----
 
