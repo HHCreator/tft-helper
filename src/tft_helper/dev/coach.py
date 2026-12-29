@@ -179,6 +179,9 @@ def _cue(snap: Snapshot, hand: Hand) -> Cue:
 def because(planner: Planner, before: Hand | None, hand: Hand, old: Comp | None, new: Route, going: Collection[str] = ()) -> str:
     """一句话：为什么首选它。old 是原来的首选，before 是它还排第一时手里有什么，going 是以前看到过已经在走的阵容（id）。"""
     snap = planner.snap
+    gone = [u for u in planner.main(old) if u in hand.sealed and closed(planner, u, hand.now)] if old is not None else []
+    if gone:
+        return f"{'、'.join(map(snap.short_name, gone))} 再也解锁不了，{old.name} 不走了"
     if old is not None and old.id not in going and not in_time(planner, hand, old):
         return f"过了 {round_text(hand.now)}，{old.name} 来不及搭了"
     mine = points(planner, hand, new.comp)

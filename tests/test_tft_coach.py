@@ -285,6 +285,17 @@ def test_why_it_is_the_pick(planner):  # noqa: F811
     assert "无尽之刃" in because(planner, replace(built, built=Counter()), built, comp[ASHE], route(built, DRAVEN))
 
 
+def test_the_old_pick_can_never_be_unlocked(planner, details):  # noqa: F811
+    """原来那条的主要英雄过了时机、再也解锁不了：照直说，不说别的那条哪里更好。"""
+    snap = planner.snap
+    ashe = replace(snap.units[unit("Ashe")], unlock="在第2阶段选秀前刷新4次。")
+    late = Planner(replace(snap, units={**snap.units, ashe.id: ashe}), details)
+    start = Hand(copies={unit("Nasus"): 1, unit("Draven"): 1}, sealed=frozenset({ashe.id}), now=(2, 3))
+    new = next(r for r in follow(late, start).routes if r.comp.id == DRAVEN)
+    say = lambda hand: because(late, start, hand, late.snap.comp(ASHE), new)  # noqa: E731
+    assert "解锁不了" not in say(start) and say(replace(start, now=(2, 4))) == "艾希 再也解锁不了，主宰 艾希 不走了"
+
+
 # ---- 提醒 ----------------------------------------------------------------------
 
 
