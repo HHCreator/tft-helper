@@ -20,6 +20,7 @@ from tft_helper.vod.board import BoardGuess, Clue, TraitCount, TraitPanel, Trait
 from tft_helper.vod.hud import TEAM_ROWS, TRAIT_ROWS
 from tft_helper.vod.icons import UNSURE
 from tft_helper.vod.reader import Reading, clearness
+from tft_helper.vod.unlock import Errand, errands
 
 BLIP = 1.6                    # 秒：只出现这么一会儿、前后又一样的读数当成认错
 COVERED = 60.0                # 秒：血量被英雄的说明盖住，最多这么久
@@ -50,7 +51,7 @@ MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就
 MOST_HIDDEN = 12              # 羁绊栏 9 行以外写着还有这么多个以上的，是认错了
 FULL_PANELS = 4               # 满 9 行的羁绊栏看到过这么多种，读到过还有几个的不到 BOTTOM_READ，就是栏底一直被挡住
 BOTTOM_READ = 0.37            # 聊天有空档时也读得到几次：挡住的录像里 12% 到 32%，没挡住的都在 42% 以上
-MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵
+MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵（为解锁临时换的人不算）
 MIN_FOREIGN = 4               # 伤害统计里至少认出这么多个英雄，才看是不是别人的
 MIN_PAGED = 5                 # 场上至少这么多人，羁绊才可能多到要翻页
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
@@ -179,6 +180,7 @@ class Game:
     final_items: tuple[str, ...] = ()            # 结算页上看到的全部装备，头像没认出来的也算
     over: bool = False                           # 看到打完了：血量没了，或者写着第几名
     gold: list[Span] = field(default_factory=list)                            # 金币的时间线
+    errands: tuple[Errand, ...] = ()             # 为了解锁谁，临时换过哪几个人
 
     @property
     def final(self) -> tuple[str, ...]:
@@ -844,6 +846,20 @@ def likely_comp(units: Iterable[str], snap: Snapshot, core: Iterable[str] = ()) 
     return best[2], best[1]
 
 
+def final_comp(game: Game, snap: Snapshot) -> tuple[str, int, tuple[str, ...], int]:
+    """(最后的阵容, 对上几个, 场上有谁, 是第几个回合)：从后往前找第一个像某个阵容的棋盘，看装备最后给了谁。
+    棋盘没推出来时，用结算页上看到的那几个。都不像时阵容是空的，场上是最后那个棋盘。"""
+    boards = [(k, r.board.units) for k, r in enumerate(game.rounds) if r.board]
+    end = len(game.rounds) - 1
+    if game.rounds[-1].board is None and game.final:
+        boards.append((end, game.final))
+    for k, units in reversed(boards):
+        comp, hits = likely_comp(units, snap, game.carriers)
+        if comp:
+            return comp, hits, units, k
+    return "", 0, boards[-1][1] if boards else (), end
+
+
 def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: float) -> list[Game]:
     readings = sorted(readings, key=lambda r: r.t)
     covered = _covered(spans(readings, "traits", end))
@@ -1028,7 +1044,6 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         if previous is not None:
             r.entered = tuple(u for u in guess.units if u not in previous.units)
             r.left = tuple(u for u in previous.units if u not in guess.units)
-            r.turn = max(len(r.entered), len(r.left)) >= MIN_TURN and len(previous.units) >= MIN_TURN
         r.comp, r.comp_hits = likely_comp(guess.units, snap, tuple(r.fought)[:1])
         previous = guess
     _settle_maybe(rounds, events)
@@ -1054,7 +1069,20 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         faces, last.get("stars", [1] * len(faces)), last.get("items", [()] * len(faces)))]
     game.final_board = tuple(x for x in shown if x[0] in final)
     game.final_items = tuple(i for _, _, worn in shown for i in worn)
+    game.errands = errands(game, {*final_comp(game, snap)[2], *game.final}, snap)
+    _settle_turns(game)
     return game
+
+
+def _settle_turns(game: Game) -> None:
+    """哪几回合是大变阵：比上一个棋盘换上或者换下 MIN_TURN 个以上。为了解锁临时换的人，来和走都不算。"""
+    passing = {x for e in game.errands for x in e.passing}
+    before = 0                  # 上一个棋盘有几个人
+    for r in game.rounds:
+        if r.board:
+            changed = max(sum((u, r.stage) not in passing for u in who) for who in (r.entered, r.left))
+            r.turn = before >= MIN_TURN and changed >= MIN_TURN
+            before = len(r.board.units)
 
 
 def _settle_stars(rounds: list[Round]) -> None:
@@ -1127,6 +1155,9 @@ def to_dict(game: Game, snap: Snapshot) -> dict[str, Any]:
         "t0": round(game.t0, 1), "t1": round(game.t1, 1), "last_rank": game.last_rank, "place": game.place,
         "final": [{"id": u, "name": name(u), "stars": stars, "items": named(worn)} for u, stars, worn in game.final_board],
         "augments": named(game.augments),
+        "errands": [{"goal": {"id": e.goal, "name": name(e.goal)}, "seen": e.seen,
+                     "helpers": [{"id": u, "name": name(u), "came": came, "gone": gone} for u, came, gone in e.helpers],
+                     "aside": [{"id": u, "name": name(u), "gone": gone, "back": back} for u, gone, back in e.aside]} for e in game.errands],
         "picks": [{"stage": p.stage, "kind": p.kind, "t0": p.t0, "seconds": round(p.t1 - p.t0, 1),
                    "offered": [named(slot) for slot in p.offered], "rerolls": p.rerolls,
                    "picked": {"id": p.picked, "name": name(p.picked)} if p.picked else None} for p in game.picks],

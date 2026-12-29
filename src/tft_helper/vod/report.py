@@ -17,6 +17,7 @@ from PIL import Image, ImageChops
 
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vod.game import AugmentPick, Game, ItemEvent, Round, carousel
+from tft_helper.vod.unlock import errand_text
 
 IconSource = Callable[[str, str], bytes | None]      # (种类, id) → PNG
 
@@ -190,6 +191,8 @@ class _Page:
             if r.left:
                 gone = "".join(self.unit(u) for u in r.left)
                 board += f'<div class="board left"><span class="label">换下</span>{gone}</div>'
+            board += "".join(f'<p class="missing">{escape(errand_text(e, self.snap))}</p>'
+                             for e in self.game.errands if any(r.stage == stage for _, stage in e.passing))
         bought = Counter(e.unit for e in r.bought)
         extra = []
         if bought:
