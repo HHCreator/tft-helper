@@ -1,0 +1,171 @@
+"""开发版自己读屏幕（dev/watch.py）：假的游戏窗口里放一段假录像，看它认出什么、什么时候算、看不到时怎么说。文字识别是真的。"""
+
+from __future__ import annotations
+
+import pytest
+from PIL import Image, ImageDraw
+
+from live_fake import GAME, Desk, bilingual, painter
+from tft_fake import details, planner as plain_planner, snap  # noqa: F401
+from tft_helper.dev import watch as W
+from tft_helper.dev.journal import Journal
+from tft_helper.vision.ocr import OcrUnavailable, create_engine
+from tft_helper.vision.screen import CLIENT_LEAGUE, GameWindow, Rect
+from tft_helper.vision.watcher import NOTE_BACKGROUND, NOTE_BLANK, NOTE_NO_WINDOW, RELEASE_S
+from tft_helper.vod.store import load_readings
+from vod_fake import FakeVideo, Script, font, item, table, unit, units, zh  # noqa: F401
+
+
+@pytest.fixture(scope="module")
+def planner(plain_planner, details):  # noqa: F811
+    return bilingual(plain_planner, details)
+
+
+@pytest.fixture(scope="module")
+def engine():
+    """只加载一次，每个测试共用。"""
+    try:
+        made = create_engine()
+    except OcrUnavailable as exc:
+        pytest.skip(str(exc))
+    return lambda: made
+
+
+@pytest.fixture(scope="module")
+def video(planner, table):  # noqa: F811
+    """大半分钟的假对局：买牌、三选一、升级、换阵、合装备，最后血量掉了。"""
+    g = Script(painter(planner).snap, table, stage="2-1", level=4, xp=(2, 6), gold=10, health=(100, 1), shop=units("Sett Nasus Varus Kennen Elise"))
+    g.board("Olaf Taric", 4).buy(1).board("Olaf Taric Nasus", 6, items=(item("BFSword"), item("ChainVest"))).wait(3, away="other")
+    g.board("Olaf Taric Nasus", 9, away="", stage="2-2", gold=20, shop=units("Illaoi Lucian KSante Ziggs Sett"), health=(92, 3))
+    g.wait(3, away="choice", cards=("DA_BeltSmith1", "DA_EpicRolldown", "DA_ClearMind"), stage="2-3", level=6, xp=(4, 20), gold=30)
+    g.board("Olaf Taric Nasus", 3, away="", augments=("DA_ClearMind",), shop=units("Thresh Mel Jhin Sett Olaf")).buy(0).buy(1).buy(2)
+    g.board("Nasus Thresh Mel Jhin", 9, items=())
+    return FakeVideo(g.steps, painter(planner))
+
+
+def notes(seen) -> list[str]:
+    return list(dict.fromkeys(v.note for _, v in seen))
+
+
+@pytest.fixture(scope="module")
+def watched(planner, engine, video, tmp_path_factory):
+    folder = tmp_path_factory.mktemp("live")
+    desk = Desk(video)
+    watcher = desk.watcher(planner, engine, journal=Journal(folder))
+    seen = desk.watch(watcher, video.duration)
+    watcher.close()
+    return watcher, seen, folder
+
+
+def test_it_reads_the_game_from_the_screen(watched, planner):
+    """准备图标、对准购买框，然后一直看着：第几回合、几级、手里有谁都认得出来，也排得出三条路。"""
+    watcher, seen, _ = watched
+    assert notes(seen) == [W.NOTE_ICONS, W.NOTE_AIMING, W.NOTE_WATCHING]
+    last = seen[-1][1]
+    now = last.view.now
+    assert (now.stage, now.level, now.gold, now.health) == ("2-3", 6, 18, 92)
+    assert set(now.board) == set(units("Nasus Thresh Mel Jhin"))
+    assert now.hand.copies[unit("Thresh")] == 1 and dict(now.hand.built) == {"DA_EdgeOfNight": 1} and now.hand.augments == {"DA_ClearMind"}
+    assert last.view.pick.comp.id == "431004" and 1 <= len(last.view.routes) <= 3          # 古典乐 锤石
+    assert last.lost == () and last.planner is planner
+
+
+def test_it_answers_within_two_seconds(watched, video):
+    """局面变了，两秒里页面上就要看得到；没变的时候几秒才算一次。"""
+    watcher, seen, _ = watched
+    changed = next(start for start, screen in video.steps if screen.stage == "2-3" and screen.shop[0] == "" and screen.shop[2] == "")
+    assert min(t for t, v in seen if v.view.now and unit("Jhin") in (v.view.now.hand.copies or {})) - changed < 2.0
+    assert watcher.looks < video.duration                                                   # 最快一秒一次
+
+
+def test_what_it_saw_is_kept_on_this_pc(watched, video):
+    """认出来的读数和录像的一样存着，每个定阵点说了什么也记着。"""
+    _, seen, folder = watched
+    (path,) = folder.glob("对局 *.readings.jsonl")
+    readings, meta = load_readings(path)
+    assert (meta["lang"], meta["bar"], meta["size"], meta["set"]) == ("en", pytest.approx(67, abs=1), [1920, 1080], "TFTSet19") and readings[0].t == 0.0
+    assert [r.value for r in readings if r.kind == "stage"] == ["2-1", "2-2", "2-3"] and meta["end"] == readings[-1].t
+    assert '"stage": "2-2"' in path.with_name(path.name.replace(".readings.jsonl", ".json")).read_text("utf-8")
+
+
+def test_our_own_window_is_not_read_as_the_game(planner, engine, video):
+    """小窗盖着血量，上面还写着大大的数字：涂黑再认，不会当成血量，也说得出盖住了什么。"""
+    desk = Desk(video)
+    ours = Image.new("RGB", (420, 680), (17, 21, 31))
+    for y in range(20, 660, 40):
+        ImageDraw.Draw(ours).text((320, y), "55", font=font(24), fill=(240, 240, 240))
+    desk.ours = [(Rect(GAME.left + GAME.width - 444, GAME.top + 80, 420, 680), ours)]
+    last = desk.watch(desk.watcher(planner, engine), 14)[-1][1]
+    assert last.note == W.NOTE_WATCHING and last.lost == ("血量",)
+    assert last.view.now.health is None and last.view.now.gold == 8 and unit("Nasus") in last.view.now.board
+    desk.ours = [(Rect(0, 0, 80, 60), ours.resize((80, 60)))]                               # 挪开了，只蹭到游戏窗口的一个角
+    last = desk.watch(desk.watcher(planner, engine), 22)[-1][1]
+    assert last.lost == () and last.view.now.health == 92
+
+
+def test_it_says_why_it_cannot_see(planner, engine, video):
+    desk = Desk(video)
+    ready = [None]
+    watcher = desk.watcher(lambda: ready[0], engine)
+    first = lambda: watcher.poll()  # noqa: E731
+    assert first().note == W.NOTE_NO_DATA                                                    # 阵容详情还没下载好
+    ready[0] = planner
+    desk.window = None
+    assert first().note == NOTE_NO_WINDOW
+    desk.window = GameWindow(GAME, True, CLIENT_LEAGUE)
+    assert first().note == W.NOTE_OLD_CLIENT
+    desk.window = GameWindow(GAME, False)
+    assert first().note == NOTE_BACKGROUND
+    desk.window = GameWindow(Rect(0, 0, 1000, 562), True)
+    assert first().note == W.NOTE_SMALL
+    desk.window = GameWindow(GAME, True)
+    assert [first().note, first().note] == [W.NOTE_ICONS, W.NOTE_AIMING]
+    desk.dark = True
+    assert first().note == NOTE_BLANK
+    desk.broken = True
+    assert first().note == "截图失败：锁屏了" and desk.closed == 1
+
+    def missing():
+        raise OcrUnavailable("模型文件缺了")
+
+    watcher = Desk(video).watcher(planner, missing)
+    assert [watcher.poll().note, watcher.poll().note, watcher.poll().note][1:] == ["文字识别不可用：模型文件缺了"] * 2
+
+
+def test_the_same_game_goes_on_after_a_break(planner, engine, video):
+    """游戏窗口不见了半分钟（掉线重连）：文字识别放掉，回来以后重新对准，前面认出来的还在；窗口换了大小也一样。"""
+    desk = Desk(video)
+    watcher = desk.watcher(planner, engine)
+    desk.watch(watcher, 13)
+    before = desk.t
+    desk.window = None
+    gone = desk.watch(watcher, before + RELEASE_S + 3)
+    assert notes(gone) == [NOTE_NO_WINDOW] and watcher._text is None and desk.closed == 1
+    assert gone[-1][1].view.now.stage == "2-1"                                               # 还显示着最后看到的
+    desk.t, watcher._began = before, 0.0
+    watcher._gone_at = None
+    watcher._shown_at = before
+    desk.window = GameWindow(Rect(0, 0, 2560, 1440), True)
+    seen = desk.watch(watcher, video.duration)
+    assert notes(seen) == [W.NOTE_AIMING, W.NOTE_WATCHING]
+    now = seen[-1][1].view.now
+    assert now.stage == "2-3" and set(now.board) == set(units("Nasus Thresh Mel Jhin")) and [r.stage for r in now.rounds] == ["2-1", "2-2", "2-3"]
+
+
+def test_it_looks_less_often_in_the_lobby(planner, engine):
+    g = Script(painter(planner).snap, None, shop=units("Sett Nasus Varus Kennen Elise")).wait(4).wait(300, away="lobby")
+    desk = Desk(FakeVideo(g.steps, painter(planner)))
+    seen = desk.watch(desk.watcher(planner, engine), 140)
+    assert notes(seen) == [W.NOTE_ICONS, W.NOTE_AIMING, W.NOTE_WATCHING, W.NOTE_IDLE]
+    assert seen[-1][1].next_poll == pytest.approx(W.IDLE_S) and seen[-5][1].next_poll == pytest.approx(W.IDLE_S)
+
+
+def test_new_data_in_the_middle_of_a_game(planner, details, engine, video):  # noqa: F811
+    """数据每小时更新一次：这一局接着看，首选不会因为换了数据就重说一遍。"""
+    desk, using = Desk(video), [planner]
+    watcher = desk.watcher(lambda: using[0], engine)
+    before = desk.watch(watcher, 18)[-1][1]
+    using[0] = bilingual(planner, details)
+    after = desk.watch(watcher, 22)[-1][1]
+    assert after.planner is using[0] and after.note == W.NOTE_WATCHING
+    assert after.view.now.stage == "2-2" and after.view.since == before.view.since and after.view.pick.comp.id == before.view.pick.comp.id

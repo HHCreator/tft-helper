@@ -575,6 +575,11 @@ class Scanner:
         self.emit = emit
         self._new_game()
 
+    @property
+    def showing(self) -> bool:
+        """上一眼看得见自己的购买框（底部那一条）。"""
+        return bool(self._last.get("bar"))
+
     def state(self) -> dict[str, Any]:
         """看过前面的画面才记着的东西。换一个 Scanner 用 recall() 放回去，接着认的就和没停过一样。"""
         return {"scanner": {k: v for k, v in vars(self).items() if k not in ("reader", "emit")},

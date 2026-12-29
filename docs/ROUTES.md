@@ -30,6 +30,9 @@
 条件写着多少秒、几次、多少伤害的（比如锤石）要打几回合才攒得够，会标“得攒几回合”，想走就得早点上那几个英雄；
 上几个谁、带几件装备的当回合就能凑。S19 的强阵容里大约一半，主要英雄都要先解锁。
 
+不想自己点的话，看 **实时** 页：它自己认对局画面，照同样的算法一直排着，局面一变就更新，
+见 [TFT-HELPER.md](TFT-HELPER.md#实时自己看对局画面)。
+
 ## 命令行用
 
 ```bash
@@ -120,6 +123,10 @@ python3 tools/mtft.py route --check     # 算出来的和 MetaTFT 实测对一�
 | `dev/routes.py` | 每条路的数据、追到的概率、预计名次，和原来的选路；不联网、不碰界面 |
 | `dev/routes_load.py` | 取每个阵容的详情，和 tactics.tools 核对 |
 | `dev/routes_page.py` | 小窗里的“选路”页 |
+| `dev/coach.py` | 跟着一局打：什么时候重排、首选换不换、为什么换 |
+| `dev/tips.py` | 什么时候提醒什么，打完野怪几条路并排比什么 |
+| `dev/watch.py`、`dev/live_page.py` | 自己看对局画面，小窗里的“实时”页 |
+| `dev/journal.py`、`dev/replay.py` | 每一局记在自己电脑上；把认过的录像当成正在打的放 |
 | `dev/routes_cli.py` | `tools/mtft.py route` |
 
-测试在 `tests/test_tft_routes.py`、`tests/test_tft_follow.py`，不联网。
+测试在 `tests/test_tft_routes.py`、`tests/test_tft_follow.py`、`tests/test_tft_coach.py`、`tests/test_tft_watch.py`、`tests/test_tft_live.py`，不联网。
