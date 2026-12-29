@@ -416,7 +416,7 @@ def test_without_item_names_only_augments_are_watched(snap):
         grabs.clear()
         w = AugmentWatcher(lambda: augments, items=items, find_window=lambda: GameWindow(Rect(0, 0, 1920, H), True),
                            make_grabber=Grabber, make_engine=Engine, clock=lambda: 0.0)
-        assert not w.poll().pick and len(grabs) == 1
+        assert not w.poll().pick and len(grabs) == 2      # 三张卡的名字、整条横带，没有选装备那条
 
 
 def test_save_capture_also_writes_what_the_item_strip_said(game, tmp_path):

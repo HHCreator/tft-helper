@@ -66,7 +66,9 @@ class Shown:
 class Result:
     seconds: float = 0.0
     shown: list[Shown] = field(default_factory=list)
-    reads: list[float] = field(default_factory=list)        # 每次认字花了几秒
+    reads: list[float] = field(default_factory=list)        # 每次认字（先找再认）花了几秒
+    rows: list[float] = field(default_factory=list)         # 海克斯快的那条，每次只认不找花了几秒
+    polls: list[float] = field(default_factory=list)        # 每看一眼一共花了几秒
     item_reads: int = 0
     changes: list[float] = field(default_factory=list)      # 每次轮询时，选装备那条和上次认字时差多少（第 OPEN_PARTS 多的那段）
     opened: list[float] = field(default_factory=list)       # 选装备的面板滑上来时差多少
@@ -88,10 +90,11 @@ class _Frames:
 class _Timed:
     """记下每次认字花了多久。"""
 
-    def __init__(self, engine: OcrEngine, reads: list[float]) -> None:
+    def __init__(self, engine: OcrEngine, reads: list[float], rows: list[float]) -> None:
         self.name = engine.name
         self._engine = engine
         self._reads = reads
+        self._rows = rows
 
     def recognize(self, image: Image.Image):
         started = time.perf_counter()
@@ -99,6 +102,13 @@ class _Timed:
             return self._engine.recognize(image)
         finally:
             self._reads.append(time.perf_counter() - started)
+
+    def read_rows(self, crops):
+        started = time.perf_counter()
+        try:
+            return self._engine.read_rows(crops)
+        finally:
+            self._rows.append(time.perf_counter() - started)
 
 
 def replay(video: Video, snap: Snapshot, *, height: int | None = None, engine: Callable[[], OcrEngine] = create_engine,
@@ -110,7 +120,7 @@ def replay(video: Video, snap: Snapshot, *, height: int | None = None, engine: C
     screen, now = _Frames(), [video.start]
     window: list[GameWindow] = []
     watcher = AugmentWatcher(lambda: augments, items=lambda: items, find_window=lambda: window[0], clock=lambda: now[0],
-                             make_grabber=lambda: screen, make_engine=lambda: _Timed(engine(), out.reads), game_mode=lambda: None)
+                             make_grabber=lambda: screen, make_engine=lambda: _Timed(engine(), out.reads, out.rows), game_mode=lambda: None)
     history: deque[tuple[float, np.ndarray, np.ndarray]] = deque()   # (时间, 选装备那条, 海克斯那条)
     open_: dict[str, tuple] = {}
     polls: deque[tuple[float, float]] = deque(maxlen=20)   # 最近几次轮询：(时间, 选装备那条差多少)
@@ -132,6 +142,7 @@ def replay(video: Video, snap: Snapshot, *, height: int | None = None, engine: C
             started = time.perf_counter()
             view = watcher.poll()
             spent = time.perf_counter() - started
+            out.polls.append(spent)
             out.item_reads = watcher.items.ocr_count
             out.changes.append(watcher.items.changes[OPEN_PARTS - 1])
             polls.append((frame.t, out.changes[-1]))
@@ -310,7 +321,9 @@ def _spread(values: Sequence[float], digits: int = 2) -> str:
 def summary(r: Result) -> list[str]:
     minutes = max(r.seconds / 60, 1e-6)
     lines = [f"看了 {minutes:.1f} 分钟，一共认字 {len(r.reads)} 次（选装备那条 {r.item_reads} 次，每分钟 {r.item_reads / minutes:.1f} 次），"
-             f"一次中间 {median(r.reads) * 1000 if r.reads else 0:.0f} 毫秒，合计 {sum(r.reads):.0f} 秒"]
+             f"一次中间 {median(r.reads) * 1000 if r.reads else 0:.0f} 毫秒，合计 {sum(r.reads):.0f} 秒",
+             f"海克斯名字只认不找 {len(r.rows)} 次，一次中间 {median(r.rows) * 1000 if r.rows else 0:.0f} 毫秒，合计 {sum(r.rows):.0f} 秒；"
+             f"看了 {len(r.polls)} 眼，一共花 {sum(r.polls):.0f} 秒，占一个核的 {sum(r.polls) / max(r.seconds, 1e-6):.1%}"]
     for kind in ("装备", "海克斯"):
         rows = [s for s in r.shown if s.kind == kind]
         cards = sum(len(s.names) for s in rows)

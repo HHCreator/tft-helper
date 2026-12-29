@@ -8,9 +8,11 @@
 见 watcher.py）。游戏要用“窗口化”：全屏时别的程序可能截不到画面（截到全黑，见 is_blank），
 强度档也可能盖不到游戏上面。
 
-截图用 GDI 从屏幕上复制一块区域（和截图工具一样读的是屏幕，不是游戏窗口），
-而且不带 CAPTUREBLT 标志：这样截到的画面里没有半透明的分层窗口（本程序画的强度档就是），
-文字识别不会读到我们自己画上去的东西；频繁截图时鼠标指针也不会闪。
+截图用 GDI 从屏幕上复制一块区域（和截图工具一样读的是屏幕，不是游戏窗口），不带 CAPTUREBLT 标志：频繁截图时鼠标指针不会闪。
+盖在游戏上的窗口也会截进来，包括我们自己的小窗和标签：以前以为不带 CAPTUREBLT 就截不到半透明的窗口，2026-12-29 在
+Windows Server 2025 上试过，截得到（tests/test_tft_covered.py）。所以小窗盖住卡片时要让开。另外两种办法不用：
+PrintWindow 能直接截游戏窗口，但每次都会给游戏发消息、让它停几十毫秒；SetWindowDisplayAffinity 能让小窗不被截到，
+但“对截图隐身”正是外挂常用的手法，反作弊可能误会，玩家自己录像、截图时小窗也会不见。
 """
 
 from __future__ import annotations
@@ -67,10 +69,14 @@ class Rect:
         )
 
 
+def overlaps(a: Rect, b: Rect) -> bool:
+    return a.left < b.left + b.width and b.left < a.left + a.width and a.top < b.top + b.height and b.top < a.top + a.height
+
+
 @dataclass(frozen=True)
 class GameWindow:
     rect: Rect          # 客户区（不含标题栏）
-    foreground: bool    # 是否是当前前台窗口（切出去时不识别）
+    foreground: bool    # 是不是在前台（切出去时不识别），点了我们自己的小窗不算切出去，见 in_front
     client: str = CLIENT_TFT   # CLIENT_TFT：云顶之弈自己的客户端；CLIENT_LEAGUE：英雄联盟的游戏窗口（要问模式）
     title: str = ""
     class_name: str = ""
@@ -195,6 +201,8 @@ class _Win32:
         user32.GetClassNameW.restype = ctypes.c_int
         user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
         user32.GetClientRect.restype = wintypes.BOOL
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowRect.restype = wintypes.BOOL
         user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
         user32.ClientToScreen.restype = wintypes.BOOL
         user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
@@ -276,6 +284,14 @@ class _Win32:
             return None
         return Rect(origin.x, origin.y, width, height)
 
+    def window_rect(self, hwnd: int) -> Rect | None:
+        """整个窗口（含边框）在屏幕上的位置，隐藏、最小化时是 None。"""
+        rect = self._wintypes.RECT()
+        if (not self.user32.IsWindowVisible(hwnd) or self.user32.IsIconic(hwnd)
+                or not self.user32.GetWindowRect(hwnd, self._ctypes.byref(rect))):
+            return None
+        return Rect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
+
     def info(self, hwnd: int, pid: int, exe: str) -> WindowInfo:
         minimized = bool(self.user32.IsIconic(hwnd))
         return WindowInfo(hwnd, pid, exe, self.text(hwnd), self.class_name(hwnd),
@@ -323,6 +339,12 @@ def _win32() -> _Win32:
         return _win32_api
 
 
+def in_front(before: bool, foreground_pid: int, game_pid: int, own_pid: int) -> bool:
+    """游戏算不算在前台。点一下我们自己的小窗，前台就变成小窗了，但游戏还露在后面、玩家还在玩，不能停下识别：
+    这时照点之前的算（从别的程序点过来的不算）。正在切换窗口、暂时没有前台窗口（0）时也一样。"""
+    return before if foreground_pid in (0, own_pid) else foreground_pid == game_pid
+
+
 class _Finder:
     """记住上次找到的游戏窗口，不用每次都列一遍所有窗口（识别每半秒问一次）。"""
 
@@ -332,6 +354,7 @@ class _Finder:
         self.pid = 0
         self.exe = ""
         self.client = ""
+        self.front = False           # 游戏是不是在前台；点了我们自己的小窗时，照点之前的算
         self.scanned_at = float("-inf")
 
     def find(self) -> GameWindow | None:
@@ -354,11 +377,19 @@ class _Finder:
             if not info.visible or info.minimized or info.rect is None:
                 return None
             foreground = api.foreground()
-            return GameWindow(info.rect, bool(foreground) and api.pid_of(foreground) == self.pid,
+            self.front = in_front(self.front, api.pid_of(foreground) if foreground else 0, self.pid, api.own_pid)
+            return GameWindow(info.rect, self.front,
                               client=self.client, title=info.title, class_name=info.class_name, exe=self.exe)
 
 
 _finder = _Finder()
+
+
+def window_rect(hwnd: int) -> Rect | None:
+    """我们自己的一个窗口盖着屏幕上哪一块（物理像素），藏起来了、不是 Windows 时是 None。可以在任何线程里调用。"""
+    if sys.platform != "win32" or not hwnd:
+        return None
+    return _win32().window_rect(hwnd)
 
 
 def find_game_window() -> GameWindow | None:
@@ -417,7 +448,7 @@ def make_grabber() -> ScreenGrabber:
 
 
 class MssGrabber:
-    """备用：mss 截图（它会带上 CAPTUREBLT，截图里有悬浮层）。"""
+    """备用：mss 截图（它会带上 CAPTUREBLT，鼠标指针会闪）。"""
 
     def __init__(self) -> None:
         import mss
