@@ -1008,7 +1008,7 @@ class Overlay(QWidget):
         self.capture_action = menu.addAction("保存识别截图（5 秒后截）")
         self.capture_action.setToolTip("点了以后切回游戏画面，5 秒后截图，存到本机的 captures 文件夹，认不出来时发给作者")
         self.capture_action.triggered.connect(lambda _c=False: self.save_capture.emit())
-        # 开发者功能（认装备推荐阵容）：只有从源码运行、打开了开发者模式时 app.py 才会显示
+        # 开发者功能（认装备推荐阵容）：打开了开发者模式时才显示（controller.py）
         self.dev_action = menu.addAction("认装备推荐阵容（开发者）")
         self.dev_action.setCheckable(True)
         self.dev_action.setVisible(False)

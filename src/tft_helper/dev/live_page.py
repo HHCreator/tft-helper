@@ -28,7 +28,7 @@ from tft_helper.dev.routes import Planner, round_text
 from tft_helper.dev.routes_page import RouteCard, RoutesPage, card_keys_html, card_why_html, flow_box
 from tft_helper.dev.tips import Scene, Tip, Weighing
 from tft_helper.dev.watch import NOTE_WATCHING, LiveView, LiveWatcher
-from tft_helper.settings import data_dir
+from tft_helper.settings import dev_dir
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.live import ScreenWorker
 from tft_helper.ui.overlay import Overlay, clear_rows, rich_label, scroll
@@ -251,7 +251,7 @@ class LiveWorker(ScreenWorker):
     def _make_one(self) -> Any:
         if self.tape is not None:
             return Replay(self.tape, self.planner)
-        return self._make_watcher(self.planner, covers=self._covers, journal=Journal(data_dir() / "live"))
+        return self._make_watcher(self.planner, covers=self._covers, journal=Journal(dev_dir() / "live"))
 
 
 class LiveFeature(QObject):

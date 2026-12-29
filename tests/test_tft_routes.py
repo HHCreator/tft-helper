@@ -302,6 +302,15 @@ def test_other_site_being_down_is_only_a_note(run, monkeypatch):
     assert code == 0 and "没和 tactics.tools 核对" in err and "→ " in out
 
 
+def test_without_the_other_site(run, monkeypatch):
+    """打包的程序里没有多网站核对：只用 MetaTFT 的，也不提醒。"""
+    monkeypatch.setattr(routes_load, "place_gaps", None)
+    code, out, err = run("无尽")
+    assert code == 0 and "tactics.tools" not in out + err and "→ " in out
+    code = "import sys; sys.modules['tft_helper.kit.sites'] = None\nfrom tft_helper.dev import routes_load\nassert routes_load.place_gaps is None\n"
+    subprocess.run([sys.executable, "-c", code], check=True, env=os.environ | {"PYTHONPATH": str(ROOT / "src")})
+
+
 def test_command_line_needs_no_gui_and_the_public_part_no_dev_code():
     code = (
         "import sys; sys.modules['PySide6'] = None\n"

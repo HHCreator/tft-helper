@@ -521,7 +521,7 @@ def cmd_check(kit: Kit, a: argparse.Namespace) -> int:
 
 
 def cmd_route(kit: Kit, a: argparse.Namespace) -> int:
-    from tft_helper.dev import routes_cli   # 开发者功能，公开版的 exe 里没有
+    from tft_helper.dev import routes_cli   # 开发者功能，用到时才加载
 
     return routes_cli.cmd_route(kit, a)
 

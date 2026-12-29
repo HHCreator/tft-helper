@@ -4,7 +4,7 @@
 把打包好的程序复制两份到带中文、空格和括号的路径里，造一些 Windows 会记下的痕迹（同时造一些别的程序的
 痕迹作对照），然后：
   A. 启动程序，像用户一样双击“卸载.bat”：程序要被关掉，文件夹（连同外面以压缩包命名的那层）要被删掉，
-     指向它的桌面快捷方式、设置、图标缓存、识别截图也要删掉（开发用的查询工具缓存 kit-cache 留着）；
+     指向它的桌面快捷方式、设置、图标缓存、识别截图、开发者功能存的 dev 也要删掉（从源码运行时存的 kit-cache、live 留着）；
   B. 文件夹里多放一个用户自己的文件，像程序里点“卸载…”那样（脚本复制到临时文件夹，-WaitPid 等程序退出）运行：
      程序文件删掉，用户文件和文件夹留着，临时脚本删掉。
 最后检查只有本程序的痕迹被清理，别的程序（包括别处同样叫 TftHelper.exe 的）的都还在。
@@ -37,11 +37,14 @@ $otherMui = "$env:SystemRoot\System32\notepad.exe"
 $dataA = Join-Path $root 'data A'
 $dataB = Join-Path $root 'data B'
 foreach ($data in $dataA, $dataB) {
-    New-Item -ItemType Directory -Force -Path (Join-Path $data 'icons\items'), (Join-Path $data 'captures'), (Join-Path $data 'kit-cache') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $data 'icons\items'), (Join-Path $data 'captures'), (Join-Path $data 'kit-cache'),
+        (Join-Path $data 'live'), (Join-Path $data 'dev\live'), (Join-Path $data 'dev\cache\icons') | Out-Null
     Set-Content -LiteralPath (Join-Path $data 'settings.json') -Value '{"ranks": "MASTER"}'
     Set-Content -LiteralPath (Join-Path $data 'icons\items\da_test.png') -Value 'x'
     Set-Content -LiteralPath (Join-Path $data 'captures\tft-1.png') -Value 'x'
-    Set-Content -LiteralPath (Join-Path $data 'kit-cache\comps.json') -Value 'x'
+    foreach ($name in 'kit-cache\comps.json', 'live\game.json', 'dev\live\game.json', 'dev\cache\comps.json', 'dev\cache\icons\da_test.png') {
+        Set-Content -LiteralPath (Join-Path $data $name) -Value 'x'
+    }
 }
 
 $failures = New-Object System.Collections.Generic.List[string]
@@ -85,7 +88,8 @@ foreach ($name in 'TftHelper.exe', '卸载.bat', '使用说明.txt',
                   '_internal\tft_helper\assets\uninstall.ps1', '_internal\tft_helper\assets\icon.png') {
     Check (Test-Path -LiteralPath (Join-Path $appA $name)) "打包结果里有 $name"
 }
-Check (-not (Test-Path -LiteralPath (Join-Path $appA '_internal\tft_helper\dev'))) '开发者功能（tft_helper\dev）没打包进去'
+$switch = @(Get-Content -LiteralPath (Join-Path $appA '_internal\dev.txt') -Encoding utf8)[0]
+Check ($switch -eq '开发者功能=0') "开发者功能默认关着（$switch）"
 $batBytes = [System.IO.File]::ReadAllBytes((Join-Path $appA '卸载.bat'))
 Check (-not ($batBytes | Where-Object { $_ -gt 127 })) '卸载.bat 只有 ASCII'
 Check ([System.Text.Encoding]::ASCII.GetString($batBytes).Contains("`r`n")) '卸载.bat 是 CRLF 换行'
@@ -173,10 +177,12 @@ Check (-not (Test-Path -LiteralPath $parentA)) 'A 的文件夹（连同外面以
 Check ($procA.HasExited -or (Wait-Until { $procA.HasExited } 10)) 'A 的程序被关掉了'
 Check (-not (Test-Path -LiteralPath $linkA)) '指向 A 的桌面快捷方式删掉了'
 Check (Test-Path -LiteralPath $linkOther) '别的程序的桌面快捷方式还在'
-foreach ($name in 'settings.json', 'icons', 'captures') {
+foreach ($name in 'settings.json', 'icons', 'captures', 'dev') {
     Check (-not (Test-Path -LiteralPath (Join-Path $dataA $name))) "A 的 $name 删掉了"
 }
-Check (Test-Path -LiteralPath (Join-Path $dataA 'kit-cache\comps.json')) '查询工具的缓存 kit-cache 留着（文件夹也就留着）'
+foreach ($name in 'kit-cache\comps.json', 'live\game.json') {
+    Check (Test-Path -LiteralPath (Join-Path $dataA $name)) "从源码运行时存的 $name 留着（文件夹也就留着）"
+}
 Check (-not (Test-Value $mui "$exeA.FriendlyAppName")) 'A 的程序名称缓存清掉了'
 Check (Test-Value $mui "$exeB.FriendlyAppName") 'B 的程序名称缓存还在（A 卸载时不动 B）'
 Check (Test-Value $mui "$otherMui.FriendlyAppName") '别的程序的名称缓存还在'

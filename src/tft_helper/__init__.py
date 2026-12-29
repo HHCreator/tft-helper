@@ -4,4 +4,4 @@
 从 0.4.0 起是单独的软件（HHCreator/tft-helper）：单独下载、检查更新、卸载。
 """
 
-__version__ = "0.6.1"
+__version__ = "0.6.2"

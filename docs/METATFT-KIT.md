@@ -117,7 +117,7 @@ $ python tools/mtft.py check
 | `api.tft.tools/team-compositions/<段位>/<版本编号>` | 段位：3 铂金以上、2 翡翠以上、1 钻石以上（网页默认）、0 大师以上（4 是宗师以上，但给的就是大师以上的数据）。`groups[].full` 或 `groups[].children[]` 是一个阵容：`count`、`place` 平均名次、`top4`、`win`、`comps[0].units` 最常见的棋盘、`carryUnits` 每人平均带几件装备、`units` 每个英雄每个星级的局数、`levels` `[等级, 局数, 名次之和]`、`unitItems` 谁带什么。选取率 = `count` ÷ 最外层的 `count` |
 | `tftacademy.com/api/tierlist/comps?set=19` | `guides[]`：`tier`、`title`、`metaTitle`、`compSlug`（网页地址的最后一段）、`style`、`finalComp`（英雄、装备、站位）、`mainChampion`、`updated`。`isPublic` 是 false 的跳过，`displayIndex` ≥ 1000 的没排进网页榜单 |
 
-`check.py`、`sites.py` 不打包进公开版（`packaging/TftHelper.spec` 的 `excludes`，exe 自检会确认）。
+`check.py`、`sites.py` 不打包进 `TftHelper.exe`（`packaging/TftHelper.spec` 的 `excludes`，exe 自检会确认）。
 
 ## 数据接口
 

@@ -31,7 +31,7 @@
 ## 安全与合规
 
 - 不读写游戏内存、不注入、不模拟鼠标键盘、不改游戏文件，不需要管理员权限。
-- 只截取游戏画面上的两条，在本机认出海克斯三选一、选装备时的名字（不上传），只显示 MetaTFT 的 **档位** 和装备的适配英雄，
+- 平时只截取游戏画面上的两条，在本机认出海克斯三选一、选装备时的名字（不上传），只显示 MetaTFT 的 **档位** 和装备的适配英雄，
   不显示胜率、平均名次，也不看你这一局的阵容：
   Riot 的 [TFT 开发者政策](https://support-developer.riotgames.com/hc/en-us/articles/22698732381587-Teamfight-Tactics) 不允许对局中的应用根据玩家当前的对局状态给建议。
 - 其他内容是 MetaTFT 统计好的版本数据；“装备”页按你自己点的散件推荐阵容（手动输入，不认画面）。
@@ -41,10 +41,10 @@
 ```bash
 pip install -e ".[dev]"
 python -m pytest -q                 # 界面测试在没有显示器的机器上用 QT_QPA_PLATFORM=offscreen
-python -m tft_helper                # 打开小窗；加 --dev 打开开发者功能（选路、购买框标记、实时建议……，公开版没有）
+python -m tft_helper                # 打开小窗；加 --dev 打开开发者功能（选路、购买框标记、实时建议……，平时关着）
 python tools/mtft.py comps --top 15 # 查 MetaTFT 数据（见 docs/METATFT-KIT.md）
 python tools/mtft.py check          # 和 tactics.tools、TFT Academy 互相核对阵容强弱（公开版没有）
-python tools/vod.py 录像.mp4        # 一局录像 → 每回合的变阵时间线（研究用，公开版没有，见 docs/VOD-KIT.md）
+python tools/vod.py 录像.mp4        # 一局录像 → 每回合的变阵时间线（研究用，见 docs/VOD-KIT.md）
 ```
 
 打包：`pip install -e ".[build]"` 后 `python -m PyInstaller packaging/TftHelper.spec --noconfirm`。
