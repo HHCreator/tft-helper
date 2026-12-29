@@ -205,7 +205,7 @@ class AugmentPicker(QWidget):
 class RouteCard(ClickableRow):
     """一条路：名字、现在该做什么；手里的什么指着它；这个等级先上谁过渡；关键牌追到的概率。点了打开阵容。"""
 
-    def __init__(self, icons: IconCache, planner: Planner, hand: Hand, route: Route, *, picked: bool) -> None:
+    def __init__(self, icons: IconCache, planner: Planner, hand: Hand, route: Route, *, picked: bool, unlocked: frozenset[str] = frozenset()) -> None:
         super().__init__(route.comp.id, card_title_html(route, picked=picked))
         self.setProperty("target", "true" if picked else "false")
         mine = follow.held(hand)
@@ -227,7 +227,7 @@ class RouteCard(ClickableRow):
         team.addWidget(portraits, 0, Qt.AlignmentFlag.AlignVCenter)
         team.addStretch(1)
         self.box.addLayout(team)
-        self.keys = rich_label(card_keys_html(planner, route))
+        self.keys = rich_label(card_keys_html(planner, route, unlocked))
         self.box.addWidget(self.keys)
         for label in (self.why, self.keys):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -253,10 +253,11 @@ def card_why_html(planner: Planner, mine: frozenset[str], route: Route) -> str:
     return "，".join([*parts, dim(f"平时第 {route.comp.avg:.2f}")]) + crowd
 
 
-def card_keys_html(planner: Planner, route: Route) -> str:
+def card_keys_html(planner: Planner, route: Route, unlocked: frozenset[str] = frozenset()) -> str:
+    """unlocked：知道已经解锁了的，不用再提醒。"""
     parts = [f"{unit_html(planner.snap, k.key.unit)} {k.chance:.0%}" for k in route.keys]
     text = dim("追到的概率：") + "　".join(parts)
-    for unit in planner.locked(route.comp):
+    for unit in (u for u in planner.locked(route.comp) if u not in unlocked):
         text += "<br>" + dim(f"{planner.snap.short_name(unit)} 要先解锁{'，得攒几回合' if planner.slow(unit) else ''}：{unlock_text(planner.snap, unit)}")
     return text
 

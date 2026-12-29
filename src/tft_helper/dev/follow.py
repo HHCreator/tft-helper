@@ -127,6 +127,13 @@ def fillers(planner: Planner, hand: Hand, comp: Comp) -> tuple[str, ...]:
     return _most(planner, _seen(planner, comp, level), level)
 
 
+def telling(planner: Planner, hand: Hand, comp: Comp) -> tuple[str, ...]:
+    """手里哪几个最像走这条路的人：走它的人这时常有、别人不常有的，最像的在前。"""
+    seen, usual = _seen(planner, comp, _level(hand)), _usual(planner, _level(hand))
+    lift = {u: (seen.get(u, 0.0) + RARE) / (usual.get(u, 0.0) + RARE) for u in held(hand)}
+    return tuple(sorted((u for u, x in lift.items() if x > 1), key=lambda u: (-lift[u], u)))
+
+
 def common(planner: Planner, hand: Hand, count: int) -> tuple[str, ...]:
     """不管走哪条路，这个等级时场上最常见的几个英雄。"""
     return _most(planner, _usual(planner, _level(hand)), count)
@@ -146,8 +153,10 @@ def _usual(planner: Planner, level: int) -> dict[str, float]:
     return out
 
 
-def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None) -> Advice:
-    """手里的东西最指着哪几条路，最合的在前。found 是算好的 lines（省得再算一遍）。"""
+def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None, stay: Sequence[tuple[Comp, float]] = ()) -> Advice:
+    """手里的东西最指着哪几条路，最合的在前。found 是算好的 lines（省得再算一遍）。
+
+    stay：已经列着的几条，别的要比它高出多少分才顶得掉。跟着一局一直排（coach.py）时用，免得差一点点的几条轮流进出。"""
     found = lines(planner, hand) if found is None else found
     if not found or not (held(hand) or hand.toward or hand.augments or not hand.empty):
         return Advice((), None, ())
@@ -171,6 +180,10 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None) ->
     if led is not None:
         listed.remove(led)
         listed.insert(0, led)
+    if stay:
+        held_on = [x[1] + next((more for c, more in stay if same_line(c, x[2])), 0.0) for x in listed]
+        kept = sorted(range(len(listed)), key=lambda k: (listed[k] is not led, -held_on[k], k))[:SHOWN]
+        listed = [listed[k] for k in sorted(kept)]
     routes = []
     for _, score, comp, clues in listed[:SHOWN]:
         items = planner.items(comp, hand)

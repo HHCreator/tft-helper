@@ -18,6 +18,7 @@ from tft_helper.vod.game import (
     SURE_AFTER,
     AugmentPick,
     Round,
+    benches,
     build,
     position,
     split_rounds,
@@ -28,6 +29,7 @@ from tft_helper.vod.hand import in_hand
 from tft_helper.vod.icons import UNSURE
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.stock import Stock, stocks
+from tft_helper.vod.unlock import first_seen
 
 PLAYED = 60.0                 # 秒：一回合大约这么久。还没过这么久时，当成现在的样子一直留到这时候
 AHEAD = 2 * STAGE_LAG         # 秒：后面接的那个假回合有多长
@@ -47,8 +49,11 @@ class Now:
     picks: tuple[AugmentPick, ...]                  # 每次选海克斯、选装备
     last: Mapping[str, Any]                         # 每种读数最近一次的值：level、gold、shop、items、choice……
     streak: int = 0                                 # 这回合开打以前连着赢了几回合，负的是连着输
+    bench: tuple[str, ...] = ()                     # 装备栏里现在看得见的。hand 里的散件还有带在英雄身上的，其中有的其实已经合成了，看不到
     whole: bool = True                              # 从开局就看着
     over: bool = False                              # 打完了
+    unlocked: frozenset[str] = frozenset()          # 见过的要解锁的英雄：在商店里、场上出现过，就是解锁了
+    opened: tuple[str, ...] = ()                    # 其中这回合、上回合才第一次见到的：刚解锁
 
     @property
     def board(self) -> tuple[str, ...]:
@@ -88,7 +93,8 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
     current = timeline[-1][-1]
     until = max(t, current.t0 + PLAYED)
     ahead = Reading(until, "stage", stage_at(position(current.value) + 1))
-    game = build([*_settled(seen, t), ahead], snap, table, until + AHEAD)[-1]
+    settled = _settled(seen, t)
+    game = build([*settled, ahead], snap, table, until + AHEAD)[-1]
     last = {r.kind: r.value for r in seen}
     whole = position(game.rounds[0].stage) <= position(FROM_START)
     held = stocks(game, snap, kept)
@@ -96,7 +102,10 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
     if game.over:
         return Now(current.value, current.t0, hand, held[-1], tuple(game.rounds), tuple(game.picks), last, whole=whole, over=True)
     rounds = tuple(game.rounds[:-1])
-    out = Now(current.value, current.t0, hand, held[-1], rounds, tuple(game.picks), last, beats_of(game)[-2].streak, whole)
+    met = {u: k for u, k in first_seen(game).items() if u in snap.units and snap.units[u].unlockable}
+    fresh = tuple(u for u, k in met.items() if k >= len(rounds) - 2) if whole else ()
+    bench = next((span.value for span in reversed(benches(settled, until))), ())
+    out = Now(current.value, current.t0, hand, held[-1], rounds, tuple(game.picks), last, beats_of(game)[-2].streak, bench, whole, unlocked=frozenset(met), opened=fresh)
     return replace(out, hand=replace(hand, now=stage_key(current.value), on=frozenset(out.board), sealed=hand.sealed if whole else frozenset()))
 
 

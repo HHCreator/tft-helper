@@ -4,7 +4,9 @@
 该提醒什么照 tips.py 的规矩。它们都不记得上一次的样子，这里只管“和上一次比”：
 
 - 首选不能喊来喊去：新的那条要比原来的高出 MARGIN 分才换，刚拿到指路的纹章、原来那条已经来不及了的例外；
-- 掉了散件、选完海克斯、买了一张便宜牌都不换首选，等到新的一回合、换了场上的人、来了四费五费、凑出两星时再看；
+- 只在新的一回合、来了四费五费、凑出两星、拿到指路的纹章时看要不要换。买了便宜牌、掉了散件、选完海克斯不看；
+  场上换了谁，等这回合打完再看：搜牌的时候场上换来换去，还没定；
+- 已经列着的路，别的要高出 STAY 分才顶得掉；
 - 换了就写一句为什么：哪一样东西让新的那条追上来的。
 
 不联网、不碰界面，也不管画面怎么来：小窗里是现截的（watch.py），考试时是录像里认好的（vod/asif.py）。
@@ -12,18 +14,22 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from tft_helper.data.models import Comp
-from tft_helper.dev.follow import follow, held, in_time, lines, points, same_line
-from tft_helper.dev.routes import Advice, Hand, Planner, Route, round_text
-from tft_helper.dev.tips import Scene, Tip, Weighing, closed, tips, weighing
+from tft_helper.data.snapshot import Snapshot
+from tft_helper.dev.follow import Line, follow, held, in_time, lines, points, same_line, telling
+from tft_helper.dev.routes import Advice, Hand, Planner, Round, Route, round_text
+from tft_helper.dev.tips import DEAR, Scene, Tip, Weighing, closed, tips, weighing
 from tft_helper.vod.board import TraitTable
 from tft_helper.vod.game import position, star_guess
 from tft_helper.vod.now import KEPT, Now, now, this_game
 from tft_helper.vod.reader import Reading
 
-MARGIN = 0.5                  # 换首选：别的路要比原来的首选高出这么多分
+MARGIN = 1.0                  # 换首选：别的路要比原来的首选高出这么多分
+STAY = 0.3                    # 列着的三条：别的路要高出这么多分才换掉一条
 FROM = (2, 1)                 # 从这回合开始排路：第一阶段手里还没什么
 KEEP = 4000                   # 攒了这么多条读数，就把前面几局的扔掉
 
@@ -47,28 +53,45 @@ class View:
 
 @dataclass(frozen=True)
 class Seen:
-    """这一刻看到的，和照它排出来的路。只看读数，不管上一次说过什么。"""
+    """这一刻看到的，和照它给每条路打的分。只看读数，不管上一次说过什么。"""
 
     now: Now | None = None
-    advice: Advice | None = None                 # 还没到排路的时候是 None
+    found: tuple[Line, ...] | None = None        # 还没到排路的时候是 None
     late: tuple[Comp, ...] = ()
 
 
+class Cue(NamedTuple):
+    """值得再看一眼要不要换首选的局面：这些没变，就只是掉了散件、选了海克斯、买了便宜牌，或者场上还在换来换去。"""
+
+    now: Round
+    stars: frozenset[tuple[str, int]]            # 凑出两星、三星的
+    dear: frozenset[str]                         # 手里的四费五费
+    led: frozenset[str]                          # 指路的纹章、海克斯
+
+
 class Coach:
-    def __init__(self, planner: Planner, table: TraitTable | None = None, *, margin: float = MARGIN, kept: int = KEPT) -> None:
+    def __init__(self, planner: Planner, table: TraitTable | None = None, *, margin: float = MARGIN, stay: float = STAY, kept: int = KEPT) -> None:
         self.planner = planner
         self.table = table or TraitTable.from_snapshot(planner.snap)
-        self.margin, self.kept = margin, kept
+        self.margin, self.stay, self.kept = margin, stay, kept
         self.readings: list[Reading] = []
         self._forget()
 
     def _forget(self) -> None:
         """新的一局。"""
         self._pick: Comp | None = None
-        self._hand: Hand | None = None           # 上一次定首选时手里有什么
-        self._cue: tuple | None = None           # 上一次看要不要换首选时的局面
+        self._listed: tuple[Comp, ...] = ()      # 上一次列着的
+        self._hand: Hand | None = None           # 首选上一次真排第一时手里有什么：和它比，才说得出别的路凭什么追上来
+        self.cue: Cue | None = None              # 上一次看要不要换首选时的局面
         self._stage = ""
         self._why = self._since = ""
+
+    def renew(self, planner: Planner) -> None:
+        """数据更新了（每小时一次）：这一局接着看，只换数据。"""
+        self.planner, self.table = planner, TraitTable.from_snapshot(planner.snap)
+        comps = {c.id: c for c in planner.comps}
+        self._pick = comps.get(self._pick.id) if self._pick else None
+        self._listed = tuple(comps[c.id] for c in self._listed if c.id in comps)
 
     def feed(self, reading: Reading) -> None:
         self.readings.append(reading)
@@ -78,7 +101,7 @@ class Coach:
         return self.think(self.see(t))
 
     def see(self, t: float) -> Seen:
-        """第 t 秒时的局面，照它排出来的三条路。"""
+        """第 t 秒时的局面，照它给每条路打分。"""
         if len(self.readings) > KEEP:
             self.readings = this_game(self.readings, t) or self.readings[-KEEP // 2:]
         found = now(self.readings, self.planner.snap, self.table, t, self.kept)
@@ -86,53 +109,59 @@ class Coach:
             return Seen(found)
         hand, comps = found.hand, self.planner.comps
         late = tuple(c for c in comps if any(u in hand.sealed and closed(self.planner, u, hand.now) for u in self.planner.main(c)))
-        return Seen(found, follow(self.planner, hand, lines(self.planner, hand, [c for c in comps if c not in late]) if late else None), late)
+        return Seen(found, tuple(lines(self.planner, hand, [c for c in comps if c not in late])), late)
 
     def think(self, seen: Seen) -> View:
         """和上一次比：首选换不换，该提醒什么。"""
         if seen.now is None or seen.now.over or (self._stage and position(seen.now.stage) < position(self._stage)):
             self._forget()
         self._stage = seen.now.stage if seen.now else ""
-        if seen.advice is None:
+        if seen.found is None:
             return View(seen.now)
-        pick = self._choose(seen.advice, seen.now.hand)
-        routes = tuple(sorted(seen.advice.routes, key=lambda r: r is not pick))
+        hand, cue = seen.now.hand, _cue(self.planner.snap, seen.now.hand)
+        quiet, self.cue = cue == self.cue, cue                   # quiet：没发生值得换路的事
+        hold = math.inf if quiet else self.margin
+        stay = [(c, hold if self._pick and same_line(c, self._pick) else self.stay) for c in self._listed]
+        advice = follow(self.planner, hand, seen.found, stay)
+        pick = self._choose(advice, hand, quiet)
+        routes = tuple(sorted(advice.routes, key=lambda r: r is not pick))
+        self._listed = tuple(r.comp for r in routes)
         scene = Scene(self.planner, seen.now, routes)
         return View(seen.now, routes, self._why, self._since, tips(scene), weighing(scene), seen.late)
 
     # ---- 首选 ----
 
-    def _choose(self, advice: Advice, hand: Hand) -> Route | None:
-        new, cue = advice.pick, _cue(hand)
-        old = next((r for r in advice.routes if self._pick and same_line(r.comp, self._pick)), None)
-        quiet = cue == self._cue                 # 没发生值得换路的事
-        self._cue = cue
+    def _choose(self, advice: Advice, hand: Hand, quiet: bool) -> Route | None:
+        new, old = advice.pick, next((r for r in advice.routes if self._pick and same_line(r.comp, self._pick)), None)
         if new is None:
             return old
-        if old is not None and new is not old:
+        first = new is old                       # 原来的首选现在也排第一
+        if old is not None and not first:
             led = bool(hand.led & set(new.comp.name_ids)) and not self._hand_led(new)
             if not led and (quiet or max(r.score for r in advice.routes) < old.score + self.margin):
                 new = old
         if self._pick is None or not same_line(new.comp, self._pick):
             self._why = because(self.planner, self._hand, hand, self._pick, new)
-            self._since = round_text(hand.now)
-        self._pick, self._hand = new.comp, hand
+            self._since, first = round_text(hand.now), True
+        if first:
+            self._hand = hand
+        self._pick = new.comp
         return new
 
     def _hand_led(self, route: Route) -> bool:
-        """上一次看的时候就已经指着它了。"""
+        """原来的首选还排第一的时候，就已经指着它了。"""
         return self._hand is not None and bool(self._hand.led & set(route.comp.name_ids))
 
 
-def _cue(hand: Hand) -> tuple:
-    """值得再看一眼要不要换首选的局面：这些没变，就只是掉了散件、选了海克斯、买了便宜牌。"""
+def _cue(snap: Snapshot, hand: Hand) -> Cue:
     copies = hand.copies or {}
     stars = frozenset((u, star_guess(n)) for u, n in copies.items() if n >= 3)
-    return hand.now, hand.on, stars, hand.led
+    dear = frozenset(u for u, n in copies.items() if n and snap.unit_cost(u) >= DEAR)
+    return Cue(hand.now, stars, dear, hand.led)
 
 
 def because(planner: Planner, before: Hand | None, hand: Hand, old: Comp | None, new: Route) -> str:
-    """一句话：为什么首选它。old 是原来的首选，before 是上一次看时手里有什么。"""
+    """一句话：为什么首选它。old 是原来的首选，before 是它还排第一时手里有什么。"""
     snap = planner.snap
     if old is not None and not in_time(planner, hand, old):
         return f"过了 {round_text(hand.now)}，{old.name} 来不及搭了"
@@ -161,4 +190,5 @@ def because(planner: Planner, before: Hand | None, hand: Hand, old: Comp | None,
                 f"{'、'.join(map(snap.short_name, locked))} 还没解锁" if locked else "主要英雄已经解锁了")
     if fresh:
         return f"刚到手的 {'、'.join(map(snap.short_name, fresh[:3]))} 是它的人"
-    return "场上这几个更像走这条路的人"
+    same = telling(planner, hand, new.comp)
+    return f"走这条路的人，这时手里也多是 {'、'.join(map(snap.short_name, same[:3]))}" if same else "场上这几个更像走这条路的人"

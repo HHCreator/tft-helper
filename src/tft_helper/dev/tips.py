@@ -5,8 +5,8 @@
 
 - 商店里来了前三条用得上的四费五费、首选的关键牌，马上说；
 - 选秀前一回合（几-3）和选秀时，列最想要的散件和英雄，各给哪条路；
-- 前三条里主要英雄还没解锁的，写条件、手里谁凑得上，赶在打野怪的几-7；
-- 手里合得出、列出来的路都要的装备才催；二阶段连着输的时候不催，连赢三回合以上时说能多拿几块；
+- 前三条里主要英雄还没解锁的，写条件、凑到多少、谁凑得上，赶在打野怪的几-7；解锁了，只为凑条件上的可以换下来；
+- 装备栏里合得出、列出来的路要的装备才催；二阶段连着输的时候不催，连赢三回合以上时说能多拿几块；
 - 到了 4-2，血多就攒钱升 9，血少就说现在搜有几成；
 - 掉了散件、选完海克斯，只说合什么，不催换路。
 """
@@ -21,8 +21,9 @@ from typing import Iterable, Iterator, Sequence
 
 from tft_helper import itemplan
 from tft_helper.advisor import unlock_text
-from tft_helper.dev.follow import OPEN, held
+from tft_helper.dev.follow import OPEN, fillers, held
 from tft_helper.dev.routes import ODDS, Hand, Planner, Round, Route, hit_chance, round_text
+from tft_helper.vod.game import star_guess
 from tft_helper.vod.now import Now
 from tft_helper.vod.unlock import wanted
 
@@ -34,8 +35,11 @@ STREAK = ((6, 3), (5, 2), (3, 1))        # 连着赢（输）这么多回合以�
 HOT = 3                       # 连赢这么多回合以上，值得为它早点合装备
 STEADY = 55                   # 到了 4-2，血比这多就攒钱升 9
 DECIDE = ((4, 1), (4, 3))     # 从哪回合到哪回合说攒钱还是搜牌
+ROLL, XP = 2, 4               # 刷新一次几块；一次买几点经验（也是几块）
+LOCKED = 2                    # 没解锁的最多说几个
 LEVEL_SOON = 1                # 解锁条件要几级起才算的，差这么多级以内才说
 BEFORE_CAROUSEL = re.compile(r"第\s*(\d)\s*阶段选秀前")       # 过了就再也解锁不了
+COUNTED = re.compile(r"(\d+)(个不同的|独特星级总数的)((?:【.+?】或?)+)")      # 要几个不同的人、几颗星加起来
 MOST = 5                      # 一次最多说几句
 
 
@@ -43,7 +47,7 @@ MOST = 5                      # 一次最多说几句
 class Tip:
     """一句提醒。"""
 
-    kind: str                            # 买 / 选秀 / 解锁 / 合装备 / 攒钱 / 搜牌 / 先拿着
+    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 攒钱 / 搜牌 / 先拿着
     text: str
     units: tuple[str, ...] = ()          # 说的是哪几个英雄、装备：画图标用，也看得出是不是同一件事
     items: tuple[str, ...] = ()
@@ -84,10 +88,10 @@ class Scene:
         return tuple(r for r in self.routes if unit in r.comp.units)
 
     def called(self, routes: Sequence[Route]) -> str:
-        """这几条路怎么叫：列出来的三条都是就说“三条都”。"""
+        """这几条路怎么叫：首选就叫首选，别的叫主要英雄那条，列出来的都是就说“几条路都”。"""
         if len(routes) == len(self.routes) > 1:
             return "几条路都"
-        return "、".join(self.titles[r.comp.id] for r in routes) + " "
+        return "、".join("首选" if r is self.routes[0] else f"{self.titles[r.comp.id]}那条" for r in routes)
 
     @cached_property
     def titles(self) -> dict[str, str]:
@@ -97,8 +101,19 @@ class Scene:
 
     @cached_property
     def plans(self) -> tuple[itemplan.CompPlan, ...]:
-        """每条路里散件怎么分。"""
+        """每条路里散件怎么分，带在英雄身上的也算。"""
         return tuple(self.plan(r, self.hand.parts) for r in self.routes)
+
+    @cached_property
+    def loose(self) -> Counter[str]:
+        """装备栏里的散件。叫人合什么只看这些：带到英雄身上的多半已经和别的合成了，画面上看不到。"""
+        items = self.planner.snap.items
+        return Counter(i for i in self.now.bench if i in items and items[i].kind == "component")
+
+    @cached_property
+    def ready(self) -> tuple[itemplan.CompPlan, ...]:
+        """只拿装备栏里的散件，每条路里怎么分。"""
+        return tuple(self.plan(r, self.loose) for r in self.routes)
 
     def plan(self, route: Route, parts) -> itemplan.CompPlan:
         return itemplan.plan_comp(self.planner.snap, route.comp, parts, self.hand.built, self.planner.generic)
@@ -121,7 +136,7 @@ def closed(planner: Planner, unit: str, now: Round) -> bool:
 def buying(s: Scene) -> Iterator[Tip]:
     """商店里来了用得上的四费五费，或者首选的关键牌。"""
     keys = {k.key.unit: k.key for r in s.routes[:1] for k in r.keys}
-    for unit in dict.fromkeys(u for u in s.now.shop if u):
+    for unit in sorted(dict.fromkeys(u for u in s.now.shop if u), key=lambda u: s.routes[0] not in s.using(u)):
         routes, have, key = s.using(unit), s.have(unit), keys.get(unit)
         cost = s.planner.snap.unit_cost(unit)
         if not routes or have >= max(PAIR if cost >= DEAR else 0, key.need if key else 0):
@@ -132,27 +147,35 @@ def buying(s: Scene) -> Iterator[Tip]:
 
 def wishes(s: Scene) -> Iterator[Tip]:
     """选秀想要什么：再拿到哪种散件，能合的装备最值钱；哪几个英雄最缺。"""
-    if s.at[0] < 2 or s.at[1] not in (CAROUSEL - 1, CAROUSEL):
+    choosing = s.at[1] == CAROUSEL and not s.now.last.get("bar")          # 正在选：自己的购买框看不见。选完回来就不说了
+    if s.at[0] < 2 or not (s.at[1] == CAROUSEL - 1 or choosing):
         return
     parts, heroes = wanted_parts(s), wanted_heroes(s)
     if parts:
-        yield Tip("选秀", "散件：" + "、".join(f"{s.name(part)}（{s.name(item)}，{s.called(routes).strip()}要）" for part, item, routes in parts[:WISHES]),
+        yield Tip("选秀", "散件想要 " + "、".join(f"{s.name(part)}（合 {s.name(item)}{_whose(s, routes)}）" for part, item, routes in parts[:WISHES]),
                   items=tuple(p for p, _, _ in parts[:WISHES]))
     if heroes:
-        yield Tip("选秀", "英雄：" + "、".join(f"{s.name(u)}（{s.called(s.using(u)).strip()}用得上，手里 {s.have(u)} 张）" for u in heroes[:HEROES]), units=tuple(heroes[:HEROES]))
+        yield Tip("选秀", "英雄想要 " + "、".join(s.name(u) + (f"（有 {s.have(u)} 张）" if s.have(u) else "") for u in heroes[:HEROES]), units=tuple(heroes[:HEROES]))
+
+
+def _whose(s: Scene, routes: Sequence[Route]) -> str:
+    """只有首选要的不用说，别的写明是哪条路要的。"""
+    return "" if len(routes) == 1 and routes[0] is s.routes[0] else f"，{s.called(routes)}要"
 
 
 def wanted_parts(s: Scene) -> list[tuple[str, str, tuple[Route, ...]]]:
-    """[(散件, 拿它合什么, 哪几条路要)]：多拿一个以后，各条路装备的分数加起来涨得最多的在前。首选的算双份。"""
+    """[(散件, 拿它合什么, 哪几条路要)]：多拿一个以后，各条路装备的分数加起来涨得最多的在前。首选的算双份。
+
+    拿了马上合得出的涨得多；装备栏空着时，是最想要的那件要用、先留着的。"""
     out = []
     for part in (i.id for i in s.planner.snap.components()):
-        more = Counter(s.hand.parts) + Counter([part])
         gains, items = {}, Counter()
-        for k, (route, before) in enumerate(zip(s.routes, s.plans)):
-            after = s.plan(route, more)
+        for k, (route, before) in enumerate(zip(s.routes, s.ready)):
+            after = s.plan(route, s.loose + Counter([part]))
             gain = (after.score - before.score) * (2 if k == 0 else 1)
-            new = Counter(n.item for n in after.craft if not n.generic) - Counter(n.item for n in before.craft)
-            item = next((i for i in new.elements() if part in s.planner.snap.items[i].composition), "")
+            made = Counter(n.item for n in after.craft if not n.generic) - Counter(n.item for n in before.craft)
+            saved = Counter(r.need.item for r in after.keep if r.have == part and not r.need.generic) - Counter(r.need.item for r in before.keep)
+            item = next((i for new in (made, saved) for i in new.elements() if part in s.planner.snap.items[i].composition), "")
             if gain > 0 and item:
                 gains[route.comp.id] = gain
                 items[item] += gain
@@ -163,42 +186,63 @@ def wanted_parts(s: Scene) -> list[tuple[str, str, tuple[Route, ...]]]:
 
 
 def wanted_heroes(s: Scene) -> list[str]:
-    """最缺的英雄：首选的主 C、主要英雄在前，然后是几条路都用得上的四费五费。凑够了的不算。"""
+    """最缺的英雄：首选的主 C、主要英雄在前，然后是几条路都用得上的四费五费。凑够了的、还没解锁的不算。"""
     score: Counter[str] = Counter()
     for k, route in enumerate(s.routes):
         needs = {key.key.unit: (key.key.need, key.key.weight) for key in route.keys}
         for unit in route.comp.units:
             need, weight = needs.get(unit, (PAIR if s.planner.snap.unit_cost(unit) >= DEAR else 0, 0.5))
-            if s.have(unit) < need and unit in s.planner.snap.units:
+            if s.have(unit) < need and unit in s.planner.snap.units and unit not in s.hand.sealed:
                 score[unit] += (weight + (unit in s.planner.main(route.comp))) * (2 if k == 0 else 1)
     return [u for u, _ in sorted(score.items(), key=lambda x: (-x[1], x[0]))]
 
 
 def unlocking(s: Scene) -> Iterator[Tip]:
-    """前三条里主要英雄还没解锁的：条件、手里和商店里谁凑得上。"""
+    """前三条里主要英雄还没解锁的：条件、现在凑到多少，备战席上和商店里谁凑得上。首选的在前，最多说 LOCKED 个。"""
     level, snap = s.now.level or 0, s.planner.snap
-    seen: set[str] = set()
-    for route in s.routes:
-        for unit in s.planner.locked(route.comp):
-            info = snap.units[unit]
-            if unit not in s.hand.sealed or unit in seen or unit not in s.planner.main(route.comp) or level < info.unlock_level - LEVEL_SOON:
-                continue
-            seen.add(unit)
-            text = f"{s.name(unit)}还没解锁，{s.called(tuple(r for r in s.routes if unit in s.planner.main(r.comp)))}要：{unlock_text(snap, unit).rstrip('。')}"
-            mine = wanted(info, sorted(held(s.hand)), snap)
-            shop = wanted(info, [u for u in dict.fromkeys(s.now.shop) if u and u not in mine], snap)
-            text += (f"；手里能凑的有 {s.names(mine)}" if mine else "") + (f"；商店里有 {s.names(shop)}" if shop else "")
-            yield Tip("解锁", f"{text}。最好赶在 {round_text((s.at[0], CREEPS))}", units=(unit, *mine, *shop))
+    locked = [u for r in s.routes for u in s.planner.locked(r.comp) if u in s.hand.sealed and u in s.planner.main(r.comp) and level >= snap.units[u].unlock_level - LEVEL_SOON]
+    for unit in list(dict.fromkeys(locked))[:LOCKED]:
+        info, so_far = snap.units[unit], progress(s, snap.units[unit].unlock)
+        others = () if unit in s.planner.main(s.routes[0].comp) else tuple(r for r in s.routes if unit in s.planner.main(r.comp))
+        mine = wanted(info, sorted(held(s.hand) - (set() if so_far is None else set(s.now.board))), snap)
+        shop = wanted(info, [u for u in dict.fromkeys(s.now.shop) if u and u not in held(s.hand)], snap)
+        text = f"{s.name(unit)}还没解锁" + (f"（{s.called(others)}要）" if others else "") + f"：{unlock_text(snap, unit).rstrip('。')}"
+        text += "" if so_far is None else f"，场上现在 {so_far}"
+        text += (f"；{'手里' if so_far is None else '备战席上'}能凑的有 {s.names(mine)}" if mine else "") + (f"；商店里有 {s.names(shop)}" if shop else "")
+        yield Tip("解锁", f"{text}。最好赶在 {round_text((s.at[0], CREEPS))}", units=(unit, *mine, *shop))
+
+
+def progress(s: Scene, condition: str) -> int | None:
+    """解锁条件要的是几个不同的人、加起来几颗星时，场上现在凑到多少。别的条件数不出来，是 None。"""
+    found = COUNTED.match(condition)
+    if not found:
+        return None
+    snap, named = s.planner.snap, set(re.findall("【(.+?)】", found[3]))
+    mine = {u for u in s.now.board if u in snap.units and named & {snap.name(t) for t in snap.units[u].traits}}
+    return len(mine) if found[2].startswith("个") else sum(star_guess(max(1, s.have(u))) for u in mine)
+
+
+def swapping(s: Scene) -> Iterator[Tip]:
+    """刚解锁了的：场上只为凑它的条件、首选又用不上的，可以换下来了。"""
+    if not s.routes:
+        return
+    snap, pick = s.planner.snap, s.routes[0]
+    staying = {*pick.comp.units, *fillers(s.planner, s.hand, pick.comp)}
+    for unit in s.now.opened:
+        if unit in s.planner.main(pick.comp):
+            passing = [u for u in wanted(snap.units[unit], s.now.board, snap) if u not in staying]
+            if passing:
+                yield Tip("换下", f"{s.name(unit)}解锁了，场上的 {s.names(passing)} 首选用不上，可以换下来", units=(unit, *passing))
 
 
 def crafting(s: Scene) -> Iterator[Tip]:
-    """手里合得出的里面，最该先合哪件、先给谁带。二阶段连着输的时候不急着合。"""
+    """装备栏里合得出的里面，最该先合哪件、先给谁带。二阶段连着输的时候不急着合。"""
     streak = s.now.streak
     if not s.routes or (s.at[0] == 2 and streak < 0):
         return
     worth: Counter[str] = Counter()
     users: dict[str, list[Route]] = {}
-    for route, plan in zip(s.routes, s.plans):
+    for route, plan in zip(s.routes, s.ready):
         for need in {n.item: n for n in plan.craft}.values():
             worth[need.item] += need.value
             users.setdefault(need.item, []).append(route)
@@ -209,7 +253,9 @@ def crafting(s: Scene) -> Iterator[Tip]:
     who = bearer(s, item)
     text = f"能合 {s.name(item)}，{s.called(routes)}要" + (f"，先给 {s.name(who)} 带" if who else "")
     if streak >= HOT:
-        text = f"连赢 {streak} 回合，" + text + f"。再赢一回合多拿 {streak_gold(streak + 1)} 块"
+        text = f"连赢 {streak} 回合，" + text
+        if s.at[1] not in (CAROUSEL, CREEPS):            # 选秀不打，打野怪不算连胜
+            text += f"。这回合再赢，下回合多拿 {streak_gold(streak + 1)} 块"
     yield Tip("合装备", text, units=(who,) if who else (), items=(item,))
 
 
@@ -229,13 +275,21 @@ def saving(s: Scene) -> Iterator[Tip]:
     if health > STEADY:
         yield Tip("攒钱", f"血量 {health}，够稳：默认攒钱升 9 级，不急着把钱搜光")
         return
-    level = s.now.level or 0
-    key = s.planner.carry(route.comp)
+    level, gold, key = s.now.level or 0, s.now.gold or 0, s.planner.carry(route.comp)
     if key is None or level not in ODDS or s.have(key.unit) >= key.need or key.unit in s.hand.sealed:
         return
-    shops = (s.now.gold or 0) // 2 + 1
-    chance = hit_chance(level, key.cost, key.need, shops, s.have(key.unit), round(s.planner.usual[key.unit], 2), s.planner.others(key.unit))
-    yield Tip("搜牌", f"血量 {health}，偏低：现在 {level} 级把 {s.now.gold} 块都搜掉，{s.name(key.unit)}（手里 {s.have(key.unit)} 张）凑到两星大约 {chance:.0%}", units=(key.unit,))
+    cost = to_next_level(s) if level == route.level - 1 else None          # 还差一级的，先算上升级要花的
+    first = f"花 {cost} 块升 {level + 1} 级，再" if cost is not None and gold - cost >= ROLL else ""
+    if first:
+        level, gold = level + 1, gold - cost
+    chance = hit_chance(level, key.cost, key.need, gold // ROLL + 1, s.have(key.unit), round(s.planner.usual[key.unit], 2), s.planner.others(key.unit))
+    yield Tip("搜牌", f"血量 {health}，偏低：{first or f'{level} 级'}把剩下的 {gold} 块都搜掉，{s.name(key.unit)}（有 {s.have(key.unit)} 张）凑到两星大约 {chance:.0%}", units=(key.unit,))
+
+
+def to_next_level(s: Scene) -> int | None:
+    """升到下一级还要花几块：4 块钱 4 点经验。没看清经验时是 None。"""
+    have, need = s.now.last.get("xp") or (0, 0)
+    return -(-(need - have) // XP) * XP if need > have else None
 
 
 def holding(s: Scene) -> Iterator[Tip]:
@@ -247,7 +301,7 @@ def holding(s: Scene) -> Iterator[Tip]:
         yield Tip("先拿着", f"{s.names(many)}：两条路以上用得上，先别卖", units=tuple(many))
 
 
-RULES = (buying, unlocking, wishes, crafting, saving, holding)      # 急的在前
+RULES = (buying, swapping, unlocking, wishes, crafting, saving, holding)      # 急的在前
 
 
 def tips(scene: Scene) -> tuple[Tip, ...]:
