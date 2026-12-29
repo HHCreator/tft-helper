@@ -23,6 +23,12 @@ jobs:
       - run: python -m pytest -q -rs
         env:
           TFT_HELPER_WINDOWS_E2E: ${{ matrix.os == 'windows-latest' && '1' || '' }}
+      # 真的小窗开着、点过、盖在卡片上时认不认得出海克斯。要单独跑：上面的界面测试把 Qt 设成了不显示窗口
+      - run: python -m pytest -q -rs -s tests/test_tft_covered.py
+        if: matrix.os == 'windows-latest'
+        env:
+          TFT_HELPER_WINDOWS_E2E: "1"
+          PYTHONIOENCODING: utf-8
       - name: MetaTFT 数据地址能不能用（只看看，不影响结果）
         if: matrix.os == 'ubuntu-latest'
         continue-on-error: true

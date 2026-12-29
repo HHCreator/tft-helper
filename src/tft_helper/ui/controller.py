@@ -2,6 +2,7 @@
 
 - 局内显示海克斯、装备评级：后台线程认海克斯三选一、选装备的面板（ui/live.py），认出来就在游戏上画档位（ui/badges.py），
   “海克斯”页、“装备”页的装备榜最上面也列出来；菜单里可以关掉（记在设置里），关掉时线程停下、放掉文字识别引擎；
+- 小窗盖住了海克斯的名字时认不出来：小窗先缩成小按钮让开，选完 BACK_MS 毫秒以后再展开（菜单里可以关掉）；
 - 保存识别截图：等 CAPTURE_DELAY_S 秒（先切回游戏）再截，存到 %LOCALAPPDATA%\\tft-helper\\captures，排查认不出来时用；
 - 检查更新：后台线程问 GitHub，结果用对话框告诉用户，有新版本时可以打开下载页；
 - 卸载（只有打包后的程序才有）：问一下，确定就交给 uninstall.ps1，程序马上退出。
@@ -15,7 +16,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QRect, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -26,6 +27,7 @@ from tft_helper.settings import data_dir
 from tft_helper.ui.badges import AugmentBadges, ItemBadges
 from tft_helper.ui.live import AugmentWorker
 from tft_helper.ui.overlay import Overlay
+from tft_helper.vision.titles import SLOTS, title_rect
 from tft_helper.vision.watcher import AugmentView, save_capture
 
 logger = logging.getLogger(__name__)
@@ -33,6 +35,8 @@ logger = logging.getLogger(__name__)
 TITLE = "云顶之弈助手"
 # “保存识别截图”点了以后等几秒再截：点菜单时游戏不在前台（全屏的游戏还会缩下去），留时间切回游戏
 CAPTURE_DELAY_S = 5
+# 三选一的卡看不见多久以后，让开的小窗再展开：刷新、收起来看一眼棋盘时别来回闪
+BACK_MS = 1500
 
 
 class Dialogs:
@@ -97,6 +101,12 @@ class Controller(QObject):
         self.capture_timer.setInterval(1000)
         self.capture_timer.timeout.connect(self._capture_tick)
 
+        self.worker.window = int(window.winId())
+        self.back_timer = QTimer(self)
+        self.back_timer.setSingleShot(True)
+        self.back_timer.setInterval(BACK_MS)
+        self.back_timer.timeout.connect(window.step_back)
+
         window.badges_toggled.connect(self.set_badges)
         window.save_capture.connect(self.save_capture)
         window.check_update.connect(self.check_update)
@@ -135,7 +145,20 @@ class Controller(QObject):
         shown = view if self.window.badges_action.isChecked() else None
         self.badges.show_view(shown)
         self.item_badges.show_view(shown)
+        self._make_room(view)
         self.window.set_live(view)
+
+    def _make_room(self, view: AugmentView) -> None:
+        """小窗挡住了海克斯的名字就让开，三选一结束了再回来。"""
+        if view.blocked and view.game is not None:
+            self.back_timer.stop()
+            dpr = self.badges.dpr()
+            self.window.step_aside([QRect(round(r.left / dpr), round(r.top / dpr), round(r.width / dpr), round(r.height / dpr))
+                                    for r in (title_rect(slot, view.game) for slot in SLOTS)])
+        elif view.visible:
+            self.back_timer.stop()
+        elif not self.back_timer.isActive():
+            self.back_timer.start()
 
     def save_capture(self) -> None:
         """⋯ → 保存识别截图：倒数 capture_delay 秒（显示在小窗底部）再截，留时间切回游戏。"""

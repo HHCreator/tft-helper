@@ -14,6 +14,7 @@ from PySide6.QtCore import QObject, Signal
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.vision.augments import AugmentIndex
 from tft_helper.vision.items import ItemIndex
+from tft_helper.vision.screen import window_rect
 from tft_helper.vision.watcher import AugmentView, AugmentWatcher
 
 logger = logging.getLogger(__name__)
@@ -81,9 +82,11 @@ class AugmentWorker(ScreenWorker):
     """局内认海克斯、装备，changed 带的是 AugmentView。"""
 
     def __init__(self, make_watcher: Callable[..., AugmentWatcher] = AugmentWatcher) -> None:
-        super().__init__(lambda: make_watcher(lambda: self.index, items=lambda: self.items), AugmentView, "tft-augments")
+        super().__init__(lambda: make_watcher(lambda: self.index, items=lambda: self.items, cover=lambda: window_rect(self.window)),
+                         AugmentView, "tft-augments")
         self.index: AugmentIndex | None = None
         self.items: ItemIndex | None = None
+        self.window = 0      # 小窗的窗口句柄：它盖着的地方认不出来，后台线程要知道它在哪
 
     def set_snapshot(self, snap: Snapshot) -> None:
         """数据下载好（或者换了赛季）时换一份名称索引。在界面线程里调用；后台线程下次轮询时用新的。"""
