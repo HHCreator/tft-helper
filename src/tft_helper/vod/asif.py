@@ -301,7 +301,7 @@ def table(found: Sequence[Played], words: str, short: bool = False) -> list[str]
         return out
     out[-1] += f"；一回合说 {sum(p.tips for p in found) / max(1, sum(p.rounds for p in found)):.1f} 句"
     said, done, luck, others = (sum((getattr(p, name) for p in found), Counter()) for name in ("said", "done", "luck", "others"))
-    for when, words in (("早", "三阶段以前"), ("晚", "四阶段起")):
+    for when, words in (("早", "二、三阶段"), ("晚", "四阶段起")):
         out.append(f"  “买”（{words}）首选用得上的他买了 {share(done['首选' + when], said['首选' + when])}，别的路用得上的 {share(done['别的路' + when], said['别的路' + when])}；"
                    f"没提醒的四费五费 {share(others['买了' + when], others['见到' + when])}")
     for kind, what, against in (
