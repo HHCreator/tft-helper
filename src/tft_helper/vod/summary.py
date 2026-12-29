@@ -28,6 +28,7 @@ DOWN = 5                      # 一回合搜这么多次以上算大搜
 MIN_SPLIT = 8                 # 至少这么多局才按血量分成两半比名次；至少选过这么多次才看爱选哪一类海克斯
 MIDGAME = "4-2"               # 每位选手一行时，写到这回合手里有什么
 LEVELS = (6, 7, 8, 9)         # 每局一行的表里，写哪回合升到这几级
+MOST_GOALS = 4                # 为解锁谁临时上过人，写次数最多的几个
 FRAMES = (("3-1", "3-1 以前"), ("3-7", "3-2 到 3-7"))      # 定下来得早不早分三段，剩下的是 LATE
 LATE = "4-1 以后"
 
@@ -343,6 +344,10 @@ def _reasons(digests: Sequence[Digest], snap: Snapshot) -> list[str]:
         out.append(f"  和没有大变阵的 {len(calm)} 回合比：" + "，".join(f"{name} {share(turns, name)} 比 {share(calm, name)}" for name in ANYTIME))
     if turns:
         out.append(_changed(digests, snap))
+    if errands := [e for d in digests for e in d.errands]:
+        most = Counter(e.goal for e in errands).most_common(MOST_GOALS)
+        out.append(f"为解锁临时上人 {len(errands)} 次（{sum(bool(d.errands) for d in digests)} 局，一共 {sum(len(e.helpers) for e in errands)} 个），"
+                   "来和走都不算进大变阵；最多的是给 " + "、".join(f"{snap.short_name(u)} {n} 次" for u, n in most))
     landed = [d.landed for d in digests if d.landed]
     if landed:
         out.append(f"定下来的那回合（{len(landed)} 局）：{count(landed, '局')}")

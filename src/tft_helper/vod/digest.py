@@ -20,12 +20,13 @@ from tft_helper.dev.follow import follow, same_line
 from tft_helper.dev.routes import LOCK, TIE, Advice, Hand, Planner, round_text, strong_comps
 from tft_helper.vod.choice import SHOWN_ROUTES, Choice, Lead, choice, leads, pointing
 from tft_helper.vod.course import Course, course
-from tft_helper.vod.game import MIN_TURN, Game, Round, carousel, likely_comp, position, stage_key
+from tft_helper.vod.game import MIN_TURN, Game, Round, carousel, final_comp, position, stage_key
 from tft_helper.vod.nudge import Nudge, fields, nudge_text, nudges, used_from
 from tft_helper.vod.prep import Prep, arrivals, came, pieces_text, prepare, windfalls
 from tft_helper.vod.stock import Stock, stocks
 from tft_helper.vod.truth import Check
 from tft_helper.vod.truth import text as check_text
+from tft_helper.vod.unlock import Errand, errand_text, first_seen, lately, unlocked, wanted
 
 POINTS = tuple(round_text(start) for start, _ in LOCK.values())    # 3-2、3-5、4-2、5-1
 EARLY = ("2-2", "2-5")        # 有的路二阶段就定了，这时也给选路打两次分：只在汇总里写猜中几成，不列手里有什么
@@ -35,7 +36,6 @@ MANY_DOUBTS, MANY_UNSURE = 4, 0.3     # 疑点到这么多处、或者棋盘没�
 FIRST_LEVEL = 5               # 从升 5 开始写：前面的都是自动升的
 LATEST_FIRST = "3-1"          # 从这回合以后才看到的，算只录到半局：定阵点看不全
 BIG_ROLL = 3                  # 一回合搜这么多次以上才单独写出来
-UNLOCK_SOON = 2               # 换上来以后这么多回合里解锁了谁，就算这次变阵凑了它的条件
 XP_GIFT = 10                  # 一次给这么多经验的海克斯（时间跳跃给 32），一回合升两三级不奇怪
 PICKS = {"augment": "三选一", "item": "选装备"}
 
@@ -182,16 +182,14 @@ def moves(game: Game, held: Sequence[Stock], snap: Snapshot) -> tuple[Turn, ...]
     """每个推出来了棋盘的回合换了什么。没有大变阵的也要：看得出升级、选海克斯这些事平时有多常见。"""
     out: list[Turn] = []
     last, like, size = 0, "", 0        # 上一个推出来的棋盘：第几回合的，最像哪个阵容，几个人
-    used = {u for r in game.rounds for u in (*(e.unit for e in r.bought), *(r.board.units if r.board else ()))}
-    # 解锁了但是从来没买的，只是碰巧凑够了条件
-    opened = {u: k for u, k in first_seen(game).items() if u in used and u in snap.units and snap.units[u].unlockable}
+    opened = unlocked(game, snap)
     got = arrivals(game, held)
     for k, r in enumerate(game.rounds):
         if r.board is None:
             continue
         since, until = game.rounds[last].set_at, min(r.set_at, r.t1)
         before = game.rounds[k - 1].level if k else None
-        helpers = ((u, _helpers(snap.units[u], r.entered, snap)) for u, j in opened.items() if k <= j <= k + UNLOCK_SOON and u not in r.entered)
+        helpers = ((u, _helpers(snap.units[u], r.entered, snap)) for u, j in opened.items() if k in lately(game, u, j) and u not in r.entered)
         out.append(Turn(
             r.stage, r.level_start, r.gold_start, r.health, like, r.comp, r.entered, r.left,
             leveled=r.level if None not in (r.level, before) and r.level > before else None,
@@ -209,21 +207,9 @@ def moves(game: Game, held: Sequence[Stock], snap: Snapshot) -> tuple[Turn, ...]
     return tuple(out)
 
 
-def first_seen(game: Game) -> dict[str, int]:
-    """每个英雄第一次出现（商店里、买的、场上）是第几个回合。要解锁的英雄，解锁了才会出现。"""
-    out: dict[str, int] = {}
-    for k, r in enumerate(game.rounds):
-        for u in (*(u for o in r.offers for u in o.units if u), *(e.unit for e in r.bought), *(r.board.units if r.board else ())):
-            out.setdefault(u, k)
-    return out
-
-
 def _helpers(locked: Unit, entered: Iterable[str], snap: Snapshot) -> tuple[str, ...]:
     """新上场的里面，谁在 locked 的解锁条件里。只看靠上场凑的条件：“4个不同的【心之钢】或【天才】弈子”“在登场了【霞】的状态下……”。"""
-    if not any(word in locked.unlock for word in ("不同的", "独特星级", "登场")):
-        return ()
-    named = set(re.findall("【(.+?)】", locked.unlock))
-    return tuple(u for u in entered if named & {snap.name(u), *(snap.name(t) for t in snap.units[u].traits)}) if named else ()
+    return wanted(locked, entered, snap) if any(word in locked.unlock for word in ("不同的", "独特星级", "登场")) else ()
 
 
 @dataclass(frozen=True)
@@ -299,6 +285,7 @@ class Digest:
     early: tuple[Point, ...] = ()       # 二阶段的两个点（EARLY），只拿来给选路打分
     prep: Prep | None = None            # 最后那套的人什么时候到手、怎么来的，什么时候开始看得出来
     course: Course | None = None        # 每回合输赢、过渡、大搜、不顺以后
+    errands: tuple[Errand, ...] = ()    # 为了解锁谁，临时换过哪几个人：不算进大变阵
 
     @property
     def turns(self) -> tuple[Turn, ...]:
@@ -319,20 +306,6 @@ class Digest:
     @property
     def shaky(self) -> bool:
         return len(self.doubts) >= MANY_DOUBTS or len(self.unsure) >= MANY_UNSURE * self.rounds
-
-
-def final_comp(game: Game, snap: Snapshot) -> tuple[str, int, tuple[str, ...], int]:
-    """(最后的阵容, 对上几个, 场上有谁, 是第几个回合)：从后往前找第一个像某个阵容的棋盘，看装备最后给了谁。
-    棋盘没推出来时，用结算页上看到的那几个。都不像时阵容是空的，场上是最后那个棋盘。"""
-    boards = [(k, r.board.units) for k, r in enumerate(game.rounds) if r.board]
-    end = len(game.rounds) - 1
-    if game.rounds[-1].board is None and game.final:
-        boards.append((end, game.final))
-    for k, units in reversed(boards):
-        comp, hits = likely_comp(units, snap, game.carriers)
-        if comp:
-            return comp, hits, units, k
-    return "", 0, boards[-1][1] if boards else (), end
 
 
 def settled_at(rounds: Sequence[Round], units: Iterable[str]) -> str:
@@ -416,6 +389,7 @@ def digest(game: Game, snap: Snapshot, planner: Planner | None = None, label: st
         fields=fields(rounds, snap), nudges=pointed, until=rounds[-1].stage if later else "", early=tuple(early),
         prep=prepare(game, held, snap, line, on_board, clues) if comp else None,
         course=course(game, held, in_hand, on_board, snap, None if old else planner),
+        errands=tuple(e for e in game.errands if position(e.seen) <= position(rounds[-1].stage)),
     )
 
 
@@ -590,6 +564,7 @@ def text(d: Digest, snap: Snapshot) -> str:
     lines += ["  " + turn_text(t, snap) for t in d.turns]
     if d.landed and not d.landed.big:
         lines.append("  " + turn_text(d.landed, snap, landed=True))
+    lines += ["  " + errand_text(e, snap) for e in d.errands]
     if d.prep and d.prep.pieces:
         lines.append("  最后那套的人 " + pieces_text(d.prep, snap))
     if d.cards:
@@ -629,6 +604,7 @@ def to_dict(d: Digest, snap: Snapshot) -> dict[str, Any]:
         "landed": why_text(d.landed, snap) if d.landed else "",
         "carry": [snap.name(d.carry[0]), *d.carry[1:]] if d.landed and d.carry else None,
         "calm": [list(t.reasons) for t in d.moves if not t.big and not t.early],
+        "errands": [errand_text(e, snap) for e in d.errands],
         "prep": asdict(d.prep) if d.prep else None,
         "picks": [{"stage": p.stage, "kind": p.kind, "cards": [snap.name(a) for a in p.cards],
                    "picked": snap.name(p.picked) if p.picked else "", "rerolls": p.rerolls} for p in d.picks],

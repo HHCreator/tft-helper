@@ -12,6 +12,7 @@ from tft_helper.vod.game import ROLL_COST, SAME_MOMENT, Game, Round, Span, at, l
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.report import clock
 from tft_helper.vod.stock import hands
+from tft_helper.vod.unlock import errand_text
 
 SOON = 0.6                    # 同时发生的几件事，读出来可能差这么多秒
 CLOSE = 5.0                   # 捡到的钱，前后差不到这么多秒的写成一行
@@ -27,7 +28,7 @@ def story(game: Game, stage: str, readings: Sequence[Reading], snap: Snapshot) -
     head = f"{stage}（{clock(r.t0)} 起 {round(r.t1 - r.t0)} 秒）" + " ".join(
         x for x in (f"{r.level_start} 级" if r.level_start else "", money, f"{r.health} 血" if r.health is not None else "") if x)
     lines = [f"  +{max(0, round(t - r.t0))} 秒 {what}" for t, what in sorted(events, key=lambda e: e[0])]
-    return "\n".join([head, *lines, *_board(r, snap)])
+    return "\n".join([head, *lines, *_board(game, r, snap)])
 
 
 def _levels(r: Round, readings: Sequence[Reading], end: float) -> list[tuple[float, str]]:
@@ -104,7 +105,7 @@ def _sales(game: Game, r: Round, snap: Snapshot) -> list[tuple[float, str]]:
     return out + [(t, f"多了 {gold} 金") for t, _, gold in found]
 
 
-def _board(r: Round, snap: Snapshot) -> list[str]:
+def _board(game: Game, r: Round, snap: Snapshot) -> list[str]:
     lines = []
     if r.board:
         units = "、".join(snap.short_name(u) + (f" {r.stars[u]} 星" if r.stars.get(u, 1) > 1 else "")
@@ -113,6 +114,7 @@ def _board(r: Round, snap: Snapshot) -> list[str]:
     moves = "，".join(f"{word} {'、'.join(map(snap.short_name, who))}" for word, who in (("上", r.entered), ("下", r.left)) if who)
     if moves:
         lines.append(f"  和上回合比 {moves}")
+    lines += [f"  {errand_text(e, snap)}" for e in game.errands if any(r.stage == stage for _, stage in e.passing)]
     if r.fought:
         lines.append("  伤害从高到低 " + "、".join(map(snap.short_name, r.fought)))
     return lines
