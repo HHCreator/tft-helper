@@ -30,9 +30,9 @@ from tft_helper.vod.game import (
 )
 from tft_helper.vod.hud import Frame
 from tft_helper.vod.reader import Reading
+from tft_helper.vod.store import READINGS
 from tft_helper.vod.video import Video
 
-READINGS = ".readings.jsonl"
 RECORD = ".metatft.json"      # 一局一个文件的录像，旁边放着 MetaTFT 对这一局的记录（truth.py）
 SEAM = 1.0                    # 接的地方隔开几秒（真正少了多久不知道）
 MOST_MISSED = 4               # 换文件时最多少几个回合：再多就当成别的局

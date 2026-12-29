@@ -8,6 +8,9 @@ from typing import Generator, Iterable
 from tft_helper.vod.hud import Frame
 
 
+RUN_UP = 1.0                  # 秒：跳过去落在哪一帧会差一点，所以往前多退这么久，再一帧帧数到要的时间
+
+
 class VideoError(RuntimeError):
     pass
 
@@ -43,14 +46,15 @@ class Video:
         import cv2
 
         capture = self._open()
+        begin = max(0.0, self.start - RUN_UP)
         try:
-            if self.start > 0:
-                capture.set(cv2.CAP_PROP_POS_MSEC, self.start * 1000)
+            if begin > 0:
+                capture.set(cv2.CAP_PROP_POS_MSEC, begin * 1000)
             wanted, index = self.start, 0
             while capture.grab():
                 t = float(capture.get(cv2.CAP_PROP_POS_MSEC)) / 1000
                 if t <= 0 and index:      # 有些文件没有时间戳：按帧数算
-                    t = self.start + index / self.fps
+                    t = begin + index / self.fps
                 index += 1
                 if self.end is not None and t > self.end:
                     return
