@@ -162,10 +162,11 @@ def test_watching_someone_else_in_the_middle_of_a_game(whole, zh, table, looks):
 
 def test_two_rounds_going_on_at_the_same_time():
     """文件一开头就在看别人，自己开了一局以后还时不时切回去看：两边的回合都接得上自己那一串，看得久的是自己的。"""
-    stages = [(0, "5-6"), (40, "5-7"), (90, "1-2"), (120, "1-3"), (137, "6-1"), (156, "1-4"), (175, "6-3"), (190, "7-7"), (192, "6-3"),
+    stages = [(0, "5-6"), (40, "5-7"), (90, "1-2"), (120, "1-3"), (137, "6-1"), (156, "1-4"),
+              (171, "6-1"), (175, "6-3"), (190, "7-7"), (192, "6-3"),                             # 刚切过去的一眼，和那边认错的一眼
               (204, "2-1"), (264, "2-2"), (330, "2-3")]
     rows = [Reading(float(t), "stage", stage) for t, stage in stages]
-    assert T.visits(rows, 400.0) == [(137, 156), (175, 204)]
+    assert T.visits(rows, 400.0) == [(137, 156), (171, 204)]
 
 
 def test_nothing_is_dropped_when_nobody_else_was_watched(whole):

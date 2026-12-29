@@ -129,15 +129,13 @@ def visits(readings: Sequence[Reading], end: float) -> list[tuple[float, float]]
         if k in home:
             lines[home[k]].append(span)
     long = [sum(s.seconds for s in line) for line in lines]
+    away = [k in home and any(long[i] > long[home[k]] and line[0].t0 < span.t0 < line[-1].t0 for i, line in enumerate(lines))
+            for k, span in enumerate(found)]
     out: list[tuple[float, float]] = []
     for k, span in enumerate(found):
-        follows = bool(out) and out[-1][1] == span.t0
-        away = follows if k not in home else any(
-            long[i] > long[home[k]] and line[0].t0 < span.t0 < line[-1].t0 for i, line in enumerate(lines))
-        if away and follows:
-            out[-1] = (out[-1][0], span.t1)
-        elif away:
-            out.append((span.t0, span.t1))
+        after = next((j for j in range(k + 1, len(found)) if j in home), k)
+        if away[k] or (k not in home and (away[after] or (out and out[-1][1] == span.t0))):       # 哪一串都没放的，跟着旁边的走
+            out[-1:] = [(out[-1][0], span.t1)] if out and out[-1][1] == span.t0 else [*out[-1:], (span.t0, span.t1)]
     return out
 
 

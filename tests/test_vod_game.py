@@ -102,6 +102,16 @@ def test_a_new_game_starts_when_the_round_number_starts_over():
     assert [[s.value for s in g] for g in games] == [["5-6", "5-7"], ["1-1", "1-2", "1-3"]]
 
 
+def test_a_round_number_half_covered_for_a_moment():
+    """鼠标挡住一半，“1-2”读成了“1-3”，几秒以后又读对了：不是开了新的一局，中间那回合也还在。"""
+    for stages in (("1-1", "1-3", "1-2", "1-3", "1-4"), ("2-1", "2-4", "2-2", "2-3", "2-4")):
+        log = Log()
+        for t, stage in zip((0, 32, 37, 70, 110), stages):
+            log(t, stage=stage)
+        (timeline,) = split_rounds(log.rows, 150)
+        assert [(s.value, s.t0) for s in timeline] == list(zip((stages[0], *stages[2:]), (0, 37, 70, 110)))
+
+
 def test_missing_rounds_are_accepted_when_they_last(zh):
     """主播切走了几回合：跳过去的回合停留够久就信。"""
     log = Log()(0, stage="2-1")(30, stage="3-3")(60, stage="3-5")

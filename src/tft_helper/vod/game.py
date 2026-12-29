@@ -367,6 +367,10 @@ def split_rounds(readings: Sequence[Reading], end: float) -> list[list[Span]]:
     games: list[list[Span]] = []
     for span in spans(readings, "stage", end):
         current = games[-1] if games else None
+        if (current and len(current) > 1 and current[-1].seconds < LONG_ENOUGH
+                and position(current[-2].value) <= position(span.value) < position(current[-1].value)):
+            wrong = current.pop()      # 只待了几秒又退回来：鼠标挡住一半，“1-2”读成了“1-3”
+            current[-1] = Span(current[-1].t0, wrong.t1, current[-1].value)
         if current:
             step = position(span.value) - position(current[-1].value)
             if step == 0:
