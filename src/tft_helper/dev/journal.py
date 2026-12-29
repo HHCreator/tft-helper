@@ -22,7 +22,7 @@ from tft_helper.dev.coach import View
 from tft_helper.dev.follow import points, same_line
 from tft_helper.dev.routes import Planner
 from tft_helper.vod.board import TraitTable
-from tft_helper.vod.game import STAGE_LAG, build, final_comp, position, stage_key
+from tft_helper.vod.game import STAGE_LAG, build, final_comp, stage_key
 from tft_helper.vod.now import Now
 from tft_helper.vod.reader import VERSION, Reading
 from tft_helper.vod.store import READINGS, save_readings
@@ -63,7 +63,8 @@ class Journal:
         self.said: list[Said] = []
         self.lines: tuple[str, ...] = ()         # 打完以后的几句
         self.end: dict[str, Any] = {}            # 最后走了哪条、第几名
-        self._stage, self._over = "", False
+        self._began: float | None = None         # 这一局从第几秒开始的
+        self._over = False
         self._saved = 0.0
 
     def about(self, **meta: Any) -> None:
@@ -78,11 +79,14 @@ class Journal:
         now = view.now
         if now is None:
             return self.lines
-        if self._stage and (position(now.stage) < position(self._stage) or (self._over and not now.over)):
-            self._next(now.rounds[0].t0 - 1)
+        began = now.rounds[0].t0
+        if self._began is not None and began != self._began:
+            self._next(began - 1)
         if not self.name:
             self.name, self._saved = f"对局 {self._today():%Y-%m-%d %H-%M}", t
-        self._stage = now.stage
+        self._began = began
+        if self._over and not now.over:              # 看错了，其实还没打完
+            self._over, self.lines, self.end = False, (), {}
         if now.over:
             fresh, self._over = not self._over, True
             self._finish(t, planner)

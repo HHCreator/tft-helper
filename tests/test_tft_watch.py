@@ -160,6 +160,20 @@ def test_it_looks_less_often_in_the_lobby(planner, engine):
     assert seen[-1][1].next_poll == pytest.approx(W.IDLE_S) and seen[-5][1].next_poll == pytest.approx(W.IDLE_S)
 
 
+def test_winning_without_a_word_on_the_screen(planner, engine, table, tmp_path):  # noqa: F811
+    """赢了以后没有“第几名”的大字，直接回了大厅：自己的购买框一分钟没再出现，就知道打完了，拿了第一。中间切出去的时间不算。"""
+    g = Script(painter(planner).snap, table, stage="6-2", level=6, xp=(4, 20), gold=30, health=(40, 1), shop=units("Sett Nasus Varus Kennen Elise"))
+    g.board("Nasus Thresh Mel Jhin", 12).wait(300, away="lobby")
+    desk = Desk(FakeVideo(g.steps, painter(planner)))
+    watcher = desk.watcher(planner, engine, journal=Journal(tmp_path))
+    desk.watch(watcher, 40)
+    desk.t = 140.0                                                                           # 切出去一百秒再回来
+    seen = desk.watch(watcher, 200)
+    done = next(t for t, v in seen if v.view.now.over)
+    assert 160 < done < 180 and seen[0][1].after == () and seen[-1][1].after[0].startswith("第 1 名")
+    assert '"place": 1' in next(tmp_path.glob("*[0-9].json")).read_text("utf-8")
+
+
 def test_new_data_in_the_middle_of_a_game(planner, details, engine, video):  # noqa: F811
     """数据每小时更新一次：这一局接着看，首选不会因为换了数据就重说一遍。"""
     desk, using = Desk(video), [planner]

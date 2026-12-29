@@ -56,6 +56,7 @@ from tft_helper.vod.icons import (
     http_fetch,
     item_order,
 )
+from tft_helper.vod.game import QUIET
 from tft_helper.vod.reader import HudReader, Names, Reading, Scanner, calibrate
 from tft_helper.vod.text import TextReader
 
@@ -67,6 +68,7 @@ AIM_S, AIM_FRAMES = 0.5, 4              # 还没找到底部那一条时，隔�
 AWAY_S, BACK_S = 1.0, 0.5               # 没有窗口、游戏在后台时，隔多久看一眼
 IDLE_S, IDLE_AFTER_S = 2.0, 120.0       # 这么久没看见自己的购买框（在大厅，或者出局以后看别人打）：看得慢一点
 REST, LEAST_S = 0.5, 0.03               # 看一眼花了多久，至少歇它的几成；最少歇多久
+GAP_S = 3.0                             # 两眼隔得比这还久，中间是切出去了，没在看
 BENCH_HALF = 20                         # 装备栏一格的一半
 WAITS = 5000                            # 最多记这么多次等了几秒
 
@@ -189,7 +191,9 @@ class LiveWatcher:
         self._holes: list[Spot] = []
         self._due: float | None = None                  # 几点该重新算
         self._looked = float("-inf")                    # 上一次几点算的
-        self._shown_at = self._began                    # 最后一次看见自己的购买框
+        self._shown_at = 0.0                            # 最后一次看见自己的购买框
+        self._seen_at = 0.0                             # 上一眼是几点看的
+        self._missing = 0.0                             # 一直在看，却看不见自己的购买框，有几秒了
         self._fresh: float | None = None                # 还没算进去的读数里，最早那条是几点的
         self.looks = 0                                  # 算过几次（测试、诊断用，下面这个也是）
         self.waits: deque[float] = deque(maxlen=WAITS)  # 每次算完时，最早那条新读数等了几秒
@@ -228,8 +232,10 @@ class LiveWatcher:
         if not self._aim(frame):
             return self._say(NOTE_AIMING, AIM_S)
         wait = self._scanner.feed(frame)
+        self._missing += min(t - self._seen_at, GAP_S)
+        self._seen_at = t
         if self._scanner.showing:
-            self._shown_at = t
+            self._shown_at, self._missing = t, 0.0
         idle = t - self._shown_at > IDLE_AFTER_S
         self._look(t)
         now = self._now()
@@ -325,12 +331,14 @@ class LiveWatcher:
 
     def _look(self, t: float) -> None:
         """该重新算了就算一次。"""
-        if self._due is None and self._scanner.showing and t - self._looked >= (RELOOK_S if self._view.now else EVERY_S):
+        now = self._view.now
+        quiet = now is not None and not now.over and self._missing >= QUIET          # 前两名打完，多半没有“第几名”的大字
+        if self._due is None and (quiet or self._scanner.showing) and t - self._looked >= (RELOOK_S if now else EVERY_S):
             self._due = t                           # 第一个回合号要看够几秒才算数：还没有局面时勤快一点
         if self._due is None or t < self._due:
             return
         self._due, self._looked = None, t
-        self._view = self._coach.look(t)
+        self._view = self._coach.look(t, quiet)
         self.looks += 1
         self._after = self.journal.look(t, self._view, self._coach.planner)
         if self._fresh is not None:

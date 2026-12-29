@@ -3,10 +3,10 @@
 只管“现在该说什么”，上一次说过什么、换没换首选是 coach.py 的事。不联网、不碰界面。规矩和为什么这样定，写在模型计划书里（只有自己看得到）；
 这里只有规矩本身：
 
-- 商店里来了前三条用得上的四费五费、首选的关键牌，马上说；
+- 商店里来了前三条用得上的四费五费、首选的关键牌，马上说；四阶段起多半定下来了，只说首选用得上的；
 - 选秀前一回合（几-3）和选秀时，列最想要的散件和英雄，各给哪条路；
 - 前三条里主要英雄还没解锁的，写条件、凑到多少、谁凑得上，赶在打野怪的几-7；解锁了，只为凑条件上的可以换下来；
-- 装备栏里合得出、列出来的路要的装备才催；二阶段连着输的时候不催，连赢三回合以上时说能多拿几块；
+- 装备栏里合得出、列出来的路要的装备才说，有几件就列几件，挑哪件自己定；二阶段连着输的时候不说，连赢三回合以上时说能多拿几块；
 - 到了 4-2，血多就攒钱升 9，血少就说现在搜有几成；
 - 掉了散件、选完海克斯，只说合什么，不催换路。
 """
@@ -29,6 +29,8 @@ from tft_helper.vod.unlock import wanted
 
 DEAR = 4                      # 四费五费：不多见，来了就说
 PAIR = 3                      # 四费五费凑到两星就够了
+SETTLED = (4, 1)              # 从这回合起，只有别的路用得上的牌不喊买了
+CRAFTS = 3                    # 能合的装备最多列几件
 CAROUSEL, CREEPS = 4, 7       # 每阶段第几回合选秀、打野怪
 WISHES, HEROES = 3, 3         # 选秀的愿望单列几件散件、几个英雄
 STREAK = ((6, 3), (5, 2), (3, 1))        # 连着赢（输）这么多回合以上，每回合多给几块。S19 和以前一样
@@ -139,7 +141,7 @@ def buying(s: Scene) -> Iterator[Tip]:
     for unit in sorted(dict.fromkeys(u for u in s.now.shop if u), key=lambda u: s.routes[0] not in s.using(u)):
         routes, have, key = s.using(unit), s.have(unit), keys.get(unit)
         cost = s.planner.snap.unit_cost(unit)
-        if not routes or have >= max(PAIR if cost >= DEAR else 0, key.need if key else 0):
+        if not routes or have >= max(PAIR if cost >= DEAR else 0, key.need if key else 0) or (s.at >= SETTLED and s.routes[0] not in routes):
             continue
         short = "" if s.now.gold is None or s.now.gold >= cost else f"，还差 {cost - s.now.gold} 块"
         yield Tip("买", f"{s.name(unit)}（{cost} 费）：{s.called(routes)}用得上" + (f"，手里 {have} 张" if have else "") + short, units=(unit,))
@@ -237,7 +239,7 @@ def swapping(s: Scene) -> Iterator[Tip]:
 
 
 def crafting(s: Scene) -> Iterator[Tip]:
-    """装备栏里合得出的里面，最该先合哪件、先给谁带。二阶段连着输的时候不急着合。"""
+    """装备栏里合得出的里面，这几条路要哪几件、先给谁带。二阶段连着输的时候不急着合。"""
     streak = s.now.streak
     if not s.routes or (s.at[0] == 2 and streak < 0):
         return
@@ -249,15 +251,14 @@ def crafting(s: Scene) -> Iterator[Tip]:
             users.setdefault(need.item, []).append(route)
     if not worth:
         return
-    item = max(worth, key=lambda i: (len(users[i]), worth[i], i))
-    routes = tuple(users[item])
-    who = bearer(s, item)
-    text = f"能合 {s.name(item)}，{s.called(routes)}要" + (f"，先给 {s.name(who)} 带" if who else "")
+    items = sorted(worth, key=lambda i: (users[i][0] is s.routes[0], len(users[i]), worth[i], i), reverse=True)[:CRAFTS]
+    who = [bearer(s, i) for i in items]
+    text = "能合 " + "、".join(f"{s.name(i)}（{s.called(tuple(users[i]))}要{f'，先给 {s.name(w)} 带' if w else ''}）" for i, w in zip(items, who))
     if streak >= HOT:
         text = f"连赢 {streak} 回合，" + text
         if s.at[1] not in (CAROUSEL, CREEPS):            # 选秀不打，打野怪不算连胜
             text += f"。这回合再赢，下回合多拿 {streak_gold(streak + 1)} 块"
-    yield Tip("合装备", text, units=(who,) if who else (), items=(item,))
+    yield Tip("合装备", text, items=tuple(items))
 
 
 def bearer(s: Scene, item: str) -> str:

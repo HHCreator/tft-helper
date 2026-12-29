@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, replace
-from typing import Iterable, Mapping, Sequence
+from typing import Collection, Iterable, Mapping, Sequence
 
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
@@ -153,10 +153,11 @@ def _usual(planner: Planner, level: int) -> dict[str, float]:
     return out
 
 
-def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None, stay: Sequence[tuple[Comp, float]] = ()) -> Advice:
+def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None, stay: Sequence[tuple[Comp, float]] = (), going: Collection[str] = ()) -> Advice:
     """手里的东西最指着哪几条路，最合的在前。found 是算好的 lines（省得再算一遍）。
 
-    stay：已经列着的几条，别的要比它高出多少分才顶得掉。跟着一局一直排（coach.py）时用，免得差一点点的几条轮流进出。"""
+    后面两样跟着一局一直排（coach.py）时用。stay：已经列着的几条，别的要比它高出多少分才顶得掉，免得差一点点的几条轮流进出；
+    going：以前看到过已经在走的阵容（id），过了最晚的回合也算来得及。"""
     found = lines(planner, hand) if found is None else found
     if not found or not (held(hand) or hand.toward or hand.augments or not hand.empty):
         return Advice((), None, ())
@@ -169,7 +170,7 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None, st
     for line in found:
         led = any(hand.led & set(c.name_ids) for c in line.comps)
         fits = [(total(own), c.share, c) for c, own in zip(line.comps, line.each)
-                if c.id in known and (c.avg <= MAX_AVG or led) and in_time(planner, hand, c)]
+                if c.id in known and (c.avg <= MAX_AVG or led) and (c.id in going or in_time(planner, hand, c))]
         trusted = [x for x in fits if planner.gaps.get(x[-1].id, 0.0) < DOUBT]
         if trusted:                      # 同一条路里的几个阵容，列手里的东西最合的那个
             listed.append((led, total(line.scores), max(trusted, key=lambda x: x[:2])[-1], line.scores))
@@ -218,7 +219,12 @@ def joined(hand: Hand, comp: Comp) -> bool:
 
 def in_time(planner: Planner, hand: Hand, comp: Comp) -> bool:
     """还来不来得及走：过了最晚的回合，只有已经在走的、主 C 已经有好几张的还算。"""
-    return hand.now <= OPEN[planner.level(comp)][1] or joined(hand, comp) or planner.started(comp, hand)
+    return hand.now <= OPEN[planner.level(comp)][1] or going_on(planner, hand, comp)
+
+
+def going_on(planner: Planner, hand: Hand, comp: Comp) -> bool:
+    """已经在走这条路了。"""
+    return joined(hand, comp) or planner.started(comp, hand)
 
 
 # ---- 海克斯和纹章指着谁 ----------------------------------------------------------

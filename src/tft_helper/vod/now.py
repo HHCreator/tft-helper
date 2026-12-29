@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
 
@@ -34,6 +35,8 @@ from tft_helper.vod.unlock import first_seen
 PLAYED = 60.0                 # 秒：一回合大约这么久。还没过这么久时，当成现在的样子一直留到这时候
 AHEAD = 2 * STAGE_LAG         # 秒：后面接的那个假回合有多长
 KEPT = 2                      # 没看出他卖了的，过几回合没上场、没再买就当卖了（见 stock.hands）
+DEAD_S = 5.0                  # 秒：血量没了，自己的购买框这么久还没回来，才算打完了
+MOST_LOST = 50                # 一下掉的血比这还多，是认错了
 FROM_START = "2-1"            # 最晚从这回合开始看的，一次都没见过的英雄才当还没解锁；半路才看的说不准
 
 
@@ -84,8 +87,11 @@ def this_game(readings: Sequence[Reading], t: float) -> list[Reading]:
     return [r for r in seen if r.t >= found[-1][0].t0 - 1] if found else []
 
 
-def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float, kept: int = KEPT) -> Now | None:
-    """第 t 秒时的局面，后来的读数一个都不看。还看不出是第几回合时是 None。readings 按时间先后。"""
+def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float, kept: int = KEPT, quiet: bool = False) -> Now | None:
+    """第 t 秒时的局面，后来的读数一个都不看。还看不出是第几回合时是 None。readings 按时间先后。
+
+    quiet：一直在看，自己的购买框却很久没再出现。前两名打完时“第几名”的大字常常没有，只能这样看出打完了；
+    隔了很久才有的读数看不出是真没出现还是没在看，所以要看着画面的人（dev/watch.py）来说。"""
     seen = this_game(readings, t)
     timeline = split_rounds(seen, t)
     if not timeline:
@@ -93,8 +99,10 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
     current = timeline[-1][-1]
     until = max(t, current.t0 + PLAYED)
     ahead = Reading(until, "stage", stage_at(position(current.value) + 1))
-    settled = _settled(seen, t)
-    game = build([*settled, ahead], snap, table, until + AHEAD)[-1]
+    settled = _settled(_alive(seen, t), t)
+    game = build(settled, snap, table, t)[-1] if quiet else None
+    if game is None or not game.over:
+        game = build([*settled, ahead], snap, table, until + AHEAD)[-1]
     last = {r.kind: r.value for r in seen}
     whole = position(game.rounds[0].stage) <= position(FROM_START)
     held = stocks(game, snap, kept)
@@ -107,6 +115,25 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
     bench = next((span.value for span in reversed(benches(settled, until))), ())
     out = Now(current.value, current.t0, hand, held[-1], rounds, tuple(game.picks), last, beats_of(game)[-2].streak, bench, whole, unlocked=frozenset(met), opened=fresh)
     return replace(out, hand=replace(hand, now=stage_key(current.value), on=frozenset(out.board), sealed=hand.sealed if whole else frozenset()))
+
+
+def _alive(readings: Sequence[Reading], t: float) -> list[Reading]:
+    """去掉还不能当真的“血量没了”：看完整局时，后面又看见自己的购买框，就知道是认错了；现在还没有后面。
+
+    自己的购买框没了一会儿、不是在选东西、也不是一下掉了太多血的，才当真。"""
+    bar = next((r for r in reversed(readings) if r.kind == "bar"), None)
+    gone = bar.t if bar is not None and not bar.value else math.inf          # 自己的购买框什么时候没的
+    choosing = next((r.value for r in reversed(readings) if r.kind == "choice"), None)
+    out: list[Reading] = []
+    before = 0
+    for r in readings:
+        if r.kind == "health":
+            left = r.value[0]
+            if left <= 0 and (choosing or r.t < gone - DEAD_S or t < max(gone, r.t) + DEAD_S or before - left > MOST_LOST):
+                continue
+            before = left
+        out.append(r)
+    return out
 
 
 def _settled(readings: Sequence[Reading], t: float) -> list[Reading]:
