@@ -7,9 +7,9 @@
 结果在 dist/TftHelper/（另外放了 卸载.bat 和 使用说明.txt）。不用单文件模式：单文件每次启动都要先解压到临时目录，
 启动慢，也更容易被杀毒软件误报。
 
-开发者功能（tft_helper.dev：认装备推荐阵容、选路、购买框标记）不打包进来：公开发布的版本里没有，只能从源码运行时打开
-（见 docs/TFT-HELPER.md 的“开发者功能”）。录像识别（tft_helper.vod，见 docs/VOD-KIT.md）
-和多网站核对（tft_helper.kit.check / sites，见 docs/METATFT-KIT.md）是命令行工具，也不打包。
+开发者功能（tft_helper.dev 和它认画面用的 tft_helper.vod）默认是关的，由 _internal/dev.txt 管（ui/app.py 的 load_dev），
+自检和发布流程都会检查打出来的包里它是关着的。多网站核对（tft_helper.kit.check / sites，见 docs/METATFT-KIT.md）
+只有命令行工具用，不打包。
 """
 
 import importlib.util
@@ -68,15 +68,13 @@ datas = [
 ]
 binaries = collect_dynamic_libs("onnxruntime")
 
-# 用不到的大模块，不打进去；开发者功能（认装备、选路、购买框标记）、录像识别、多网站核对也不打进去
+# 用不到的大模块，不打进去；多网站核对也不打进去
 excludes = [
     "tkinter", "matplotlib", "IPython", "pytest", "setuptools", "pip",
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
     "PySide6.Qt3DCore", "PySide6.Qt3DRender", "PySide6.QtQuick", "PySide6.QtQml",
     "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization",
     "PySide6.QtPdf", "PySide6.QtSql", "PySide6.QtTest",
-    "tft_helper.dev",
-    "tft_helper.vod",
     "tft_helper.kit.check",
     "tft_helper.kit.sites",
 ]
@@ -130,11 +128,12 @@ exe = EXE(
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="TftHelper", upx=False)
 
-# 程序文件夹里再放两个给用户看的文件：卸载.bat（调用 _internal 里的 uninstall.ps1）和使用说明.txt。
+# 程序文件夹里再放两个给用户看的文件：卸载.bat（调用 _internal 里的 uninstall.ps1）和使用说明.txt；_internal 里放 dev.txt。
 # .bat 只能是 ASCII + CRLF（cmd 按系统代码页读）；txt 用带 BOM 的 UTF-8，记事本一定能认出中文。
 EXTRAS = (
     ("tft-uninstall.bat", "卸载.bat", "ascii"),
     ("README-tft.txt", "使用说明.txt", "utf-8-sig"),
+    ("dev.txt", os.path.join("_internal", "dev.txt"), "utf-8-sig"),
 )
 for source, target, encoding in EXTRAS:
     with open(os.path.join(SPECPATH, source), encoding="utf-8-sig") as f:

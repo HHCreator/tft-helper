@@ -1,7 +1,7 @@
 """打包后的自检：`TftHelper.exe --self-test`。
 
 在没有界面的环境里（GitHub Actions）检查 exe 里该带的东西都带上了：图标、界面能建出来、
-英雄头像用的 PNG 能读、联网用的 httpx 在、卸载脚本在、开发者功能和录像识别没打包进来、
+英雄头像用的 PNG 能读、联网用的 httpx 在、卸载脚本在、开发者功能默认关着（打开时那几页建得出来）、
 找游戏窗口用的系统函数能用、文字识别模型能加载并认出中文的海克斯名称和装备名称。
 不联网，不写任何文件（除非设置了 TFT_HELPER_SELFTEST_REPORT，把结果写到那个文件里方便 CI 查看）。
 返回 0 表示通过。
@@ -64,27 +64,40 @@ def _checks(report: list[str]) -> None:
     if not script_bytes().startswith(b"\xef\xbb\xbf"):
         raise RuntimeError("卸载脚本没打包进去，或者不是带 BOM 的 UTF-8")
     report.append("卸载脚本：已打包")
-    _check_no_dev(report)
+    _check_dev(report)
     _check_windows(report)
     _check_ocr(report)
 
 
-def _check_no_dev(report: list[str]) -> None:
-    """公开发布的 exe 里不能有开发者功能（认装备推荐阵容、选路）、录像识别和多网站核对，见 packaging/TftHelper.spec 的 excludes。"""
+def _check_dev(report: list[str]) -> None:
+    """开发者功能默认关着；打开时那几页建得出来（打包时漏了什么，这里会报错）。不看屏幕，也不下载。"""
     import importlib.util
 
-    if not getattr(sys, "frozen", False):
-        report.append("开发者功能：从源码运行，不检查（打包时会去掉）")
-        return
-    for name, what in (
-        ("tft_helper.dev", "开发者功能"),
-        ("tft_helper.vod", "录像识别"),
-        ("tft_helper.kit.check", "多网站核对"),
-        ("tft_helper.kit.sites", "多网站核对"),
-    ):
-        if importlib.util.find_spec(name) is not None:
-            raise RuntimeError(f"{what}（{name}）被打包进去了")
-    report.append("开发者功能、录像识别、多网站核对：没有打包进来")
+    from tft_helper.dev.features import DevFeatures
+    from tft_helper.settings import Settings
+    from tft_helper.ui.app import SWITCH, load_dev, switched_on
+    from tft_helper.ui.icons import IconCache
+    from tft_helper.ui.overlay import Overlay
+    from tft_helper.ui.store import DataStore
+
+    if getattr(sys, "frozen", False):
+        if not os.path.isfile(os.path.join(sys._MEIPASS, SWITCH)):
+            raise RuntimeError(f"开关文件 {SWITCH} 没打包进去")
+        if importlib.util.find_spec("tft_helper.kit.sites") is not None:
+            raise RuntimeError("多网站核对（tft_helper.kit.sites）被打包进去了")
+    if switched_on():
+        raise RuntimeError("开发者功能要默认关着")
+    if load_dev(["--dev"]) is not DevFeatures:
+        raise RuntimeError("开发者功能打不开")
+    window = Overlay(DataStore(), icons=IconCache(), settings=Settings(None), on_quit=lambda: None)
+    before = len(window.tab_buttons)
+    dev = DevFeatures(window)
+    pages = [button.text() for button in window.tab_buttons[before:]]
+    dev.close()
+    window.close()
+    if pages != ["选路", "合奏", "实时"]:
+        raise RuntimeError(f"开发者功能的几页不对：{pages}")
+    report.append(f"开发者功能：默认关着；打开时多出 {'、'.join(pages)}")
 
 
 def _check_windows(report: list[str]) -> None:

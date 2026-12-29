@@ -4,6 +4,7 @@
     python -m tft_helper.vod.live 录像.mp4 --start 5:00 --end 7:00
     python -m tft_helper.vod.live 录像.mp4 --height 720            # 当成游戏窗口只有 720 像素高
     python -m tft_helper.vod.live 录像.mp4 --shop                  # 改成跑购买框标记（开发者功能，dev/shop.py）
+    python -m tft_helper.vod.live 录像.mp4 --advice                # 改成跑“实时”页（开发者功能，dev/watch.py）
 
 （从源码跑，先设 PYTHONPATH=src。）用的就是小窗的 AugmentWatcher：同样隔多久看一眼、同样截那两条，只是截图换成录像里的画面，
 时钟换成录像的时间，认字花掉的时间也算在里面。改了 vision/ 里的识别以后，用手上的录像跑一遍就知道有没有变差。
@@ -15,7 +16,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
@@ -26,7 +27,13 @@ from PIL import Image
 
 from tft_helper.data.metatft import MetaTftError
 from tft_helper.data.snapshot import Snapshot, build_snapshot, load_raw
+from tft_helper.dev.coach import View
+from tft_helper.dev.follow import same_line
+from tft_helper.dev.journal import Journal
+from tft_helper.dev.routes import Planner
+from tft_helper.dev.routes_load import load_planner
 from tft_helper.dev.shop import ShopIndex, ShopWatcher
+from tft_helper.dev.watch import LiveWatcher
 from tft_helper.kit.cache import CachingClient
 from tft_helper.vision.augments import AugmentIndex, title_band
 from tft_helper.vision.items import (
@@ -42,6 +49,7 @@ from tft_helper.vision.ocr import OcrEngine, create_engine
 from tft_helper.vision.screen import GameWindow, Rect, thumbnail
 from tft_helper.vision.watcher import AugmentView, AugmentWatcher
 from tft_helper.vod.hud import Frame
+from tft_helper.vod.icons import IconFiles
 from tft_helper.vod.video import Video, VideoError
 
 STEP_S = 0.1           # 隔多久从录像里取一帧：用来看卡片什么时候停稳
@@ -295,6 +303,66 @@ def shop_summary(snap: Snapshot, r: ShopResult, cards: Sequence[Offered]) -> lis
     return lines
 
 
+# ---- “实时”页 ------------------------------------------------------------------
+
+
+@dataclass
+class AdviceResult:
+    seconds: float = 0.0
+    polls: list[float] = field(default_factory=list)            # 每看一眼花了几秒
+    looks: int = 0                                              # 重新排了几次
+    waits: list[float] = field(default_factory=list)            # 每次重排完，最早那样新东西认出来几秒了
+    notes: Counter[str] = field(default_factory=Counter)        # 看得怎么样 → 一共几秒
+    after: list[tuple[str, ...]] = field(default_factory=list)  # 每局打完以后写的
+
+
+def replay_advice(video: Video, planner: Planner, *, height: int | None = None, engine: Callable[[], OcrEngine] = create_engine,
+                  files: IconFiles | None = None, journal: Journal | None = None, out: AdviceResult | None = None) -> Iterator[tuple[float, View]]:
+    """拿录像跑一遍“实时”页，首选换了就给出来一次 (几点, 页面上的)；数字都记在 out 里。认字、排路花掉的时间也算在里面。"""
+    out = out if out is not None else AdviceResult()
+    screen, at, window = _Frames(), [video.start, 0.0], [GameWindow(Rect(0, 0, 1, 1), True)]      # at：录像放到几点，这一眼从什么时候开始看的
+    clock = lambda: at[0] + (time.perf_counter() - at[1] if at[1] else 0.0)  # noqa: E731
+    watcher = LiveWatcher(lambda: planner, find_window=lambda: window[0], make_grabber=lambda: screen, make_engine=engine, files=files,
+                          journal=journal, clock=clock)
+    pick, after = None, ()
+    frames = video.frames()
+    frame = next(frames, None)
+    while frame is not None:
+        screen.image, at[0] = _picture(frame, height), frame.t
+        window[0] = GameWindow(Rect(0, 0, *screen.image.size), True)
+        started = at[1] = time.perf_counter()
+        seen = watcher.poll()
+        spent, at[1] = time.perf_counter() - started, 0.0
+        out.polls.append(spent)
+        out.notes[seen.note] += spent + seen.next_poll
+        out.seconds, out.looks, out.waits = frame.t - video.start, watcher.looks, list(watcher.waits)
+        if seen.after:
+            if after:                                # 还是同一局：结算页过几秒看得更清楚
+                out.after.pop()
+            out.after.append(seen.after)
+        after = seen.after
+        now = seen.view.pick.comp if seen.view.pick else None
+        if now is not None and (pick is None or not same_line(now, pick)):
+            yield frame.t, seen.view
+        pick = now
+        frame = _send(frames, spent + seen.next_poll)
+    watcher.close()
+
+
+def advice_line(t: float, view: View) -> str:
+    others = "、".join(r.comp.name for r in view.routes[1:])
+    return f"{clock_text(t)}  {view.now.stage}  首选 {view.pick.comp.name}：{view.why}" + (f"；还列着 {others}" if others else "")
+
+
+def advice_summary(r: AdviceResult) -> list[str]:
+    fast = sum(w <= 2 for w in r.waits) / max(1, len(r.waits))
+    return [f"看了 {r.seconds / 60:.1f} 分钟，{len(r.polls)} 眼，一共花 {sum(r.polls):.0f} 秒，占一个核的 {sum(r.polls) / max(r.seconds, 1e-6):.0%}",
+            f"  一眼花几毫秒：{_spread([x * 1000 for x in r.polls], 0)}",
+            f"  重新排了 {r.looks} 次；新东西认出来以后，几秒写到页面上：{_spread(r.waits, 1)}；2 秒以内的 {fast:.0%}",
+            "  " + "、".join(f"{note.split('…')[0]} {seconds / 60:.1f} 分钟" for note, seconds in r.notes.most_common()),
+            *("  " + "；".join(lines) for lines in r.after)]
+
+
 # ---- 命令行 --------------------------------------------------------------------
 
 
@@ -346,13 +414,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--height", type=int, metavar="像素", help="把画面缩成这么高再认（试小一点的游戏窗口）")
     p.add_argument("--summary", action="store_true", help="只打印最后的汇总")
     p.add_argument("--shop", action="store_true", help="跑购买框标记（开发者功能），不跑海克斯和选装备")
+    p.add_argument("--advice", action="store_true", help="跑“实时”页（开发者功能）：首选换了就打印一行")
+    p.add_argument("--keep", type=Path, metavar="文件夹", help="和 --advice 一起用：把认出来的读数、说过的话存到这里，和真的在打时一样")
     a = p.parse_args(argv)
     try:
-        snap = build_snapshot(load_raw(CachingClient(), "zh_cn", en_names=True), "zh_cn")
+        client = CachingClient()
+        snap = build_snapshot(load_raw(client, "zh_cn", en_names=True), "zh_cn")
         video = Video(a.video, a.start, a.end)
+        planner = load_planner(client, snap)[0] if a.advice else None
     except (MetaTftError, VideoError) as exc:
         print(exc, file=sys.stderr)
         return 1
+    if planner is not None:
+        told = AdviceResult()
+        for t, view in replay_advice(video, planner, height=a.height, journal=Journal(a.keep), out=told):
+            if not a.summary:
+                print(advice_line(t, view), flush=True)
+        print("\n".join(advice_summary(told)))
+        return 0
     if a.shop:
         found, cards = ShopResult(), []
         for card in replay_shop(video, snap, height=a.height, out=found):

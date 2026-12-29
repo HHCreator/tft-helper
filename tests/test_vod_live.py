@@ -12,13 +12,17 @@ from PIL import Image
 
 import pick_fake
 import shop_fake
+from live_fake import Pictures, bilingual, painter
 from shop_fake import Card
-from tft_fake import raw_data, snap  # noqa: F401  （snap 是 fixture）
+from tft_fake import details, planner, raw_data, snap  # noqa: F401  （snap 这些是 fixture）
+from tft_helper.dev.journal import Journal
 from tft_helper.vision.augments import title_band
 from tft_helper.vision.items import NAME_Y, SPACING, item_band
-from tft_helper.vision.ocr import OcrLine
+from tft_helper.vision.ocr import OcrLine, OcrUnavailable, create_engine
 from tft_helper.vod import live
+from tft_helper.vod.board import TraitTable
 from tft_helper.vod.hud import Frame
+from vod_fake import FakeVideo, Script, units
 
 H = 1080
 ARTIFACTS = ("大亨之铠", "投机者之刃", "金币收集者")
@@ -201,3 +205,23 @@ def test_command_line_says_what_is_wrong(offline, tmp_path, capsys):
     pytest.importorskip("cv2")
     assert live.main([str(tmp_path / "没有.mp4")]) == 1
     assert "找不到文件" in capsys.readouterr().err
+
+
+# ---- “实时”页 ----------------------------------------------------------------
+
+
+def test_the_live_page_can_be_run_on_a_recording(planner, details, tmp_path):  # noqa: F811
+    """真的认字、真的排路，画面是画出来的：首选换了打一行，最后写花了多少、等了多久。"""
+    planner = bilingual(planner, details)
+    g = Script(painter(planner).snap, TraitTable.from_snapshot(planner.snap), stage="2-1", level=4, gold=10, health=(100, 1), shop=units("Sett Nasus Varus Kennen Elise"))
+    g.board("Olaf Taric", 6).buy(1).board("Olaf Taric Nasus", 8)
+    try:
+        create_engine()
+    except OcrUnavailable as exc:
+        pytest.skip(str(exc))
+    out = live.AdviceResult()
+    ((t, view),) = live.replay_advice(FakeVideo(g.steps, painter(planner)), planner, files=Pictures(), journal=Journal(tmp_path), out=out)
+    assert view.now.stage == "2-1" and 1 < t < 15 and live.advice_line(t, view).split("  ")[1] == "2-1"
+    assert out.looks == len(out.waits) or out.looks > len(out.waits) > 0
+    text = "\n".join(live.advice_summary(out))
+    assert "占一个核的" in text and "正在看" in text and len(list(tmp_path.glob("对局 *.readings.jsonl"))) == 1

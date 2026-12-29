@@ -10,8 +10,12 @@ from typing import Callable
 from tft_helper.data.metatft import MetaTftClient
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import Planner
-from tft_helper.kit.check import place_gaps
-from tft_helper.kit.sites import SiteError
+
+try:
+    from tft_helper.kit.check import place_gaps
+    from tft_helper.kit.sites import SiteError
+except ImportError:             # 打包的程序里没有多网站核对（packaging/TftHelper.spec）：只用 MetaTFT 的
+    place_gaps = None
 
 
 def load_planner(
@@ -24,6 +28,8 @@ def load_planner(
         details[comp.id] = client.comp_details(comp.id, snap.cluster_id)
         if progress is not None:
             progress(i + 1, len(comps))
+    if place_gaps is None:
+        return Planner(snap, details), ""
     try:
         gaps, note = place_gaps(snap, fresh), ""
     except SiteError as exc:

@@ -7,6 +7,7 @@ packaging/test_uninstall.ps1、packaging/test_update.ps1 里打开再关掉）�
 from __future__ import annotations
 
 import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -36,6 +37,7 @@ def test_self_test_passes_offline_and_writes_only_the_report(qapp, tmp_path, mon
     assert selftest.run() == 0
     text = report.read_text(encoding="utf-8")
     assert "自检通过" in text and "小窗能创建" in text and "PNG 能读" in text
+    assert "开发者功能：默认关着；打开时多出 选路、合奏、实时" in text
     assert not (tmp_path / "home").exists()
 
 
@@ -78,16 +80,63 @@ def test_packaging_files_for_users():
     assert "卸载.bat" in text and "%LOCALAPPDATA%\\tft-helper" in text and "强度档" in text
     spec = (ROOT / "packaging" / "TftHelper.spec").read_text(encoding="utf-8")
     assert '("tft-uninstall.bat", "卸载.bat", "ascii")' in spec and '("README-tft.txt", "使用说明.txt", "utf-8-sig")' in spec
-    # 开发者功能（认装备推荐阵容）和录像识别不能打包进公开发布的版本；发布时再查一遍压缩包
+
+
+def test_developer_features_are_off_in_the_package(tmp_path, monkeypatch):
+    """打包的程序看 _internal/dev.txt：带的那份是关着的，第一行的 0 改成 1 才打开。发布时再查一遍压缩包。"""
+    spec = (ROOT / "packaging" / "TftHelper.spec").read_text(encoding="utf-8")
+    assert '("dev.txt", os.path.join("_internal", "dev.txt"), "utf-8-sig")' in spec
     workflow = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
-    for name in ("dev", "vod"):
-        assert f'"tft_helper.{name}",' in spec and f'"tft_helper/{name}"' in workflow
+    assert 'startswith("开发者功能=0' in workflow
+
+    monkeypatch.delenv("TFT_HELPER_DEV", raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert tft_app.load_dev([]) is None                                          # 没有这个文件
+    shipped = (ROOT / "packaging" / "dev.txt").read_bytes()
+    switch = tmp_path / tft_app.SWITCH
+    switch.write_bytes(shipped)
+    assert shipped.startswith("\ufeff开发者功能=0\r\n".encode()) and tft_app.load_dev([]) is None
+    switch.write_bytes(shipped.replace(b"=0", b"=1", 1))
+    assert tft_app.load_dev([]) is not None
+
+
+@pytest.mark.parametrize("text, on", [
+    ("开发者功能=1", True), ("开发者功能 = 1\r\n别的", True), ("开发者功能＝１", True), ("\n开发者功能=开", True),
+    ("开发者功能=0", False), ("开发者功能=", False), ("开发者功能", False), ("开发者功能=10", False), ("1", False), ("", False),
+    ("开发者功能=0\n开发者功能=1", False),
+])
+def test_what_counts_as_on(tmp_path, text, on):
+    for encoding in ("utf-8", "utf-8-sig", "gbk"):                               # 记事本可能存成哪一种
+        (tmp_path / tft_app.SWITCH).write_bytes(text.encode(encoding))
+        assert tft_app.switched_on(tmp_path) is on, encoding
+
+
+def test_the_switch_file_does_nothing_from_source(tmp_path, monkeypatch):
+    monkeypatch.delenv("TFT_HELPER_DEV", raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    (tmp_path / tft_app.SWITCH).write_text("开发者功能=1", encoding="utf-8")
+    assert tft_app.load_dev([]) is None
+
+
+def test_the_packaged_app_keeps_developer_files_in_one_folder(tmp_path, monkeypatch):
+    """开发者功能记下的对局、下载缓存：打包的程序都放在 dev 里，卸载脚本整个删掉；从源码运行时存的它不动。"""
+    from tft_helper.kit.cache import cache_dir
+    from tft_helper.settings import dev_dir
+
+    monkeypatch.delenv("TFT_KIT_CACHE", raising=False)
+    monkeypatch.setenv("TFT_HELPER_HOME", str(tmp_path))
+    assert dev_dir() == tmp_path
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert dev_dir() == tmp_path / "dev" and cache_dir() == tmp_path / "dev" / "cache"
+    script = (ROOT / "src" / "tft_helper" / "assets" / "uninstall.ps1").read_text(encoding="utf-8-sig")
+    assert "'settings.json', 'settings.tmp', 'icons', 'captures', 'dev'" in script
 
 
 def test_single_instance_name_is_per_user_and_stable():
     first = tft_app.instance_name()
     assert first == tft_app.instance_name() and first.startswith("tft-helper-")
-    assert tft_app.instance_name(dev=True) != first   # 公开版开着时，开发者模式也要能打开
+    assert tft_app.instance_name(dev=True) != first   # 平时的小窗开着时，开发者模式也要能打开
     # 不能和海克斯大乱斗助手的“只运行一个”（aram-helper-…）撞名字，不然打开一个会把另一个叫出来
     assert not first.startswith("aram")
 

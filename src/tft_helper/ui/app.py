@@ -9,7 +9,9 @@ import getpass
 import hashlib
 import os
 import sys
+import unicodedata
 from importlib import resources
+from pathlib import Path
 
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -24,6 +26,8 @@ from tft_helper.ui.overlay import Overlay
 from tft_helper.ui.store import DataStore
 
 APP_NAME = "TftHelper"
+SWITCH = "dev.txt"                     # 打包的程序里 _internal 文件夹中的开关文件（packaging/dev.txt）
+SWITCH_LINE = "开发者功能"
 
 
 def app_icon() -> QIcon:
@@ -35,7 +39,7 @@ def app_icon() -> QIcon:
 
 
 def instance_name(dev: bool = False) -> str:
-    """同一个名字只开一个小窗。开发者模式另用一个名字：公开版开着时也能打开它，不会只把公开版叫出来。"""
+    """同一个名字只开一个小窗。开发者模式另用一个名字：平时的小窗开着时也能打开它，不会只把平时的叫出来。"""
     try:
         user = getpass.getuser()
     except Exception:  # noqa: BLE001 — 取不到用户名时大家共用一个名字，只是多个用户同时开时互相叫出来
@@ -62,14 +66,35 @@ def bring_to_front(window: Overlay) -> None:
     window.raise_()
 
 
+def switched_on(folder: Path | None = None) -> bool:
+    """打包的程序里，开关文件写着“开发者功能=1”。没有这个文件、写的是别的，都算关着；从源码运行时不看它。"""
+    if folder is None:
+        if not getattr(sys, "frozen", False):
+            return False
+        folder = Path(getattr(sys, "_MEIPASS", ""))
+    try:
+        raw = (folder / SWITCH).read_bytes()
+    except OSError:
+        return False
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:          # 记事本存成了 ANSI
+        text = raw.decode("gbk", "replace")
+    for line in unicodedata.normalize("NFKC", text).splitlines():      # 全角的“＝１”也认
+        name, _, value = line.partition("=")
+        if name.strip() == SWITCH_LINE:
+            return value.strip().lower() in ("1", "开", "on", "true")
+    return False
+
+
 def load_dev(argv: list[str]) -> object | None:
-    """开发者功能（认装备、选路）：只有从源码运行、加了 --dev 或者设置了环境变量 TFT_HELPER_DEV=1 才打开。
-    公开发布的 exe 里没有 tft_helper.dev 这个包（见 packaging/TftHelper.spec），这里返回 None。"""
-    if "--dev" not in argv and os.environ.get("TFT_HELPER_DEV") != "1":
+    """开发者功能（认装备、选路、合奏、实时建议）默认关着：加了 --dev、设置了环境变量 TFT_HELPER_DEV=1，
+    或者打包的程序里开关文件写着 1，才打开。"""
+    if "--dev" not in argv and os.environ.get("TFT_HELPER_DEV") != "1" and not switched_on():
         return None
     try:
         from tft_helper.dev.features import DevFeatures
-    except ImportError:
+    except ImportError:                 # 缺了东西：照平时的样子打开（自检会报错）
         return None
     return DevFeatures
 

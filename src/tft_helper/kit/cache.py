@@ -1,7 +1,8 @@
-"""命令行工具用的下载缓存（主程序不用，主程序只在内存里放数据）。
+"""命令行工具和开发者功能用的下载缓存（平时的小窗不用，只在内存里放数据）。
 
 同一份数据短时间内反复查不用重新下载：名字说明（lookup，1.3 MB）缓存 12 小时，其余 30 分钟。
-位置：环境变量 TFT_KIT_CACHE；否则 Windows 是 %LOCALAPPDATA%\\tft-helper\\kit-cache，其他系统 ~/.cache/tft-helper/kit。
+位置：环境变量 TFT_KIT_CACHE；否则 Windows 是 %LOCALAPPDATA%\\tft-helper\\kit-cache，其他系统 ~/.cache/tft-helper/kit；
+打包的程序里是 settings.dev_dir() 的 cache。
 """
 
 from __future__ import annotations
@@ -9,11 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
 from tft_helper.data.metatft import MetaTftClient
+from tft_helper.settings import dev_dir
 
 LOOKUP_TTL = 12 * 3600
 DEFAULT_TTL = 30 * 60
@@ -23,6 +26,8 @@ def cache_dir() -> Path:
     env = os.environ.get("TFT_KIT_CACHE")
     if env:
         return Path(env)
+    if getattr(sys, "frozen", False):
+        return dev_dir() / "cache"
     local = os.environ.get("LOCALAPPDATA")
     if local:
         return Path(local) / "tft-helper" / "kit-cache"

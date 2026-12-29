@@ -1,4 +1,4 @@
-"""“选路”的命令行：tools/mtft.py route（开发者功能，公开版的 exe 里没有）。
+"""“选路”的命令行：tools/mtft.py route（开发者功能）。
 
     python tools/mtft.py route 无尽 --on 内瑟斯 卡特琳娜 莎弥拉 --aug 化痛苦为激情 --round 2-5     # 手里的东西最指着哪几条路
     python tools/mtft.py route 羊刀 无尽 --have 德莱文=3 卡莎=3 --rival 德莱文=1 --round 3-5

@@ -28,7 +28,7 @@ EARLY = "Qiyana Evelynn Kennen Gragas Ekko KSante"          # tft_fake 里奇亚
 
 def beats(**health: int | None) -> tuple[K.Beat, ...]:
     """s2_1=100 → 2-1 开始时 100 血。"""
-    return K._beats(Game([Round(name[1:].replace("_", "-"), 0, 0, health=hp) for name, hp in health.items()]))
+    return K.beats_of(Game([Round(name[1:].replace("_", "-"), 0, 0, health=hp) for name, hp in health.items()]))
 
 
 @pytest.fixture()

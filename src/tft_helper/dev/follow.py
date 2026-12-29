@@ -17,11 +17,11 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, replace
-from typing import Iterable, Mapping, Sequence
+from typing import Collection, Iterable, Mapping, Sequence
 
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, round_text
+from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, Route, round_text
 
 FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了")
 SHOWN = 3                     # 列几条路
@@ -90,6 +90,17 @@ def _scores(planner: Planner, hand: Hand, comp: Comp, usual: dict[str, float]) -
     )
 
 
+def weights_at(now: Round) -> dict[str, float]:
+    """这回合每样东西各加几分。"""
+    return next(w for since, w in reversed(WEIGHTS) if now >= since)
+
+
+def points(planner: Planner, hand: Hand, comp: Comp) -> dict[str, float]:
+    """这个阵容各样东西各加了几分：看得出为什么指着它。"""
+    weights = weights_at(hand.now)
+    return {name: weights.get(name, 0.0) * x for name, x in zip(FACTORS, _scores(planner, hand, comp, _usual(planner, _level(hand))))}
+
+
 def held(hand: Hand) -> frozenset[str]:
     """手里有谁：场上的，加上写了有几张的（备战席上的也说明想走哪条路）。"""
     return hand.on | {u for u, n in (hand.copies or {}).items() if n}
@@ -116,6 +127,13 @@ def fillers(planner: Planner, hand: Hand, comp: Comp) -> tuple[str, ...]:
     return _most(planner, _seen(planner, comp, level), level)
 
 
+def telling(planner: Planner, hand: Hand, comp: Comp) -> tuple[str, ...]:
+    """手里哪几个最像走这条路的人：走它的人这时常有、别人不常有的，最像的在前。"""
+    seen, usual = _seen(planner, comp, _level(hand)), _usual(planner, _level(hand))
+    lift = {u: (seen.get(u, 0.0) + RARE) / (usual.get(u, 0.0) + RARE) for u in held(hand)}
+    return tuple(sorted((u for u, x in lift.items() if x > 1), key=lambda u: (-lift[u], u)))
+
+
 def common(planner: Planner, hand: Hand, count: int) -> tuple[str, ...]:
     """不管走哪条路，这个等级时场上最常见的几个英雄。"""
     return _most(planner, _usual(planner, _level(hand)), count)
@@ -135,12 +153,15 @@ def _usual(planner: Planner, level: int) -> dict[str, float]:
     return out
 
 
-def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None) -> Advice:
-    """手里的东西最指着哪几条路，最合的在前。found 是算好的 lines（省得再算一遍）。"""
+def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None, stay: Sequence[tuple[Comp, float]] = (), going: Collection[str] = ()) -> Advice:
+    """手里的东西最指着哪几条路，最合的在前。found 是算好的 lines（省得再算一遍）。
+
+    后面两样跟着一局一直排（coach.py）时用。stay：已经列着的几条，别的要比它高出多少分才顶得掉，免得差一点点的几条轮流进出；
+    going：以前看到过已经在走的阵容（id），过了最晚的回合也算来得及。"""
     found = lines(planner, hand) if found is None else found
     if not found or not (held(hand) or hand.toward or hand.augments or not hand.empty):
         return Advice((), None, ())
-    known, weights = {c.id for c in planner.comps}, next(w for since, w in reversed(WEIGHTS) if hand.now >= since)
+    known, weights = {c.id for c in planner.comps}, weights_at(hand.now)
 
     def total(scores: Sequence[float]) -> float:
         return sum(weights.get(name, 0.0) * x for name, x in zip(FACTORS, scores))
@@ -149,27 +170,36 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None) ->
     for line in found:
         led = any(hand.led & set(c.name_ids) for c in line.comps)
         fits = [(total(own), c.share, c) for c, own in zip(line.comps, line.each)
-                if c.id in known and (c.avg <= MAX_AVG or led) and _in_time(planner, hand, c)]
+                if c.id in known and (c.avg <= MAX_AVG or led) and (c.id in going or in_time(planner, hand, c))]
         trusted = [x for x in fits if planner.gaps.get(x[-1].id, 0.0) < DOUBT]
         if trusted:                      # 同一条路里的几个阵容，列手里的东西最合的那个
             listed.append((led, total(line.scores), max(trusted, key=lambda x: x[:2])[-1], line.scores))
         elif fits:
             doubted.append((total(line.scores), fits[0][-1]))
     listed.sort(key=lambda x: (-x[1], x[2].avg))
-    led = next((x for x in listed if x[0]), None)
+    held_on = {x[2].id: x[1] + next((more for c, more in stay if same_line(c, x[2])), 0.0) for x in listed}
+    led = max((x for x in listed if x[0]), key=lambda x: held_on[x[2].id], default=None)       # 几条都被指着的，也要高出那么多才换
     if led is not None:
         listed.remove(led)
         listed.insert(0, led)
+    if stay:
+        kept = sorted(range(len(listed)), key=lambda k: (listed[k] is not led, -held_on[listed[k][2].id], k))[:SHOWN]
+        listed = [listed[k] for k in sorted(kept)]
     routes = []
     for _, score, comp, clues in listed[:SHOWN]:
         items = planner.items(comp, hand)
         route = planner.route(comp, hand, items, planner.fit(comp, items), ready=hand.now >= OPEN[planner.level(comp)][0])
         # 手里几张不算进预计名次：大搜以前本来就没几张
         routes.append(replace(route, place=route.place - route.cards, cards=0.0, score=score, clues=clues))
-    near = [r for r in routes if led is None and r.score >= routes[0].score - CLOSE] or routes[:1]
-    pick = min(near, key=lambda r: r.place, default=None)
+    pick = (best(routes) if led is None else routes[0]) if routes else None
     least = min((r.score for r in routes), default=-math.inf)
     return Advice(tuple(routes), pick, tuple(c for score, c in doubted if score >= least))
+
+
+def best(routes: Sequence[Route]) -> Route:
+    """分数最高的，和差不多高的几条里，预计名次最好的那条。"""
+    top = max(r.score for r in routes)
+    return min((r for r in routes if r.score >= top - CLOSE), key=lambda r: r.place)
 
 
 def headline(advice: Advice) -> str:
@@ -192,9 +222,14 @@ def joined(hand: Hand, comp: Comp) -> bool:
     return len(mine & set(comp.units)) >= max(LEAST, JOINED * len(mine))
 
 
-def _in_time(planner: Planner, hand: Hand, comp: Comp) -> bool:
+def in_time(planner: Planner, hand: Hand, comp: Comp) -> bool:
     """还来不来得及走：过了最晚的回合，只有已经在走的、主 C 已经有好几张的还算。"""
-    return hand.now <= OPEN[planner.level(comp)][1] or joined(hand, comp) or planner.started(comp, hand)
+    return hand.now <= OPEN[planner.level(comp)][1] or going_on(planner, hand, comp)
+
+
+def going_on(planner: Planner, hand: Hand, comp: Comp) -> bool:
+    """已经在走这条路了。"""
+    return joined(hand, comp) or planner.started(comp, hand)
 
 
 # ---- 海克斯和纹章指着谁 ----------------------------------------------------------

@@ -8,6 +8,7 @@ from dataclasses import replace
 import pytest
 
 from vod_fake import en, table, trait_panel, unit, units, zh  # noqa: F401 — zh / en / table 是 fixture
+from tft_helper.vod import board as B
 from tft_helper.vod.board import Clue, TraitCount, TraitPanel, TraitTable, candidates, solve_game
 
 
@@ -111,6 +112,28 @@ def test_hidden_rows_may_be_active_when_all_nine_are(zh, table):
     assert all(r.active for r in panel.rows) and panel.hidden
     found = candidates(panel, table, size=len(board), owned=board)
     assert frozenset(board) in {c.units for c in found}
+
+
+def test_quick_answers_are_the_same_and_remembered(zh, table, monkeypatch):
+    """正在打的时候用的快算法：平常的羁绊栏算出来一样；同一份再看一眼，直接用上次的。"""
+    quick = TraitTable.from_snapshot(zh, quick=True)
+    for comp in zh.comps:
+        board = [u for u in comp.units if u in table.units]
+        ask = lambda t, weight=1.0: candidates(trait_panel(board, zh, table), t, size=len(board), owned=board, weight=weight)  # noqa: E731
+        assert ask(quick) == ask(table) and quick.known
+        with monkeypatch.context() as m:
+            m.setattr(B, "_search", None)
+            assert ask(quick, 0.25) == [replace(c, weight=c.weight / 4) for c in ask(quick)]
+
+
+def test_quick_gives_up_when_the_panel_says_nothing(zh, table, monkeypatch):
+    """数字一个都没读出来、栏底又挡着：什么组合都对得上，看够 QUICK_LOOKS 次就停，不会算上十几秒。"""
+    blind = TraitPanel(tuple(TraitCount(t, None, True) for t in list(table.first)[:9]), covered=True)
+    looks, search = [], B._search
+    monkeypatch.setattr(B, "QUICK_LOOKS", 5000)
+    monkeypatch.setattr(B, "_search", lambda *a: (search(*a), looks.append(a[-1][0]))[0])
+    candidates(blind, TraitTable.from_snapshot(zh, quick=True), size=8, owned=units("Olaf Sett Nasus Taric Mel"))
+    assert looks and all(x > 0 for x in looks[:-1]) and looks[-1] > -500
 
 
 def test_rounds_without_a_panel_are_skipped(zh, table):

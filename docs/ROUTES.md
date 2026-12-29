@@ -4,15 +4,15 @@
 思路的来由、每个阵容的路线卡、为什么这样加分、准不准，都写在
 [方案文档](https://claude.ai/artifact/U3wzhMGVRV6zvX3vpcR41W)里（只有自己看得到：录像的读数和统计不公开，不写在仓库里）。
 
-**公开版没有这个功能**：它会看你这一局的手牌和同行，Riot 的规定不允许公开发布的软件这样给建议
-（见 [TFT-HELPER.md 的“安全与合规”](TFT-HELPER.md#安全与合规)）。代码在 `src/tft_helper/dev/`，打包时不带。
+**默认关着**：它会看你这一局的手牌和同行，Riot 的规定不允许第三方软件在对局里这样给建议
+（见 [TFT-HELPER.md 的“安全与合规”](TFT-HELPER.md#安全与合规)）。代码在 `src/tft_helper/dev/`。
 
 ![选路页：上面点选了的海克斯、手里有谁，下面是最合的三条路](images/routes-preview.png)
 
 ## 小窗里用
 
 从源码运行：`py -m tft_helper --dev`，最右边多一个 **选路** 页。第一次打开要下载每个阵容的详情，约 10 秒。
-没装过要先在仓库文件夹里运行 `py -m pip install -e .`。公开版的 `TftHelper.exe` 开着也没关系，两个可以同时开。
+没装过要先在仓库文件夹里运行 `py -m pip install -e .`。平时用的 `TftHelper.exe` 开着也没关系，两个可以同时开。
 
 1. 在 **装备** 页点手里的散件和合好的装备（或者打开 ⋯ → 认装备推荐阵容，自动填）。
 2. 在 **选路** 页选现在到哪一回合。
@@ -29,6 +29,9 @@
 主要英雄或者关键牌要先解锁才会出现在商店里的，会写出解锁条件。**照它搭之前先看一眼解锁了没有**，工具不知道你解锁了没有。
 条件写着多少秒、几次、多少伤害的（比如锤石）要打几回合才攒得够，会标“得攒几回合”，想走就得早点上那几个英雄；
 上几个谁、带几件装备的当回合就能凑。S19 的强阵容里大约一半，主要英雄都要先解锁。
+
+不想自己点的话，看 **实时** 页：它自己认对局画面，照同样的算法一直排着，局面一变就更新，
+见 [TFT-HELPER.md](TFT-HELPER.md#实时自己看对局画面)。
 
 ## 命令行用
 
@@ -120,6 +123,10 @@ python3 tools/mtft.py route --check     # 算出来的和 MetaTFT 实测对一�
 | `dev/routes.py` | 每条路的数据、追到的概率、预计名次，和原来的选路；不联网、不碰界面 |
 | `dev/routes_load.py` | 取每个阵容的详情，和 tactics.tools 核对 |
 | `dev/routes_page.py` | 小窗里的“选路”页 |
+| `dev/coach.py` | 跟着一局打：什么时候重排、首选换不换、为什么换 |
+| `dev/tips.py` | 什么时候提醒什么，打完野怪几条路并排比什么 |
+| `dev/watch.py`、`dev/live_page.py` | 自己看对局画面，小窗里的“实时”页 |
+| `dev/journal.py`、`dev/replay.py` | 每一局记在自己电脑上；把认过的录像当成正在打的放 |
 | `dev/routes_cli.py` | `tools/mtft.py route` |
 
-测试在 `tests/test_tft_routes.py`、`tests/test_tft_follow.py`，不联网。
+测试在 `tests/test_tft_routes.py`、`tests/test_tft_follow.py`、`tests/test_tft_coach.py`、`tests/test_tft_watch.py`、`tests/test_tft_live.py`，不联网。

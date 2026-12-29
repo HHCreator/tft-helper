@@ -7,8 +7,8 @@
      文件夹里不认识的文件一律不删；
   3. 删掉指向这个 TftHelper.exe 的桌面、开始菜单快捷方式，清理 Windows 记下的托盘图标设置、程序名称缓存、
      兼容性记录、运行次数记录（只限这个文件夹里的 TftHelper.exe：别的程序也可能叫这个名字）；
-  4. 删掉设置和头像、装备图标缓存（%LOCALAPPDATA%\tft-helper 里的 settings.json、icons，以及识别海克斯时
-     你自己点“保存识别截图”存下的 captures），文件夹空了再把文件夹删掉。
+  4. 删掉设置和头像、装备图标缓存（%LOCALAPPDATA%\tft-helper 里的 settings.json、icons，识别海克斯时
+     你自己点“保存识别截图”存下的 captures，以及开发者功能存的 dev），文件夹空了再把文件夹删掉。
 
 一般不用手动运行：双击程序文件夹里的“卸载.bat”，或在小窗右上角 ⋯ 菜单里点“卸载…”。
 手动运行：
@@ -89,7 +89,7 @@ if (-not $Yes -and -not $Silent) {
     $question = "要卸载$($AppTitle)吗？`n`n" +
         "· 关闭正在运行的云顶之弈助手`n" +
         "· 删除程序文件：$AppDir`n" +
-        "· 删除设置和头像、装备图标缓存`n`n" +
+        "· 删除设置、头像和装备图标缓存，以及它在这台电脑上记下的其他东西`n`n" +
         "不会动英雄联盟的任何文件。"
     if ((Show-Box $question 'YesNo' 'Question') -ne 'Yes') { exit 1 }
 }
@@ -291,10 +291,10 @@ if ($HKCU) {
 
 # ---- 4. 设置和缓存 ----------------------------------------------------------
 
-# 只删程序自己的这几样；文件夹里还有别的（比如开发用的查询工具缓存 kit-cache）就把文件夹留着
+# 只删程序自己的这几样；文件夹里还有别的（比如从源码运行时存的 kit-cache、live）就把文件夹留着
 if (-not $DataDir -and $env:LOCALAPPDATA) { $DataDir = Join-Path $env:LOCALAPPDATA 'tft-helper' }
 if ($DataDir -and (Test-Path -LiteralPath $DataDir -PathType Container)) {
-    foreach ($name in 'settings.json', 'settings.tmp', 'icons', 'captures') { Remove-WithRetry (Join-Path $DataDir $name) }
+    foreach ($name in 'settings.json', 'settings.tmp', 'icons', 'captures', 'dev') { Remove-WithRetry (Join-Path $DataDir $name) }
     [void](Remove-IfEmpty $DataDir)
 }
 

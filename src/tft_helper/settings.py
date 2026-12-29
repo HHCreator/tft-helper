@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,12 @@ def data_dir() -> Path:
     if local:
         return Path(local) / "tft-helper"
     return Path.home() / ".local" / "share" / "tft-helper"
+
+
+def dev_dir() -> Path:
+    """开发者功能存的东西放哪。打包的程序单独放一个文件夹，卸载时整个删掉（assets/uninstall.ps1）；
+    从源码运行时就在 data_dir() 里，卸载打包的程序不会动它。"""
+    return data_dir() / "dev" if getattr(sys, "frozen", False) else data_dir()
 
 
 class Settings:
