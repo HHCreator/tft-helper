@@ -237,14 +237,12 @@ def test_two_routes_pointed_at_do_not_take_turns(planner):  # noqa: F811
 
 
 def test_the_route_pointed_at_wins_once(planner):  # noqa: F811
-    """刚拿到指路的纹章，马上换到它指的那条；以后别的路高出够多，还是会换走，不会又被它拉回来。loyal 是一直不换。"""
+    """刚拿到指路的纹章，马上换到它指的那条；以后别的路高出够多，还是会换走，不会又被它拉回来。"""
     one, two = (planner.snap.comp(i) for i in (DRAVEN, THRESH))
     led = frozenset({two.units[0]})
-    for loyal, last in ((False, DRAVEN), (True, THRESH)):
-        coach = Coach(planner, margin=1.0, grow=0.0, loyal=loyal)
-        hands = (wearing(one, (2, 5)), wearing(one, (2, 5), led=led), wearing(one, (2, 6), led=led), wearing(one, (2, 7), led=led))
-        picks = [coach.think(seen(planner, h)).pick.comp.id for h in hands]
-        assert picks == [DRAVEN, THRESH, last, last]
+    coach = Coach(planner, margin=1.0, grow=0.0)
+    hands = (wearing(one, (2, 5)), wearing(one, (2, 5), led=led), wearing(one, (2, 6), led=led), wearing(one, (2, 7), led=led))
+    assert [coach.think(seen(planner, h)).pick.comp.id for h in hands] == [DRAVEN, THRESH, DRAVEN, DRAVEN]
 
 
 def test_a_flash_of_a_wrong_round_is_not_a_new_game(planner, turning):  # noqa: F811

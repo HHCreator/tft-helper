@@ -73,11 +73,10 @@ class Cue(NamedTuple):
 
 
 class Coach:
-    def __init__(self, planner: Planner, table: TraitTable | None = None, *, margin: float = MARGIN, stay: float = STAY, grow: float = GROW,
-                 kept: int = KEPT, loyal: bool = False) -> None:
+    def __init__(self, planner: Planner, table: TraitTable | None = None, *, margin: float = MARGIN, stay: float = STAY, grow: float = GROW, kept: int = KEPT) -> None:
         self.planner = planner
         self.table = table or TraitTable.from_snapshot(planner.snap)
-        self.margin, self.stay, self.grow, self.kept, self.loyal = margin, stay, grow, kept, loyal
+        self.margin, self.stay, self.grow, self.kept = margin, stay, grow, kept
         self.readings: list[Reading] = []
         self._began: float | None = None         # 这一局从第几秒开始的
         self._forget()
@@ -149,11 +148,12 @@ class Coach:
         new, old = advice.pick, next((r for r in advice.routes if self._pick and same_line(r.comp, self._pick)), None)
         if new is None:
             return old
-        first = new is old if self.loyal else False          # 原来的首选现在也排第一
-        if old is not None and not first and not (hand.led & set(new.comp.name_ids) and not self._hand_led(new)):
-            top = best(advice.routes)            # 早就指着的那条不再提到最前，和别的一样看高出几分
-            first = top is old
-            new = old if quiet or top.score < old.score + self._more else top
+        first = False                            # 原来的首选现在也排第一
+        if old is not None and not (hand.led & set(new.comp.name_ids) and not self._hand_led(new)):
+            new = best(advice.routes)            # 早就被指着的那条不再提到最前，和别的一样看高出几分
+            first = new is old
+            if quiet or new.score < old.score + self._more:
+                new = old
         if self._pick is None or not same_line(new.comp, self._pick):
             self._why = because(self.planner, self._hand, hand, self._pick, new, self.going)
             self._since, first = round_text(hand.now), True
