@@ -30,6 +30,7 @@ from tft_helper.vision.ocr import OcrUnavailable
 from tft_helper.vod import cli
 from tft_helper.vod import hud as H
 from tft_helper.vod import reader as R
+from tft_helper.vod import store
 from tft_helper.vod.align import Ruler
 from tft_helper.vod.board import TraitPanel
 from tft_helper.vod.debug import GREEN, annotate, describe, values
@@ -562,10 +563,44 @@ def recorded(en, table):
     return g
 
 
-def test_a_whole_recording(en, zh, table, text, icons, recorded):
+@pytest.fixture(scope="module")
+def watched(en, text, icons, recorded):
+    """上面那一段一口气认完：(录像, 怎么再做一个 HudReader, 读数)。"""
     video = FakeVideo(recorded.steps, Painter(en, 67))
     hud, names, _ = calibrate([video.frame(t) for t in (0.5, 1.5, 8)], [Names(en)], text)
-    readings = scan(video, HudReader(names, text, hud, *icons))
+    fresh = lambda: HudReader(names, text, hud, *icons)  # noqa: E731
+    return video, fresh, scan(video, fresh())
+
+
+def in_pieces(video, fresh, path, every):
+    """每看 every 帧就断一次：认到哪了存成文件，再读回来，换一个新的 HudReader 接着认。返回 (读数, 断了几次)。"""
+    begun, stops = None, 0
+    while True:
+        left = [every]
+
+        def keep(now):
+            left[0] -= 1
+            if not left[0]:
+                store.save_readings(path, now.readings, {"t": now.t, "state": now.state})
+                raise KeyboardInterrupt
+
+        video.start = begun.t if begun else 0.0
+        try:
+            return scan(video, fresh(), begun=begun, keep=keep), stops
+        except KeyboardInterrupt:
+            (begun, _), stops = store.load_halfway(path, {}), stops + 1
+        finally:
+            video.start = 0.0
+
+
+def test_stopping_and_going_on_reads_the_same(watched, tmp_path):
+    video, fresh, readings = watched
+    again, stops = in_pieces(video, fresh, tmp_path / "对局.readings.part", 23)
+    assert again == readings and stops > 5
+
+
+def test_a_whole_recording(watched, zh, table):
+    video, _, readings = watched
     (game,) = build(readings, zh, table, video.duration)
     assert [r.stage for r in game.rounds] == ["2-1", "2-2", "2-3"]
     first, second, third = game.rounds
@@ -627,14 +662,15 @@ def test_a_number_in_the_lobby_is_not_health(en, zh, table, text, icons):
     assert (game.place, game.last_rank, game.over) == (1, 2, True)
 
 
-def test_the_last_page_fading_out_does_not_count(en, zh, table, text, icons):
-    """结算页淡出的时候头像还认得出，星星和装备已经看不清了：照看得最清楚的那一眼。"""
+def test_the_last_page_fading_out_does_not_count(en, zh, table, text, icons, tmp_path):
+    """结算页淡出的时候头像还认得出，星星和装备已经看不清了：照看得最清楚的那一眼。看结算页的时候断了，接着认也一样。"""
     board, worn = units("Thresh Jhin Mel Galio KSante"), (("DA_InfinityEdge", "DA_LastWhisper"), ("DA_SunfireCape",))
     g = Script(en, table, stage="5-6", level=8, xp=(2, 68), gold=20, health=(6, 5), shop=units("Senna Draven Yone Taric Sett"))
     g.board("Thresh Jhin Mel Galio KSante", 4).wait(2, away="other", health=(-4, 6)).wait(2, away="out", place=6)
     g.wait(3, away="result", final=board, stars=(2, 2, 3), worn=worn).wait(2, stars=(), worn=())
-    video = FakeVideo(g.steps, Painter(en, page=0.855, page_title=False))
-    readings = scan(video, HudReader(Names(en), text, Hud(), *icons))
+    video, fresh = FakeVideo(g.steps, Painter(en, page=0.855, page_title=False)), lambda: HudReader(Names(en), text, Hud(), *icons)
+    readings = scan(video, fresh())
+    assert in_pieces(video, fresh, tmp_path / "对局.readings.part", 3)[0] == readings
     assert [(r.value["place"], r.value.get("stars")) for r in readings if r.kind == "result"] == [(6, None), (6, [2, 2, 3, 1, 1])]
     (game,) = build(readings, zh, table, video.duration)
     assert game.final_board == tuple(zip(board, (2, 2, 3, 1, 1), (*worn, (), (), ())))
@@ -731,6 +767,72 @@ def test_command_line_from_video_to_page(offline, clip, tmp_path, capsys):
     again = tmp_path / "再来"
     assert cli.main([str(out / "对局 1.readings.jsonl"), "--out", str(again)]) == 0
     assert (again / "对局 1.json").read_text(encoding="utf-8") == (out / "对局 1.json").read_text(encoding="utf-8")
+
+
+def test_command_line_goes_on_from_where_it_stopped(offline, clip, tmp_path, capsys, monkeypatch):
+    """认到一半被停掉（重启、要打游戏）：再跑一次从那里接着认，不用再对准，读数和一口气认完的一样，认到一半的那份也不留。"""
+    whole, out = tmp_path / "一口气", tmp_path / "断过"
+    assert cli.main([str(clip), "--out", str(whole)]) == 0
+    capsys.readouterr()
+
+    def stop(self, t):
+        if t >= 4:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(store, "KEEP_EVERY", 0.0)
+    with monkeypatch.context() as m, pytest.raises(KeyboardInterrupt):
+        m.setattr(cli.Progress, "__call__", stop)
+        cli.main([str(clip), "--out", str(out)])
+    part = out / "对局 1.readings.part"
+    assert [p.name for p in out.iterdir()] == [part.name] and "开始认" in capsys.readouterr().err
+    kept = part.read_text(encoding="utf-8")
+
+    with monkeypatch.context() as m:
+        m.setattr(cli, "calibrate", None)                      # 再对准一次就会出错
+        assert cli.main([str(clip), "--out", str(out)]) == 0
+    assert "上次认到 0:04 断了，从那里接着认" in capsys.readouterr().err
+    name = "对局 1.readings.jsonl"
+    assert (out / name).read_text(encoding="utf-8") == (whole / name).read_text(encoding="utf-8")
+    assert {p.name for p in out.iterdir()} == {"对局 1.html", "对局 1.json", name}
+
+    # 录像换过了、这次说了画面怎么摆的、文件坏了：从头认
+    for change, more in ((('"bytes": ', '"bytes": 1'), []), (("", ""), ["--bar", "67"]), (('"t": ', '"t": x'), [])):
+        part.write_text(kept.replace(*change) if change[0] else kept, encoding="utf-8")
+        with monkeypatch.context() as m, pytest.raises(KeyboardInterrupt):
+            m.setattr(cli.Progress, "__call__", stop)
+            cli.main([str(clip), "--out", str(out), "--again", *more])
+        assert "开始认" in capsys.readouterr().err
+
+
+def test_parts_of_a_recording_are_kept_apart(tmp_path):
+    """只看其中一段的，认到一半的另外存。文件一时换不过来的等一等，一直不行才算没存上，不耽误认。"""
+    args = lambda *more: cli.build_parser().parse_args(["甲/对局.mp4", *more])  # noqa: E731
+    names = [cli.part_of(args().video[0], args(*more)).as_posix() for more in ([], ["--start", "5:00"], ["--end", "90.5"], ["--out", "乙"])]
+    assert names == ["甲/对局.readings.part", "甲/对局.300-.readings.part", "甲/对局.0-90.5.readings.part", "乙/对局.readings.part"]
+
+
+def test_a_file_someone_is_looking_at(tmp_path, monkeypatch):
+    """刚写完的文件常常正被杀毒软件看着：等一等再换。一直换不过来，认到一半的那份这次就不存了，原来那份还在。"""
+    path, waited, busy = tmp_path / "对局.readings.part", [], [2]
+    replace_file = type(path).replace
+
+    def locked(self, target):
+        if busy[0]:
+            busy[0] -= 1
+            raise PermissionError(5, "拒绝访问")
+        return replace_file(self, target)
+
+    monkeypatch.setattr(type(path), "replace", locked)
+    monkeypatch.setattr(store.time, "sleep", waited.append)
+    monkeypatch.setattr(store, "KEEP_EVERY", 0.0)
+    keeper = store.Keeper(path, {"bytes": 5})
+    first, second = (R.Halfway(t, [Reading(t, "gold", 3)], {"scanner": {}}) for t in (1.0, 2.0))
+    keeper(first)
+    assert waited == [0.1, 0.5] and store.load_halfway(path, {"bytes": 5}) == (first, {"bytes": 5})
+    busy[0] = 99
+    keeper(second)
+    assert waited == [0.1, 0.5, *store.BUSY] and store.load_halfway(path, {"bytes": 5}) == (first, {"bytes": 5})
+    assert store.load_halfway(path, {"bytes": 6}) is None and store.load_halfway(tmp_path / "没有", {}) is None
 
 
 def test_command_line_check_pictures(offline, clip, tmp_path, capsys):

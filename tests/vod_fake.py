@@ -406,13 +406,14 @@ class FakeVideo:
             self.steps.append((t, screen))
             t += seconds
         self.duration = t
+        self.start = 0.0                    # 从第几秒放起
 
     def frame(self, t: float) -> Frame:
         screen = next(s for start, s in reversed(self.steps) if start <= t + 1e-9)
         return Frame(self.painter(screen), t)
 
     def frames(self) -> Generator[Frame, float, None]:
-        t = 0.0
+        t = round(self.start, 3)
         while t < self.duration:
             wait = yield self.frame(t)
             t = round(t + (wait or 0.2), 3)

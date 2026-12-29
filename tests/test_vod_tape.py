@@ -130,6 +130,65 @@ def test_whose_recording_it_is(folder, name):
     assert T.who(Path(folder) / "P1.mp4") == name
 
 
+def visit(rows, at, seconds, **theirs):
+    """at 秒起切去看了 seconds 秒别人的直播：那边的读数也记了下来，切回来以后和那边不一样的再记一遍自己的。回合号比别的晚读到一眼。"""
+    back = at + seconds
+    mine = {r.kind: r.value for r in rows if r.kind in SHOWN and r.t < back}
+    late = {"stage": 0.2, "result": 5.0}
+    return sorted([*(r for r in rows if not at <= r.t < back), *(Reading(at + late.get(k, 0.0), k, v) for k, v in theirs.items()),
+                   *(Reading(back + late.get(k, 0.0), k, mine[k]) for k in theirs if k in mine)], key=lambda r: r.t)
+
+
+THEIRS = {"level": 10, "gold": 3, "health": [12, 2], "augments": [["DA_X"], ["DA_Y"], ["DA_Z"]], "shop": ["", "", "", "", ""], "items": [], "bar": True}
+
+
+@pytest.mark.parametrize("looks", [
+    [(100, 15, {"stage": "6-1", **THEIRS})],
+    [(100, 15, {"stage": "6-1", **THEIRS}), (215, 20, {"stage": "6-3", **THEIRS, "result": {"place": 1}})],         # 看了两次，那边打完了
+    [(365, 20, {"stage": "2-3", "level": 4, "gold": 9, "health": [98, 1]})],                                        # 那边打到的回合比自己早
+    [(90, 40, {"stage": "6-1", **THEIRS})],                                                                        # 回来时自己的已经是下一回合了
+])
+def test_watching_someone_else_in_the_middle_of_a_game(whole, zh, table, looks):
+    """打到一半切去看别人的直播：还是同一局，那边的回合、等级、血量、名次都不算自己的。"""
+    rows, end = whole
+    seen = rows
+    for at, seconds, theirs in looks:
+        seen = visit(seen, at, seconds, **theirs)
+    assert len(build(seen, zh, table, end)) > 1                  # 不去掉的话会切成好几局
+    (plain,), (game,) = build(rows, zh, table, end), build(tape((seen, end)).readings, zh, table, end)
+    told = lambda g: [(r.stage, r.level, r.health, r.rolls, set(r.board.units)) for r in g.rounds]  # noqa: E731
+    assert told(game) == told(plain) and (game.place, game.augments) == (plain.place, plain.augments) == (2, ("DA_ClearMind",))
+
+
+def test_two_rounds_going_on_at_the_same_time():
+    """文件一开头就在看别人，自己开了一局以后还时不时切回去看：两边的回合都接得上自己那一串，看得久的是自己的。"""
+    stages = [(0, "5-6"), (40, "5-7"), (90, "1-2"), (120, "1-3"), (137, "6-1"), (156, "1-4"),
+              (171, "6-1"), (175, "6-3"), (190, "7-7"), (192, "6-3"),                             # 刚切过去的一眼，和那边认错的一眼
+              (204, "2-1"), (264, "2-2"), (330, "2-3")]
+    rows = [Reading(float(t), "stage", stage) for t, stage in stages]
+    assert T.visits(rows, 400.0) == [(137, 156), (171, 204)]
+
+
+def test_staying_to_watch_after_going_out():
+    """自己出局以后留在里面看别人打完，再开下一局：看的那几回合还是这一局的，不是切去看别人的直播。"""
+    stages = [*((60 * k, stage) for k, stage in enumerate(("1-1", "1-2", "1-3", "1-4", "2-1", "2-2", "2-3"))),
+              (420, "2-5"), (480, "2-6"), (540, "2-7"), (640, "1-1"), (700, "1-2"), (740, "1-3"), (800, "3-3"), (820, "1-4"), (880, "2-1")]
+    rows = [Reading(float(t), "stage", stage) for t, stage in stages]
+    out = [Reading(t, "health", [0, 8]) for t in (415.0, 450.0, 500.0, 560.0)]
+    rows = sorted([*rows, *out], key=lambda r: r.t)
+    assert T.visits(rows, 1000.0) == [(800, 820)]                # 下一局里又切回去看了一眼的，才是
+
+
+def test_nothing_is_dropped_when_nobody_else_was_watched(whole):
+    """打完一局接着打下一局、回合号认错了一会儿、录像剪掉了一段：都不是在看别人。"""
+    rows, end = whole
+    two = [*rows, *(Reading(r.t + end + 60, r.kind, r.value) for r in rows)]
+    wrong = visit(rows, 100, 4, stage="7-1")
+    short = [*(r for r in rows if r.t < 90), *(Reading(r.t - 300, r.kind, r.value) for r in rows if r.t >= 390)]
+    for part, until in ((rows, end), (two, 2 * end + 60), (wrong, end), (short, end - 300)):
+        assert T.visits(part, until) == [] and tape((part, until)).readings == sorted(part, key=lambda r: r.t)
+
+
 def test_a_choice_left_open_ends_with_the_file(whole, zh, table):
     """选海克斯选到一半换的文件：那次选择到文件结尾为止，不会一直算到下一次。"""
     (first, at), rest = cut(*whole, 325.0)

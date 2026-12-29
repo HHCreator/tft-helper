@@ -102,6 +102,35 @@ def test_a_new_game_starts_when_the_round_number_starts_over():
     assert [[s.value for s in g] for g in games] == [["5-6", "5-7"], ["1-1", "1-2", "1-3"]]
 
 
+def test_a_round_number_half_covered_for_a_moment():
+    """鼠标挡住一半，“1-2”读成了“1-3”，几秒以后又读对了：不是开了新的一局，中间那回合也还在。"""
+    for seen in (("1-1", "1-3", "1-2", "1-3", "1-4"), ("2-1", "2-4", "2-2", "2-3", "2-4")):
+        log = Log()
+        for t, stage in zip((0, 32, 37, 70, 110), seen):
+            log(t, stage=stage)
+        (timeline,) = split_rounds(log.rows, 150)
+        assert [(s.value, s.t0) for s in timeline] == list(zip((seen[0], *seen[2:]), (0, 37, 70, 110)))
+
+
+@pytest.mark.parametrize("seen, real", [
+    # 来回闪了好几次、一次有七秒的
+    ("0 1-1, 30 1-2, 50 1-3, 57 1-2, 63 1-3, 66 1-2, 73 1-3, 110 1-4", "0 1-1, 30 1-2, 73 1-3, 110 1-4"),
+    # 真换过去才七秒，闪了一下上一回合：从真换过去的时候算起
+    ("0 1-2, 44 1-3, 64 1-4, 71 1-3, 73 1-4, 110 2-1", "0 1-2, 44 1-3, 64 1-4, 110 2-1"),
+    # 刚换过去的那一回合，后面又和再下一回合来回闪
+    ("0 1-1, 30 1-2, 33 1-1, 40 1-2, 70 1-3, 75 1-2, 95 1-3, 120 1-4", "0 1-1, 40 1-2, 95 1-3, 120 1-4"),
+    # 第二阶段起退回去待得久的可能是在回放，不当成认错了
+    ("0 2-1, 30 2-2, 60 2-3, 70 2-2, 80 2-3, 120 2-5", "0 2-1, 30 2-2, 60 2-3, 120 2-5"),
+])
+def test_round_numbers_going_back_and_forth(seen, real):
+    """两个回合号来回闪，其实只换过一次：从哪儿换认错的秒数最少，就从哪儿换。"""
+    log = Log()
+    for t, stage in map(str.split, seen.split(", ")):
+        log(float(t), stage=stage)
+    (timeline,) = split_rounds(log.rows, 150)
+    assert ", ".join(f"{s.t0:g} {s.value}" for s in timeline) == real
+
+
 def test_missing_rounds_are_accepted_when_they_last(zh):
     """主播切走了几回合：跳过去的回合停留够久就信。"""
     log = Log()(0, stage="2-1")(30, stage="3-3")(60, stage="3-5")
