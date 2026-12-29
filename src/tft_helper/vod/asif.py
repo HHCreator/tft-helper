@@ -7,7 +7,7 @@
 - 每个定阵点，他最后走的那条在不在前三条里、是不是首选；后面括号里是看完整局再回头算的，两个数差多少就是“只看到现在”亏了多少；
 - 首选一局换几次、换的时候发生了什么、有几次是换回刚换掉的，前三条一局换几次：喊来喊去的话没法用；
 - 说出来的话他照着做的有几成，和不说的时候、随便挑的时候比；
-- 明显的错：叫人合装备栏里合不出的装备；
+- 明显的错：叫人合装备栏里合不出的装备，已经解锁了还说没解锁；
 - 算一次要多久。
 
 照这张表只调和“看画面”有关的数：备战席上的留几回合（kept）、换首选要高出几分（margin）、换列着的三条要高出几分（stay）。
@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import time
 from collections import Counter
@@ -36,6 +37,7 @@ from tft_helper.vod.game import STAGE_LAG, Game, benches
 from tft_helper.vod.now import KEPT
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.stock import Stock, stocks
+from tft_helper.vod.unlock import first_seen
 
 SPOTS = ("2-2", "2-5", "3-2", "3-5", "4-2")
 SETTLE = 0.5                  # 秒：读数变了以后等这么久再算，小窗也这样（dev/watch.py）
@@ -135,6 +137,7 @@ class _Paper:
         self.out = Played()
         self.told: dict[tuple[str, str, str], float] = {}          # (哪种提醒, 哪回合, 说的是谁) → 几点说的
         self.first: set[tuple[str, str]] = set()                   # 叫人买的里面，首选用得上的：(哪回合, 谁)
+        self.locked: dict[str, str] = {}                           # 说过还没解锁的英雄 → 头一次是哪回合说的
         self.looks: list[_Look] = []
         self._pick: Comp | None = None
         self._last: Comp | None = None                             # 刚换掉的那条
@@ -163,6 +166,8 @@ class _Paper:
                 self.told.setdefault((tip.kind, view.now.stage, about), t)
                 if tip.kind == "买" and about in pick.units:
                     self.first.add((view.now.stage, about))
+            if tip.kind == "解锁":
+                self.locked.setdefault(tip.units[0], view.now.stage)
             self.told.setdefault(("", view.now.stage, " ".join(tip.about)), t)
         items = {tip.kind: tip.items for tip in view.tips}
         self.looks.append(_Look(t, view.now.stage, next(iter(items.get("合装备", ())), ""), _choices(self.coach.planner, view.now.bench), items.get("选秀", ())))
@@ -219,6 +224,16 @@ def _judge(out: Played, game: Game, held: Sequence[Stock], readings: Sequence[Re
                 when = "早" if r.key < LATE else "晚"
                 out.others["见到" + when] += 1
                 out.others["买了" + when] += any(e.unit == u for e in r.bought)
+    first = first_seen(game)
+    for u in {u for c in paper.coach.planner.comps for u in paper.coach.planner.main(c) if snap.units[u].unlockable}:
+        told = u in paper.locked                     # 说之前就解锁了的不算：说错了，记在“明显的错”里
+        if told and first.get(u, math.inf) < order[paper.locked[u]]:
+            out.wrong.append(f"{paper.locked[u]} {snap.short_name(u)}还没解锁")
+            continue
+        out.said["解锁"] += told
+        out.done["解锁"] += told and u in first
+        out.others["没说解锁"] += not told
+        out.others["也解锁了"] += not told and u in first
     for a in (2, 3, 4):
         k = order.get(f"{a}-5")
         got = {i for i in held[k].coming if snap.items[i].kind == "component"} if k is not None else set()
@@ -266,6 +281,7 @@ def table(found: Sequence[Played], words: str, short: bool = False) -> list[str]
     for kind, what, against in (
         ("合装备", "他在装备栏里合了 {n} 件时小窗写着一件，正是那件的", f"随便挑一件大约 {luck['合装备'] / max(1, said['合装备']):.0%}；小窗没写时合的 {others['没说就合的']} 件"),
         ("选秀", "列了 {n} 次，他拿的在里面的", "列三种散件，随便猜大约三成半"),
+        ("解锁", "说过 {n} 个，他后来解锁了的", f"没说的 {share(others['也解锁了'], others['没说解锁'])}"),
     ):
         if said[kind]:
             out.append(f"  “{kind}”{what.format(n=said[kind])} {share(done[kind], said[kind])}；{against}")

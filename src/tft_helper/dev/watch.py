@@ -68,6 +68,7 @@ AWAY_S, BACK_S = 1.0, 0.5               # 没有窗口、游戏在后台时，�
 IDLE_S, IDLE_AFTER_S = 2.0, 120.0       # 这么久没看见自己的购买框（在大厅，或者出局以后看别人打）：看得慢一点
 REST, LEAST_S = 0.5, 0.03               # 看一眼花了多久，至少歇它的几成；最少歇多久
 BENCH_HALF = 20                         # 装备栏一格的一半
+WAITS = 5000                            # 最多记这么多次等了几秒
 
 NOTE_WATCHING = "正在看"
 NOTE_IDLE = "没在对局里"
@@ -189,7 +190,9 @@ class LiveWatcher:
         self._due: float | None = None                  # 几点该重新算
         self._looked = float("-inf")                    # 上一次几点算的
         self._shown_at = self._began                    # 最后一次看见自己的购买框
-        self.looks = 0                                  # 算过几次（测试、诊断用）
+        self._fresh: float | None = None                # 还没算进去的读数里，最早那条是几点的
+        self.looks = 0                                  # 算过几次（测试、诊断用，下面这个也是）
+        self.waits: deque[float] = deque(maxlen=WAITS)  # 每次算完时，最早那条新读数等了几秒
 
     # ---- 每次轮询 ----
 
@@ -315,6 +318,8 @@ class LiveWatcher:
     def _put(self, reading: Reading) -> None:
         self._coach.feed(reading)
         self.journal.feed(reading)
+        if self._fresh is None:
+            self._fresh = reading.t
         if self._due is None:
             self._due = max(reading.t + SETTLE_S, self._looked + EVERY_S)
 
@@ -328,6 +333,9 @@ class LiveWatcher:
         self._view = self._coach.look(t)
         self.looks += 1
         self._after = self.journal.look(t, self._view, self._coach.planner)
+        if self._fresh is not None:
+            self.waits.append(self._now() - self._fresh)
+            self._fresh = None
 
     # ---- 收拾 ----
 
