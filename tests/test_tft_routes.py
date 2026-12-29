@@ -334,6 +334,7 @@ def window(qapp, snap, planner):
     page = window.dev.routes
     page._load = lambda client, snap, progress=None: (planner, "")
     yield window
+    window.dev.close()
     window.close()
 
 
@@ -361,7 +362,7 @@ def unit(names: str) -> list[str]:
 def test_page_follows_the_hand(qapp, window, snap, name):
     """点了手里有谁、装备，就照新选路排；点的时候格子不挪位置。"""
     page = window.dev.routes
-    assert [b.text() for b in window.tab_buttons][-1] == "选路"
+    assert window.tab_buttons[4].text() == "选路"
     window.show()
     window.show_tab(4)
     assert "还没下载好" in page.text()

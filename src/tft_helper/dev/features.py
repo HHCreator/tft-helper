@@ -1,4 +1,4 @@
-"""开发者功能的入口：给小窗加一页“选路”（routes_page.py），再管认装备。
+"""开发者功能的入口：给小窗加两页，“选路”（routes_page.py）和“合奏”（shop_marks.py，还在购买框上画标记），再管认装备。
 
 认装备：认出游戏画面里装备栏的散件和成装，自动填进“装备”页，“装备”页和“选路”页就按这些来。
 
@@ -16,6 +16,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, Signal
 
 from tft_helper.dev.routes_page import RoutesPage
+from tft_helper.dev.shop_marks import ShopFeature
 from tft_helper.settings import data_dir
 from tft_helper.ui.icons import item_key
 from tft_helper.ui.overlay import Overlay
@@ -56,6 +57,12 @@ class DevFeatures(QObject):
         self.routes.open_comp.connect(window.open_comp)
         self.routes.edit_items.connect(lambda: window.show_tab(1))
         window.live_changed.connect(lambda view: self.routes.picker.set_seen([c.augment.id for c in view.cards]))
+        self.shop = ShopFeature(window)
+
+    def close(self) -> None:
+        """退出前停下后台线程，收起购买框上的标记。"""
+        self.set_enabled(False)
+        self.shop.close()
 
     def set_enabled(self, on: bool) -> None:
         if on == self.enabled:

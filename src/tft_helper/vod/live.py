@@ -3,6 +3,7 @@
     python -m tft_helper.vod.live 录像.mp4                        # 整个录像：列出认出的每一次，最后一段是汇总
     python -m tft_helper.vod.live 录像.mp4 --start 5:00 --end 7:00
     python -m tft_helper.vod.live 录像.mp4 --height 720            # 当成游戏窗口只有 720 像素高
+    python -m tft_helper.vod.live 录像.mp4 --shop                  # 改成跑购买框标记（开发者功能，dev/shop.py）
 
 （从源码跑，先设 PYTHONPATH=src。）用的就是小窗的 AugmentWatcher：同样隔多久看一眼、同样截那两条，只是截图换成录像里的画面，
 时钟换成录像的时间，认字花掉的时间也算在里面。改了 vision/ 里的识别以后，用手上的录像跑一遍就知道有没有变差。
@@ -25,6 +26,7 @@ from PIL import Image
 
 from tft_helper.data.metatft import MetaTftError
 from tft_helper.data.snapshot import Snapshot, build_snapshot, load_raw
+from tft_helper.dev.shop import ShopIndex, ShopWatcher
 from tft_helper.kit.cache import CachingClient
 from tft_helper.vision.augments import AugmentIndex, title_band
 from tft_helper.vision.items import (
@@ -39,6 +41,7 @@ from tft_helper.vision.items import (
 from tft_helper.vision.ocr import OcrEngine, create_engine
 from tft_helper.vision.screen import GameWindow, Rect, thumbnail
 from tft_helper.vision.watcher import AugmentView, AugmentWatcher
+from tft_helper.vod.hud import Frame
 from tft_helper.vod.video import Video, VideoError
 
 STEP_S = 0.1           # 隔多久从录像里取一帧：用来看卡片什么时候停稳
@@ -115,9 +118,7 @@ def replay(video: Video, snap: Snapshot, *, height: int | None = None, engine: C
     frames = video.frames()
     frame = next(frames, None)
     while frame is not None:
-        image = Image.fromarray(frame.image)
-        if height and height != image.height:
-            image = image.resize((round(image.width * height / image.height), height), Image.BILINEAR)
+        image = _picture(frame, height)
         if not window:
             window.append(GameWindow(Rect(0, 0, image.width, image.height), True))
             bands = [(b.left, b.top, b.left + b.width, b.top + b.height)
@@ -152,6 +153,13 @@ def replay(video: Video, snap: Snapshot, *, height: int | None = None, engine: C
     watcher.close()
 
 
+def _picture(frame: Frame, height: int | None) -> Image.Image:
+    image = Image.fromarray(frame.image)
+    if height and height != image.height:
+        image = image.resize((round(image.width * height / image.height), height), Image.BILINEAR)
+    return image
+
+
 def _send(frames, wait: float):
     try:
         return frames.send(wait)
@@ -179,6 +187,101 @@ def _close(out: Result, kind: str, done: tuple, end: float) -> Shown:
     shown = Shown(kind, names, missing, start, end, settled, scores)
     out.shown.append(shown)
     return shown
+
+
+# ---- 购买框标记 ----------------------------------------------------------------
+
+
+@dataclass
+class Offered:
+    """商店里的一张牌：从 start 起摆在第 slot 格，end 时换了、空了。"""
+
+    slot: int
+    unit: str
+    start: float
+    end: float = 0.0
+    collab: float | None = None      # 摆出来几秒以后标上合奏的，没标过是 None
+    owned: float | None = None       # 同上，已有（买过）
+    planned: bool = False            # 在阵容规划器里：标的是“买过”，不是“已有”
+    dropped: int = 0                 # “已有”（“买过”）标上以后又去掉过几次
+
+
+@dataclass
+class ShopResult:
+    seconds: float = 0.0
+    visible: float = 0.0                                     # 看得见购买框的时间
+    polls: list[float] = field(default_factory=list)         # 每看一眼花了几秒
+    reads: int = 0                                           # 认了几次名字
+    unknown: int = 0                                         # 有几眼里有没认出来的牌
+    collab: list[tuple[float, tuple[str, ...], tuple[str, ...]]] = field(default_factory=list)      # 什么时候这一局的合奏棋子变成了：见过的、推出来的
+    bought: list[tuple[float, str]] = field(default_factory=list)                  # 什么时候看出来买走了谁
+
+
+def replay_shop(video: Video, snap: Snapshot, *, height: int | None = None, engine: Callable[[], OcrEngine] = create_engine,
+                out: ShopResult | None = None) -> Iterator[Offered]:
+    """拿录像跑一遍购买框标记，商店里每换掉一张牌就给出来一条；数字都记在 out 里。"""
+    out = out if out is not None else ShopResult()
+    index = ShopIndex(snap)
+    screen, now, window = _Frames(), [video.start], [GameWindow(Rect(0, 0, 1, 1), True)]
+    watcher = ShopWatcher(lambda: index, find_window=lambda: window[0], clock=lambda: now[0], make_grabber=lambda: screen, make_engine=engine)
+    watcher.bought = out.bought
+    on: dict[int, tuple[Offered, bool]] = {}      # 格子 → (这张牌, 现在标没标着已有)
+    seen_at = None
+    frames = video.frames()
+    frame = next(frames, None)
+    while frame is not None:
+        screen.image, now[0] = _picture(frame, height), frame.t
+        window[0] = GameWindow(Rect(0, 0, *screen.image.size), True)
+        started = time.perf_counter()
+        view = watcher.poll()
+        out.polls.append(time.perf_counter() - started)
+        out.seconds, out.reads = frame.t - video.start, watcher.reads
+        if (view.collab, view.deduced) != (out.collab[-1][1:] if out.collab else ((), ())):
+            out.collab.append((frame.t, view.collab, view.deduced))
+        if view.shown:
+            out.visible += frame.t - seen_at if seen_at is not None else 0.0
+            cards = {c.slot: c for c in view.cards}
+            for slot in [k for k, (card, _) in on.items() if k not in cards or cards[k].unit != card.unit]:
+                card, _ = on.pop(slot)
+                card.end = frame.t
+                yield card
+            for slot, seen in cards.items():
+                card, marked = on.get(slot) or (Offered(slot, seen.unit, frame.t), False)
+                if seen.collab and card.collab is None:
+                    card.collab = frame.t - card.start
+                if seen.owned and card.owned is None:
+                    card.owned = frame.t - card.start
+                card.planned = card.planned or seen.planned
+                card.dropped += marked and not seen.owned
+                on[slot] = (card, seen.owned)
+            out.unknown += view.unknown > 0
+        seen_at = frame.t if view.shown else None
+        frame = _send(frames, view.next_poll)
+    for card, _ in on.values():
+        card.end = now[0]
+        yield card
+    watcher.close()
+
+
+def offered_line(snap: Snapshot, card: Offered) -> str:
+    mine = "买过" if card.planned else "已有"
+    marks = [f"{what}（{late:.1f} 秒后标上）" for what, late in (("合奏", card.collab), (mine, card.owned)) if late is not None]
+    lost = f"，中间去掉过 {card.dropped} 次" if card.dropped else ""
+    return f"{clock_text(card.start)}–{clock_text(card.end)}  第 {card.slot + 1} 格 {snap.name(card.unit)}  {'、'.join(marks) or '没标'}{lost}"
+
+
+def shop_summary(snap: Snapshot, r: ShopResult, cards: Sequence[Offered]) -> list[str]:
+    owned = [c for c in cards if c.owned is not None]
+    lines = [f"看了 {r.seconds / 60:.1f} 分钟，其中 {r.visible / 60:.1f} 分钟看得见购买框；看了 {len(r.polls)} 眼，"
+             f"一眼中间 {median(r.polls) * 1000 if r.polls else 0:.0f} 毫秒；认了 {r.reads} 次名字，{r.unknown} 眼里有没认出来的牌",
+             f"摆出来 {len(cards)} 张牌：标了已有的 {sum(not c.planned for c in owned)} 张、买过的 {sum(c.planned for c in owned)} 张"
+             f"（{sum(c.dropped > 0 for c in owned)} 张中间去掉过），标了合奏的 {sum(c.collab is not None for c in cards)} 张；"
+             f"看出来买走 {len(r.bought)} 张",
+             "  摆出来到标上已有、买过（秒）：" + _spread([c.owned for c in owned], 1)]
+    for t, seen, deduced in r.collab:
+        more = f"；推出来的：{'、'.join(map(snap.name, deduced))}" if deduced else ""
+        lines.append(f"{clock_text(t)}  这一局的合奏：{'、'.join(map(snap.name, seen)) or '（清空，新的一局）'}{more}")
+    return lines
 
 
 # ---- 命令行 --------------------------------------------------------------------
@@ -229,6 +332,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--end", type=parse_time, metavar="分:秒")
     p.add_argument("--height", type=int, metavar="像素", help="把画面缩成这么高再认（试小一点的游戏窗口）")
     p.add_argument("--summary", action="store_true", help="只打印最后的汇总")
+    p.add_argument("--shop", action="store_true", help="跑购买框标记（开发者功能），不跑海克斯和选装备")
     a = p.parse_args(argv)
     try:
         snap = build_snapshot(load_raw(CachingClient(), "zh_cn", en_names=True), "zh_cn")
@@ -236,6 +340,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (MetaTftError, VideoError) as exc:
         print(exc, file=sys.stderr)
         return 1
+    if a.shop:
+        found, cards = ShopResult(), []
+        for card in replay_shop(video, snap, height=a.height, out=found):
+            cards.append(card)
+            if not a.summary:
+                print(offered_line(snap, card), flush=True)
+        print("\n".join(shop_summary(snap, found, cards)))
+        return 0
     result = Result()
     for shown in replay(video, snap, height=a.height, out=result):
         if not a.summary:

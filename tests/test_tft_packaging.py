@@ -56,7 +56,7 @@ def test_entry_point_runs_the_self_test(monkeypatch):
     assert calls == ["self-test"]
 
 
-def test_app_icon_is_packaged_with_the_code():
+def test_app_icon_is_packaged_with_the_code(qapp):
     icon = ROOT / "src" / "tft_helper" / "assets" / "icon.png"
     assert icon.read_bytes().startswith(b"\x89PNG")
     assert not tft_app.app_icon().isNull()
