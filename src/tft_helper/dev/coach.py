@@ -93,7 +93,7 @@ class Coach:
 
     def _use(self, planner: Planner) -> None:
         self.planner, self.table = planner, TraitTable.from_snapshot(planner.snap, quick=True)
-        self.lineup, self.picks, self.scouting = Lineup(planner, self.table), Picks(planner), Scouting(planner, self.table)
+        self.lineup, self.picks, self.scouting = Lineup(planner, self.table, planner.pairs), Picks(planner), Scouting(planner, self.table)
 
     def _forget(self) -> None:
         """新的一局。"""

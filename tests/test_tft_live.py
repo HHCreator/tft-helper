@@ -16,6 +16,7 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets", reason="没有可用的 Qt"
 from test_vod_digest import played  # noqa: E402
 from test_vod_game import Log, bench  # noqa: E402
 from tft_fake import DRAVEN, THRESH, FakeMetaTft, details, planner, snap  # noqa: E402,F401
+from tft_helper.data.pairs import Pairs  # noqa: E402
 from tft_helper.dev import wording  # noqa: E402
 from tft_helper.dev.coach import Coach  # noqa: E402
 from tft_helper.dev.features import DevFeatures  # noqa: E402
@@ -29,6 +30,9 @@ from tft_helper.ui.overlay import Overlay  # noqa: E402
 from tft_helper.ui.store import DataStore  # noqa: E402
 from tft_helper.vod.store import save_readings  # noqa: E402
 from vod_fake import table, trait_panel, unit, units, zh  # noqa: E402,F401
+
+
+PAIRS = Pairs()               # 随后取好的搭配数据，这里只看换没换上
 
 
 @pytest.fixture(scope="module")
@@ -182,7 +186,7 @@ def window(qapp, tmp_path):
 @pytest.fixture
 def feature(window, planner, snap, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv("TFT_HELPER_HOME", str(tmp_path))
-    routes = RoutesPage(window.items_page, window.icons, load=lambda client, snap, progress=None: (planner, ""))
+    routes = RoutesPage(window.items_page, window.icons, load=lambda client, snap, progress=None: (planner, ""), renew=lambda planner: planner.paired(PAIRS))
     window.store.loaded.connect(routes.set_snapshot)
     made = LiveFeature(window, routes, LiveWorker(lambda: routes.planner, list, FakeWatcher))
     window.dev_action.setVisible(True)
@@ -195,6 +199,7 @@ def test_it_starts_by_itself_and_can_be_turned_off(qapp, window, feature, snap):
     assert window.tab_buttons[feature.tab].text() == "实时" and feature.action.isChecked() and not feature.worker.running
     window.store.loaded.emit(snap)
     assert wait(qapp, lambda: feature.routes.planner is not None and "没找到" in feature.page.text())      # 阵容详情也自己下载好了
+    assert wait(qapp, lambda: feature.routes.planner.pairs is PAIRS)                                      # 搭配数据慢，随后换上
     watcher = feature.worker.watcher
     feature.action.setChecked(False)
     assert watcher.closed and not feature.worker.running and window.settings.get(SETTING) is False

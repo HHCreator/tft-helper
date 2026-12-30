@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from copy import copy
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Mapping, Sequence
 
 from tft_helper import itemplan
 from tft_helper.data.models import Comp
+from tft_helper.data.pairs import Pairs
 from tft_helper.data.snapshot import Snapshot
 
 # ---- 游戏规则：S19，Esports Tales 和 SeeMeta 两个网站一致，换赛季要改 ----
@@ -262,10 +264,12 @@ class Advice:
 # ---------------------------------------------------------------------------
 
 class Planner:
-    def __init__(self, snap: Snapshot, details: Mapping[str, Mapping[str, Any]], gaps: Mapping[str, float] | None = None) -> None:
-        """details：阵容 id → comp_details 接口的原始数据；gaps：阵容 id → tactics.tools 的平均名次减 MetaTFT 的。"""
+    def __init__(self, snap: Snapshot, details: Mapping[str, Mapping[str, Any]], gaps: Mapping[str, float] | None = None, pairs: Pairs | None = None) -> None:
+        """details：阵容 id → comp_details 接口的原始数据；gaps：阵容 id → tactics.tools 的平均名次减 MetaTFT 的；
+        pairs：谁和谁一起上更好（lineup.py 用）。"""
         self.snap = snap
         self.gaps = dict(gaps or {})
+        self.pairs = pairs or Pairs()
         self.generic = itemplan.generic_items(snap)
         self.telling = {i.id for i in snap.items.values() if i.kind == "craftable"} - set(self.generic)       # 看得出该走哪个阵容的
         self.stats: dict[str, CompStats] = {}
@@ -283,6 +287,12 @@ class Planner:
             for unit in self.stats[c.id].rates:
                 self.usual[unit] += 7 * c.share * self.held(c, unit) * STILL_COMING
         self.scale = self._calibrate()
+
+    def paired(self, pairs: Pairs) -> Planner:
+        """别的不变，换一份搭配数据。"""
+        other = copy(self)
+        other.pairs = pairs
+        return other
 
     # ---- 一个阵容的情况 ----
 

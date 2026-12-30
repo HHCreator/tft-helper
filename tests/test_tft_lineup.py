@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from tft_helper.data.models import Comp, Trait, Unit, UnitBuild
+from tft_helper.data.pairs import Around, Pairs, PairSet, Totals
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.lineup import FIXES, Lineup, heir_text, perk, swap_text
 from tft_helper.dev.routes import Hand
@@ -64,9 +65,9 @@ def route(*units: str, carry: str = "", tank: str = ""):
 class Table:
     """编一份局面，问它场上怎么摆。"""
 
-    def __init__(self, snap: Snapshot, needs: tuple[str, ...] = ()) -> None:
+    def __init__(self, snap: Snapshot, needs: tuple[str, ...] = (), pairs: Pairs | None = None) -> None:
         self.planner = SimpleNamespace(snap=snap, generic={"甲": "tank"}, main=lambda comp: needs)
-        self.lineup = Lineup(self.planner, TraitTable.from_snapshot(snap, quick=True))
+        self.lineup = Lineup(self.planner, TraitTable.from_snapshot(snap, quick=True), pairs)
         self.name = snap.short_name
 
     def now(self, board: str, bench: str = "", shop: str = "", *, level: int = 0, gold: int = 30, best: str = "", two: str = "", sealed: str = "", emblems=()):
@@ -116,6 +117,13 @@ def test_the_swap_is_for_the_ones_who_carry(table):
 
 def test_an_empty_place_is_filled_first(table):
     assert table.said("芸阿娜 吉格斯 塔里克 凯南", "奥拉夫", level=5, best="芸阿娜") == "还有空位，上 奥拉夫：多开 主宰 2"
+
+
+def test_there_is_always_a_reason(table):
+    """什么羁绊都没多开的，也说得出为什么：补个人、已经 2 星、前排不够。"""
+    assert table.said("芸阿娜 塔里克 凯南 奇亚娜", "德莱文", level=5, best="芸阿娜") == "还有空位，上 德莱文：先补一个人"
+    assert table.said("芸阿娜 塔里克 凯南 奇亚娜", "德莱文", level=5, best="芸阿娜", two="德莱文") == "还有空位，上 德莱文：德莱文 已经 2 星"
+    assert table.said("芸阿娜 塔里克 佐伊 德莱文 巴德", "凯南", best="芸阿娜") == "凯南 换下 佐伊：前排不够，补一个"
 
 
 def test_cards_of_the_last_board_go_on_as_soon_as_they_come(table):
@@ -188,6 +196,33 @@ def test_nothing_is_said_before_the_board_is_known(table):
 def test_the_same_position_is_not_worked_out_twice(table):
     now = table.now("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜")
     assert table.lineup.look(now, ()) is table.lineup.look(now, ())
+
+
+def together(count: int = 20000, traits: dict | None = None, **places: float) -> Pairs:
+    """编一份搭配数据，芸阿娜的：和谁一起上（开着哪档羁绊）时平均第几名。不管谁，平时都是第 5 名。"""
+    traits = traits or {}
+    totals = Totals((10**6, 5.0), {u: (10**5, 5.0) for u in UNITS}, {t: (10**5, 5.0) for t in traits})
+    around = Around((10**5, 5.0), {u: (count, avg) for u, avg in places.items()}, {t: (count, avg) for t, avg in traits.items()})
+    return Pairs(early=PairSet("编的", totals=totals, units={"芸阿娜": around}))
+
+
+def test_who_goes_well_with_the_carry_breaks_a_tie(snap):
+    """上韦鲁斯给芸阿娜多开一档，上奥拉夫给塔里克多开一档，都是一费：这时看谁和临时主 C 合得来。局数太少的不当真。"""
+    where = "芸阿娜 吉格斯 塔里克 凯南", "韦鲁斯 奥拉夫"
+    likes = lambda pairs: Table(snap, pairs=pairs).look(*where, level=5, best="芸阿娜 塔里克", two="塔里克 凯南 吉格斯").swap  # noqa: E731
+    one, other = likes(together(韦鲁斯=4.4, 奥拉夫=5.5)), likes(together(韦鲁斯=5.5, 奥拉夫=4.4))
+    assert one.into == ("韦鲁斯",) and "韦鲁斯 和芸阿娜搭得好" in one.good and other.into == ("奥拉夫",) and "奥拉夫 和芸阿娜搭得好" in other.good
+    assert not any("搭" in x for swap in (likes(None), likes(together(120, 韦鲁斯=4.4, 奥拉夫=5.5))) for x in (*swap.good, *swap.bad))
+    # 开着哪档羁绊时他打得好，也算
+    drums = snap.units["韦鲁斯"].traits[0]
+    assert likes(together(traits={(drums, 2): 5.6, (drums, 1): 4.4})).into == ("奥拉夫",)
+
+
+def test_a_good_match_does_not_outweigh_a_star(snap):
+    """搭配只是小分：2 星的吉格斯还是不换 1 星的巴德。"""
+    fond = Table(snap, pairs=together(巴德=4.0, 吉格斯=5.2))
+    assert fond.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜 吉格斯", two="吉格斯 塔里克 凯南").swap is None
+    assert fond.said("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜 吉格斯") == "巴德 换下 吉格斯：1 费换成 3 费，迅击鼓手 2 还在，巴德 和芸阿娜搭得好"
 
 
 def test_what_a_trait_is_good_for(snap):
