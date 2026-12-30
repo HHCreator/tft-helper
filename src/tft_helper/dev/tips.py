@@ -348,9 +348,11 @@ def scouting(s: Scene) -> Iterator[Tip]:
     leads, since = contested_units(s.planner, pick), LOCK[pick.level][0]
     if not leads or abs(position(round_text(s.at)) - position(round_text(since))) > AROUND:
         return
-    using = f"{s.names(leads)} 有没有人在用"
-    text = f"最近只看过 {s.rivals.fresh} 家，再点几个头像看看" if s.rivals.fresh else \
-        f"有几回合没看别人了，再点几个头像看看：{using}" if s.rivals.guesses else f"点右边的头像看一圈别人：{using}，看过的会自己记下来"
+    using, fresh, seen = f"{s.names(leads)} 有没有人在用", s.rivals.fresh, len(s.rivals.guesses)
+    if fresh:
+        text = f"{'只有' if seen > fresh else '只看过'} {fresh} 家{'是最近看的' if seen > fresh else ''}，再点几个头像看看"
+    else:
+        text = f"有几回合没看别人了，再点几个头像看看：{using}" if seen else f"点右边的头像看一圈别人：{using}，看过的会自己记下来"
     yield Tip("同行", text + ("。追三星的最怕有人抢" if side(s.planner, pick.comp) == REROLL else ""), units=leads)
 
 

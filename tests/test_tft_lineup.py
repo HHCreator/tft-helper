@@ -72,14 +72,14 @@ class Table:
         self.name = snap.short_name
 
     def now(self, board: str, bench: str = "", shop: str = "", *, at=(2, 5), level: int = 0, gold: int = 30, best: str = "", two: str = "", pair: str = "",
-            sealed: str = "", emblems=()):
+            sealed: str = "", emblems=(), t: float = 0.0):
         on = tuple(board.split())
         copies = Counter((*on, *bench.split(), *two.split(), *two.split(), *pair.split()))                    # 一人一张；two 三张，pair 两张
         last = Round("%d-%d" % at, 0, 30, level=level or len(on), size=len(on))
         last.board = BoardGuess(on, {u: 1.0 for u in on}, tuple(emblems))
         last.fought = {u: 1 for u in best.split()}
         hand = Hand(copies=copies, on=frozenset(on), now=at, sealed=frozenset(sealed.split()))
-        return SimpleNamespace(rounds=(last,), hand=hand, shelf=tuple(shop.split()), gold=gold, level=level or len(on), last={})
+        return SimpleNamespace(rounds=(last,), hand=hand, shelf=tuple(shop.split()), gold=gold, level=level or len(on), last={}, t=t)
 
     def look(self, *args, routes=(), then=False, **more):
         """then：接着上一次看的，刚才说过的还算数。"""
@@ -278,6 +278,13 @@ def test_the_temporary_tank_does_not_change_for_a_little(table):
     assert tank("芸阿娜 艾克 锤石") == "艾克" and tank("芸阿娜 艾克 锤石", two="锤石") == "锤石"
     assert tank("芸阿娜 塔里克 凯南", then=False) == tank("芸阿娜 塔里克 凯南", "", "塔里克 塔里克") == "凯南"
     assert tank("芸阿娜 塔里克 凯南", two="塔里克") == "塔里克"
+
+
+def test_a_star_is_not_lost_at_a_glance(table):
+    """几星是照买过几张估的，少估一眼又估回来：主坦不跟着换；三秒都是少的才算。多了的马上算。"""
+    tank = lambda t, two="", then=True: table.look("芸阿娜 塔里克 艾克", best="芸阿娜", two=two, t=t, then=then).tank  # noqa: E731
+    assert [tank(0, "塔里克", False), tank(1), tank(2), tank(4, "塔里克"), tank(6.5)] == ["塔里克"] * 5
+    assert tank(7) == "艾克" and tank(8, "塔里克") == "艾克" and tank(8, "塔里克", False) == "塔里克"                  # 换过了，差不多的也不换回来
 
 
 def test_what_a_trait_is_good_for(snap):

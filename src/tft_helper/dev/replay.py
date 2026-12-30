@@ -114,12 +114,13 @@ class Replay:
         return self._tapes[self._k]
 
     def _feed(self, tape: _Tape) -> None:
-        """到这一秒为止的读数都给它，局面变了就重新算。"""
+        """到这一秒为止的读数都给它，局面变了、有样东西看够了就重新算。"""
         before = self._fed
         while self._fed < len(tape.readings) and tape.readings[self._fed].t <= self._t:
             self._coach.feed(tape.readings[self._fed])
             self._fed += 1
-        if self._fed != before:
+        now = self._view.now
+        if self._fed != before or now is not None and self._t >= now.soon:
             self._view = self._coach.look(self._t)
 
     def close(self) -> None:

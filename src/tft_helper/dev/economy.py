@@ -86,7 +86,7 @@ class _Level(NamedTuple):
     up: bool
     xp: int                              # 花几块
     text: str
-    saving: bool = False                 # 说了攒到几块再升
+    short: str = ""                      # 该升了，钱不够：差多少
 
 
 class _Roll(NamedTuple):
@@ -151,9 +151,11 @@ class _Purse:
         level = self._level()
         at, gold = self.level + level.up, self.gold - level.xp
         roll = self._roll(at, gold, "升完" if level.up else "")
-        if roll.on and not level.up and at < self.goal and not self.desperate and self._soon():
+        if roll.on and not level.up and at < min(self.goal, DOWN_AT) and not self.desperate and self._soon():
             roll = _Roll(False, 0, f"先不搜：钱留着，下回合升 {at + 1} 级再搜", roll.chase)
-        elif roll.on and level.saving:                   # 钱都拿去搜了，别又说攒着升级
+            if level.short:
+                level = level._replace(text=f"先不升：{level.short}，下回合再升 {at + 1} 级")
+        elif roll.on and level.short:                    # 钱都拿去搜了，别又说攒着升级
             first = roll.chase[0]
             why = f"先在 {at} 级把 {self.s.name(first.unit)} 凑到 {star_guess(first.need)} 星" if at >= self.goal else f"血{'不够' if self.desperate else '不多'}了，先在 {at} 级搜稳"
             level = level._replace(text=f"先不升 {at + 1}：{why}")
@@ -254,7 +256,8 @@ class _Purse:
         if why:
             if left >= (min(spare, LEFT) if self.weak else spare) - slack:
                 return _Level(True, cost, f"{head}：{why}")
-            return _Level(False, 0, f"先不升：{f'还差 {-left} 块' if left < 0 else f'升完只剩 {left} 块'}，攒到 {cost + spare} 块再升 {to} 级", saving=True)
+            short = f"还差 {-left} 块" if left < 0 else f"升完只剩 {left} 块"
+            return _Level(False, 0, f"先不升：{short}，攒到 {cost + spare} 块再升 {to} 级", short)
         if streak >= HOT and early and cost <= CHEAP and left >= 10 - slack:
             return _Level(True, cost, f"提前{head}：连赢 {streak} 回合，早点多上一个人")
         return _Level(False, 0, f"先不升：{round_text(when)} 再升 {to} 级")
@@ -300,8 +303,8 @@ class _Purse:
         return _Roll(True, roll, f"{then}{head}：{self._targets(chase, level, roll)}", chase)
 
     def _chase(self, level: int) -> tuple[Chase, ...]:
-        """这一级该搜谁。没到搜牌的等级、血又不够了，先凑场上差一张就两星的稳血。"""
-        if level >= self.goal:
+        """这一级该搜谁。没到搜牌的等级、血又不够了，先稳血：8 级起搜关键牌，更早的凑场上差一张就两星的。"""
+        if level >= self.goal or level >= DOWN_AT and self.weak and self.missing:
             return self.missing or (() if self.cheap or level <= DOWN_AT else self._finish())
         return self._pairs() if self.weak and not self.calm else ()
 
@@ -324,7 +327,7 @@ class _Purse:
             return "这回合不掉血，钱留到下回合，多吃一次利息"
         if keep == FULL:
             return "留 50 块吃满利息，多出来的再搜"
-        return f"留 {keep} 块，大约还输得起 {self.lives} 次"
+        return f"留 {keep} 块，大约还输得起 {self.lives} 次，多出来的再搜"
 
     def _costs(self) -> str:
         """这条路追的是几费。"""

@@ -57,13 +57,13 @@ from tft_helper.vod.icons import (
     item_order,
 )
 from tft_helper.vod.game import QUIET
-from tft_helper.vod.now import RELOOK
 from tft_helper.vod.reader import HudReader, Names, Reading, Scanner, calibrate
 from tft_helper.vod.text import TextReader
 
 logger = logging.getLogger(__name__)
 
 SETTLE_S, EVERY_S = 0.5, 1.0            # 局面变了过多久算；最快隔多久算一次
+RELOOK_S = 5.0                          # 没看出变化，也隔这么久重算一次
 AIM_S, AIM_FRAMES = 0.5, 4              # 还没找到底部那一条时，隔多久找一次；拿最近几张一起对
 AWAY_S, BACK_S = 1.0, 0.5               # 没有窗口、游戏在后台时，隔多久看一眼
 IDLE_S, IDLE_AFTER_S = 2.0, 120.0       # 这么久没看见自己的购买框（在大厅，或者出局以后看别人打）：看得慢一点
@@ -363,8 +363,11 @@ class LiveWatcher:
         """该重新算了就算一次。"""
         now = self._view.now
         quiet = now is not None and not now.over and self._missing >= QUIET          # 前两名打完，多半没有“第几名”的大字
-        if self._due is None and (quiet or self._scanner.showing) and t - self._looked >= (RELOOK if now else EVERY_S):
-            self._due = t                           # 血量、羁绊栏这些要看够几秒才算数。第一个回合号也是：还没有局面时勤快一点
+        soon = self._looked + EVERY_S               # 还没有局面时勤快一点：第一个回合号要看够几秒才算数
+        if now is not None:                         # 血量、羁绊栏这些也是，看够了马上算
+            soon = min(max(soon, now.soon), self._looked + RELOOK_S)
+        if self._due is None and (quiet or self._scanner.showing) and t >= soon:
+            self._due = t
         if self._due is None or t < self._due:
             return
         self._due, self._looked = None, t

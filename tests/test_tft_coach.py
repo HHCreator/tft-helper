@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime
@@ -71,14 +72,30 @@ def test_a_misread_health_does_not_end_the_game_being_played(zh, table):  # noqa
 
 
 def test_health_does_not_drop_at_a_glance(zh, table):  # noqa: F811
-    """名单滑动的时候，自己的血常常认成 1，过几秒又对了：输一次掉不了那么多的，要看很久才信；掉得不多的，多看几秒就算。"""
+    """名单滑动的时候，自己的血常常认成 1，过几秒又对了：输一次掉不了那么多的，要看很久才信，掉到 1 的一直不信；掉得不多的，多看几秒就算。"""
     log = Log(zh, table)(0, stage="3-2", bar=True, level=6, health=[80, 2])(20, health=[1, 8])(32, health=[80, 2])(40, stage="3-3")
-    log(41, health=[71, 3])(45, health=[71, 4])(60, health=[1, 8])(170, stage="3-5")
+    log(41, health=[71, 3])(45, health=[71, 4])(60, health=[1, 8])(130, health=[40, 6])(240, stage="3-5")
     health = lambda t: now(log.rows, zh, table, t).health  # noqa: E731
     assert [health(t) for t in (21, 31, 33, 41, 43, 44)] == [80, 80, 80, 80, 80, 71]
-    assert [health(t) for t in (61, 90, 115, 121)] == [71, 71, 71, 1]                    # 一分钟了还是 1，那就是真的
+    assert [health(t) for t in (61, 90, 129, 131, 185, 191)] == [71, 71, 71, 71, 71, 40]
     low = Log(zh, table)(0, stage="5-2", bar=True, level=8, health=[14, 5])(20, health=[1, 6])
     assert [now(low.rows, zh, table, t).health for t in (30, 36)] == [14, 1]
+
+
+def test_health_lost_in_this_fight_counts_at_once(zh, table):  # noqa: F811
+    """这回合刚打完掉的血，不用等到下一回合：升级、搜牌照现在的血说。那回合记的还是开打以前的，连胜照它算。"""
+    log = Log(zh, table)(0, stage="5-1", bar=True, level=8, health=[29, 3])(40, stage="5-2")(75, health=[18, 5])
+    before, after = now(log.rows, zh, table, 74), now(log.rows, zh, table, 79)
+    assert before.health == 29 and after.health == 18 and after.rounds[-1].health == 29 and after.streak == before.streak
+
+
+def test_a_digit_missed_is_not_money_spent(zh, table):  # noqa: F811
+    """金币忽然少了很多，多半是少认了一位，下一眼就对了：先照原来的算。一两块地花、升级花的马上算，真少了的过一会儿也算。"""
+    log = Log(zh, table)(0, bar=True, stage="4-1", level=7, xp=[8, 60], gold=55)(10, gold=5)(10.5, gold=55)(20, gold=53)(30, gold=5)
+    log(40, gold=60)(50, gold=12)(50.2, xp=[56, 60])
+    gold = lambda t: now(log.rows, zh, table, t).gold  # noqa: E731
+    assert [gold(t) for t in (9, 10.2, 11, 20.1)] == [55, 55, 55, 53]
+    assert [gold(t) for t in (31, 31.5, 41, 50.5)] == [53, 5, 60, 12] and now(log.rows, zh, table, 31).soon == 31.5
 
 
 def test_a_streak_is_not_broken_by_a_misread(zh, table):  # noqa: F811
@@ -107,12 +124,23 @@ def test_a_card_just_bought_is_on_the_bench(zh, table):  # noqa: F811
 
 
 def test_a_shop_that_flies_by_is_not_on_the_shelf(zh, table):  # noqa: F811
-    """搜牌时一批只看一两秒：摆了两秒的才算。买走一张、有一眼没认出来，别的不用重新等。"""
+    """搜牌时一批只看一两秒：摆了三秒的才算。买走一张、有一眼没认出来，别的不用重新等。"""
     log = Log(zh, table)(0, bar=True, stage="3-1", level=5).shop(1, "Nasus Olaf Taric Sett Zac", 30).shop(10, "Ashe Olaf Jhin Mel Sett", 28)
-    log.shop(11, "Ashe ? - Mel Sett", 24).shop(12.5, "Thresh Nasus Galio KSante Sett", 22)
+    log.shop(11, "Ashe ? - Mel Sett", 24).shop(13.5, "Thresh Nasus Galio KSante Sett", 22)
     shelf = lambda t: now(log.rows, zh, table, t).shelf  # noqa: E731
-    assert shelf(9) == units("Nasus Olaf Taric Sett Zac") and shelf(11) == units("Olaf")
-    assert shelf(12.2) == units("Ashe Olaf Mel Sett") and shelf(13) == units("Sett") and shelf(15) == units("Thresh Nasus Galio KSante Sett")
+    assert shelf(9) == units("Nasus Olaf Taric Sett Zac") and shelf(12) == units("Olaf")
+    assert shelf(13.2) == units("Ashe Olaf Mel Sett") and shelf(14) == units("Sett") and shelf(17) == units("Thresh Nasus Galio KSante Sett")
+
+
+def test_it_knows_when_to_look_again(zh, table):  # noqa: F811
+    """还没看够的，说得出到第几秒就看够了：那时再算一次就行，不用一直算，也不会晚几秒才跟上。"""
+    log = Log(zh, table)(0, bar=True, stage="3-1", level=5, health=[80, 2]).board(3, "Draven Braum Olaf Illaoi Taric")
+    soon = lambda t: now(log.rows, zh, table, t).soon  # noqa: E731
+    assert soon(10) == math.inf
+    log.board(20, "Draven Braum Olaf Illaoi")(21, health=[71, 3])
+    assert soon(20.5) == 23 and soon(22) == 23 and soon(23) == 23.5 and soon(23.5) == math.inf          # 场上 3 秒，血量 2.5 秒
+    log.shop(30, "Ashe Olaf - - -", 20)(31.5, items=["", "?DA_ChainVest"])(40, health=[40, 8])
+    assert soon(30.5) == 33 and soon(33) == 33.5 and soon(34) == math.inf and soon(41) == 100
 
 
 def test_the_winner_is_seen_by_the_shop_being_gone(zh, table):  # noqa: F811
@@ -658,7 +686,11 @@ def test_changing_its_mind_is_counted(planner):  # noqa: F811
 
 
 def test_updates_wait_for_things_to_settle(zh):  # noqa: F811
-    """读数变了过一会儿才算；没有新的读数也再算几次，直到都看够了。"""
+    """读数变了过一会儿才算；没有新的读数，有样东西看够了也算一次。"""
     log = Log(zh)(1.0, gold=3)(1.2, level=4)(1.4, gold=5)(20.0, gold=6)
-    assert list(asif.moments(log.rows, 1.0)) == [1.5, 3.5, 5.5, 20.5, 22.5, 24.5]
-    assert list(asif.moments(Log(zh)(1.0, gold=3)(1.6, gold=4)(1.9, gold=5).rows, 1.0))[:3] == [1.5, 2.5, 4.5]
+    assert list(asif.moments(log.rows, 1.0)) == [1.5, 20.5]
+    assert list(asif.moments(Log(zh)(1.0, gold=3)(1.6, gold=4)(1.9, gold=5).rows, 1.0)) == [1.5, 2.5]
+    looked = [0.0]                                                    # 4.2、23、23.5 秒各有一样看够了；离上一次不到一秒的等一等
+    for t in asif.moments(log.rows, 1.0, lambda: min((x for x in (4.2, 23.0, 23.5) if x > looked[-1]), default=math.inf)):
+        looked.append(t)
+    assert looked[1:] == [1.5, 4.2, 20.5, 23.0, 24.0]

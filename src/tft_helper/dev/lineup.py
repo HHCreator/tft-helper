@@ -54,6 +54,7 @@ SPEND, INTEREST = 0.05, 0.3   # 从商店买首选用不上的：每块钱扣这
 LEAST = 0.4                   # 多出这么多分才说
 STICK, STILL = 0.5, 0.2       # 刚才说的换法，比现在最好的差不到这么多分、换了还能多出这么多分，就还是它
 SAME = 0.7                    # 刚才说的临时主坦，底子差不到这么多分（贵一费）就还是他
+FEWER = 3.0                   # 秒：场上的人几星是照买过几张估的，估少了多半过一两秒又估回来，要这么久都是少的才算
 MOST_OUT, MOST_FREE = 2, 2    # 一次最多换下几个、最多补几个空位
 AGAIN = 1                     # 换完还有更好的，再接着换几次：后期的牌来了好几张时，差不多是现组一个阵容
 MOST_TRIED = 8                # 手里、商店里最多试几个人
@@ -207,6 +208,7 @@ class Lineup:
     def forget(self) -> None:
         """新的一局：刚才说的都不算了。"""
         self._leads: Leads = "", ""
+        self._stars: dict[str, tuple[int, float]] = {}                                   # 场上的人 → (几星, 最近一次这么估是第几秒)
         self._told: tuple[tuple[str, ...], tuple[str, ...], Heirs] = (), (), ()          # 刚才说的换法：(换下谁, 上谁, 装备交给谁)
 
     def look(self, now: Now, routes: Sequence[Route], xp: int | None = None) -> Stand | None:
@@ -238,7 +240,7 @@ class Lineup:
             return None
         gold, copies = max(0, (now.gold or 0) - (xp or 0)), now.hand.copies or {}
         for_sale = {u: min(n, gold // units[u].cost) for u, n in Counter(now.shelf).items() if u in units and units[u].traits and units[u].cost > 0}
-        own = {u: max(star_guess(copies.get(u, 1)), last.stars.get(u, 1)) for u in board}
+        own = {u: self._steady(u, max(star_guess(copies.get(u, 1)), last.stars.get(u, 1)), now.t) for u in board}
         stars = {u: max(own[u], star_guess(copies.get(u, 1) + for_sale.get(u, 0))) for u in board}      # 商店里就凑得齐的，当作已经升了：tips.py 会叫他买
         spare, price = {}, {}
         for u in dict.fromkeys((*sorted(held(now.hand)), *for_sale)):
@@ -263,6 +265,13 @@ class Lineup:
                      frozenset(pick.units) if pick else frozenset(), listed, tuple((t.id, t.level) for t in pick.traits) if pick else (),
                      paying, self._heirs(pick, leads, everyone, price), xp is not None, LATE if now.hand.now >= LATE_FROM else EARLY)
         return replace(case, spare=tuple(sorted(spare, key=lambda u: (-self._alone(case, u), u))[:MOST_TRIED]))      # 单独换上去都不划算的先不试
+
+    def _steady(self, unit: str, star: int, t: float) -> int:
+        """几星：多了马上算，少了等一等。"""
+        had, at = self._stars.get(unit, (0, t))
+        if star >= had or t >= at + FEWER:
+            self._stars[unit] = had, at = star, t
+        return had
 
     def _worth(self, unit: str, stars: Mapping[str, int]) -> float:
         """这个人的底子：费用和星级。"""

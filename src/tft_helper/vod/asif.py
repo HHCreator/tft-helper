@@ -35,7 +35,7 @@ from tft_helper.dev.routes import Planner
 from tft_helper.dev.tips import DEAR
 from tft_helper.vod import cli
 from tft_helper.vod.game import STAGE_LAG, Game, benches, stage_key
-from tft_helper.vod.now import KEPT, LASTS, RELOOK
+from tft_helper.vod.now import KEPT
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.stock import Stock, stocks
 from tft_helper.vod.unlock import first_seen
@@ -72,21 +72,17 @@ class Played:
     wrong: list[str] = field(default_factory=list)
 
 
-def moments(readings: Sequence[Reading], every: float) -> Iterator[float]:
-    """小窗什么时候会重新算：读数变了，过 SETTLE 秒算一次；离上一次不到 every 秒的等一等。
-    没有新的读数，也隔 RELOOK 秒再算，直到最后那几条都看够了：再往后算出来的都一样，考的时候不用算。"""
+def moments(readings: Sequence[Reading], every: float, soon: Callable[[], float] = lambda: math.inf) -> Iterator[float]:
+    """小窗什么时候会重新算：读数变了，过 SETTLE 秒算一次；没有新的读数，有样东西看够了也算一次。离上一次不到 every 秒的等一等。
+    soon：刚才那次算完，还在等的到第几秒就看够了（Now.soon）。"""
     due: float | None = None
-    last = fresh = -math.inf              # 上一次几点算的，最后一条读数是几点的
+    last = -math.inf                      # 上一次几点算的
     for r in [*readings, None]:
-        if due is not None and (r is None or r.t > due):
-            yield due
-            last, due = due, None
-        while due is None and last < fresh + max(LASTS.values()) and (r is None or last + RELOOK < r.t):
-            last += RELOOK
-            yield last
-        if r is not None:
-            fresh = r.t
-            due = max(r.t + SETTLE, last + every) if due is None else due
+        while (when := max(soon(), last + every) if due is None else due) < (math.inf if r is None else r.t):
+            yield when
+            last, due = when, None
+        if r is not None and due is None:
+            due = max(r.t + SETTLE, last + every)
 
 
 def rank(view: View, comp: Comp) -> int:
@@ -108,14 +104,16 @@ def spot_times(game: Game) -> dict[str, float]:
 
 def replay(readings: Sequence[Reading], coach: Coach, every: float) -> Iterator[tuple[float, Seen, float]]:
     """把读数当成现在才看到的，一条条喂。返回 (几点, 那时看到什么, 算了多久)。"""
-    k = 0
-    for t in moments(readings, every):
+    k, soon = 0, math.inf
+    for t in moments(readings, every, lambda: soon):
         while k < len(readings) and readings[k].t <= t:
             coach.feed(readings[k])
             k += 1
         began = time.perf_counter()
         seen = coach.see(t)
-        yield t, seen, time.perf_counter() - began
+        spent = time.perf_counter() - began
+        soon = seen.now.soon if seen.now else math.inf
+        yield t, seen, spent
 
 
 def play(game: Game, held: Sequence[Stock], comp: Comp, guided: dict[str, int | None], readings: Sequence[Reading], minds: Sequence[Coach], every: float,

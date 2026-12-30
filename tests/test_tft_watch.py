@@ -91,6 +91,13 @@ def test_it_answers_within_two_seconds(watched, video):
     assert watcher.looks < video.duration                                                   # 最快一秒一次
 
 
+def test_a_new_board_shows_once_it_settles(watched, video):
+    """场上换了人，三秒没再动，页面上马上就是新的：看到的那一眼最多晚一秒，看够了不用再等下一次。"""
+    _, seen, _ = watched
+    changed = next(start for start, screen in video.steps if screen.panel == video.steps[-1][1].panel)
+    assert 3.0 <= min(t for t, v in seen if v.view.now and set(v.view.now.board) == set(units("Nasus Thresh Mel Jhin"))) - changed < 4.5
+
+
 def test_what_it_saw_is_kept_on_this_pc(watched, video):
     """认出来的读数和录像的一样存着，每个定阵点说了什么也记着。"""
     _, seen, folder = watched

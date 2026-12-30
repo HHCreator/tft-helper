@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from test_tft_coach import scene
@@ -162,11 +164,24 @@ def test_saving_for_a_level_and_rolling_do_not_go_together(at):
     assert "攒到" in at("4-2", THRESH, 7, 30, 80, (0, 60), on="Nasus Braum").level_text
 
 
+def test_a_weak_board_rolls_at_eight(planner):  # noqa: F811
+    """平时到 9 级才搜的路，血不多了，在 8 级就把关键牌搜出来：不能一句说先在 8 级凑，一句说到 9 级再搜。"""
+    def nine(health: int) -> E.Spend:
+        s = scene(planner, "5-1", on="Nasus KSante Galio", level=8, gold=40, health=health, routes=[THRESH], xp=[0, 68])
+        return E.spend(replace(s, routes=(replace(s.routes[0], level=9),)))
+
+    weak = nine(35)
+    assert weak.level_text.startswith("先不升 9：血不多了，先在 8 级把 ") and weak.rolling and weak.roll_text.startswith("搜到剩 10 块")
+    assert nine(90).roll_text.startswith("不搜：到 9 级再搜")
+
+
 def test_no_rolling_right_before_the_level_to_roll_at(at):
     """血不多了，可是下回合就升得起 8 级：先留着，到了 8 级再搜；升不起的，先把对子搜出来。"""
     pair = dict(on="Nasus Braum", copies={"Braum": 2})
     soon = at("4-1", THRESH, 7, 44, 25, (24, 60), **pair)
     assert not soon.rolling and soon.roll == 0 and soon.roll_text == "先不搜：钱留着，下回合升 8 级再搜"
+    short = at("4-2", THRESH, 7, 43, 25, (24, 60), **pair)
+    assert short.level_text == "先不升：升完只剩 7 块，下回合再升 8 级" and short.roll_text == soon.roll_text
     assert at("4-1", THRESH, 7, 36, 25, (24, 60), **pair).rolling
     assert at("4-1", THRESH, 7, 44, 9, (24, 60), **pair).rolling                                # 再输就出局了，等不到下回合
 
@@ -191,7 +206,7 @@ def test_done_rolling_means_done(at):
     going = roll(26)
     assert going.rolling and roll(22, going).rolling
     stop = roll(21, going)
-    assert not stop.rolling and stop.roll_text == "先不搜：留 20 块，大约还输得起 2 次"
+    assert not stop.rolling and stop.roll_text == "先不搜：留 20 块，大约还输得起 2 次，多出来的再搜"
     assert not roll(24, stop).rolling and not roll(29, stop).rolling and roll(30, stop).rolling
     assert roll(24).rolling                                                                       # 新的一回合，没说过先不搜
 
