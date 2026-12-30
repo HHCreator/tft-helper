@@ -295,6 +295,16 @@ def test_items_below_an_empty_cell_are_still_there(en, reader, screen):
     assert reader.items.read(reader.hud, frame) == tuple(i for i in kept if i)
 
 
+def test_more_than_ten_items_open_a_second_column(en, reader, screen):
+    """第 11 件起放在右边那一列；整个羁绊栏往右让开，照样认得出。只有一列的时候不会当成两列。"""
+    many = tuple(sorted(en.items))[:13]
+    seen = [Frame(Painter(en)(replace(screen, items=many[:n]))) for n in (13, 11, 10, 0)]
+    assert [reader.hud.two_columns(frame) for frame in seen] == [True, True, False, False]
+    assert [len(reader.items.read(reader.hud, frame)) for frame in seen] == [13, 11, 10, 0]
+    assert reader.items.read(reader.hud, seen[0])[:10] == reader.items.read(reader.hud, seen[2])
+    assert reader.traits(seen[0]) == reader.traits(seen[2]) and reader.traits(seen[0])["missing"] == 0
+
+
 def test_an_item_half_covered_is_marked_as_unsure(en, zh, reader, screen):
     """鼠标、拖着的装备压着一点：像它，但是没把握。压得多了就认不出来。"""
     def read(covered: int) -> tuple[str, ...]:

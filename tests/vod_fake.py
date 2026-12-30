@@ -150,6 +150,11 @@ class Screen:
     final: tuple[str, ...] = ()                    # 结算页上自己最后的棋盘
 
 
+def two(s: Screen) -> bool:
+    """装备超过 10 件，装备栏开着两列。"""
+    return len(s.items) > H.BENCH_SLOTS
+
+
 @lru_cache(maxsize=None)
 def font(size: int):
     return ImageFont.load_default(size)
@@ -231,7 +236,7 @@ class Painter:
             self._text(d, 960, 330, f"{ordinal(s.place)} PLACE", 50, fill=(237, 228, 210))
             return np.asarray(image.convert("L").convert("RGB"))
         self._looking(image, d, s)
-        self._traits(d, s.panel if s.away != "other" else s.theirs)
+        self._traits(d, *((s.theirs, 0) if s.away == "other" else (s.panel, H.TRAITS_ASIDE * two(s))))
         if s.away:
             if s.away == "choice":
                 if s.cards and s.cards[0] in self.snap.items:      # 选装备：从屏幕底部滑上来的面板，盖住商店，装备栏还看得见
@@ -257,13 +262,14 @@ class Painter:
         return np.asarray(image)
 
     def _bench(self, image: Image.Image, d: ImageDraw.ImageDraw, s: Screen) -> None:
-        for k in range(H.BENCH_SLOTS):
-            y = H.BENCH_Y0 + k * H.BENCH_PITCH
+        """装备栏。超过 10 件时右边再打开一列，格子有亮一点的边框。"""
+        for k in range(H.BENCH_SLOTS * (1 + two(s))):
+            right, down = divmod(k, H.BENCH_SLOTS)
+            x, y = H.BENCH_X + right * H.BENCH_MORE, H.BENCH_Y0 + down * H.BENCH_PITCH
+            d.rectangle([x - 22, y - 22, x + 22, y + 22], fill=(16, 20, 26), outline=(92, 98, 88) if right else None)
             if k < len(s.items) and s.items[k]:
                 icon = Image.fromarray(pattern(s.items[k])[..., :3]).resize((38, 38), Image.LANCZOS)
-                paste(image, icon, H.BENCH_X - 19, y - 19)
-            else:
-                d.rectangle([H.BENCH_X - 22, y - 22, H.BENCH_X + 22, y + 22], fill=(16, 20, 26))
+                paste(image, icon, x - 19, y - 19)
 
     def _players(self, d: ImageDraw.ImageDraw, s: Screen) -> None:
         """右边的玩家列表：自己的血量字大；别人的血量在更右边，框里只有名字的几个字母。或者几秒伤害统计。"""
@@ -271,7 +277,7 @@ class Painter:
         stats = bool(s.damage or s.team)
         for k in range(H.PLAYERS):
             y = (H.HEALTH.y0 + H.HEALTH.y1) / 2 + k * H.HEALTH_PITCH
-            d.rectangle([self._x(1700, "right"), y - 24, self._x(1915, "right"), y + 24], fill=(20, 28, 32))
+            d.rectangle([self._x(1700, "right"), y - 24, self._x(1920, "right"), y + 24], fill=(20, 28, 32))
             if k == (0 if stats else s.health[1] - 1):
                 self._digits(d, middle, y, s.health[0], 16, "right")
             elif stats:
@@ -292,8 +298,12 @@ class Painter:
             if s.away == "other" and who and who == s.who:
                 x -= 19
                 d.ellipse([x - 24, y - 24, x + 24, y + 24], fill=(246, 236, 180))
-                tip = self._x(1903, "right")
-                d.polygon([(tip, y), (tip + 14, y - 13), (tip + 14, y + 13)], fill=(226, 182, 78))
+                tip, end = self._x(1898, "right"), self._x(1920, "right")
+                d.polygon([(tip, y), (end, y - 22), (end, y + 22)], fill=(226, 182, 78))
+                d.polygon([(tip + 9, y), (end, y - 13), (end, y + 13)], fill=(118, 94, 40))
+            elif not who:          # 自己的头像大一圈，外面是金圈；连胜时圈外还冒着火：都伸到三角那一条里，也是金色
+                d.polygon([(x + r * np.cos(a), y + r * np.sin(a)) for a, r in zip(np.linspace(0, 2 * np.pi, 41), [29, 39] * 21)], fill=(236, 170, 62))
+                d.ellipse([x - 31, y - 31, x + 31, y + 31], fill=(20, 28, 32), outline=(226, 182, 78), width=6)
             face = Image.fromarray(pattern(f"tactician{s.twins[0] if who in s.twins else who}")[..., :3]).resize((40, 40), Image.LANCZOS)
             image.paste(face, (round(x - 20), round(y - 20)))
         if s.away == "other":
@@ -375,20 +385,20 @@ class Painter:
             title(ImageDraw.Draw(image))
         return np.asarray(image)
 
-    def _traits(self, d: ImageDraw.ImageDraw, panel: TraitPanel) -> None:
+    def _traits(self, d: ImageDraw.ImageDraw, panel: TraitPanel, aside: float = 0) -> None:
         for r, row in enumerate(panel.rows):
             y = H.TRAIT_Y0 + r * H.TRAIT_PITCH
-            d.rectangle([60, y - 22, 300, y + 26], fill=(22, 28, 34))
-            x = H.TRAIT_ACTIVE_X if row.active else H.TRAIT_IDLE_X
+            d.rectangle([60 + aside, y - 22, 300 + aside, y + 26], fill=(22, 28, 34))
+            x = aside + (H.TRAIT_ACTIVE_X if row.active else H.TRAIT_IDLE_X)
             self._text(d, x, y, self.snap.name(row.trait), 17, "left", "lm")
             points = self.snap.traits[row.trait].breakpoints
             if row.active:
-                d.rectangle([108, y - 14, 133, y + 24], fill=(120, 80, 30))
-                self._digits(d, 121, y + 7, row.count, 13, "left")
+                d.rectangle([108 + aside, y - 14, 133 + aside, y + 24], fill=(120, 80, 30))
+                self._digits(d, 121 + aside, y + 7, row.count, 13, "left")
             else:
                 self._text(d, x, y + 18, f"{row.count}/{points[0]}", 15, "left", "lm")
         if panel.hidden:
-            self._text(d, 85, 759, f"{panel.hidden}+", 20, "left")
+            self._text(d, 85 + aside, 759, f"{panel.hidden}+", 20, "left")
 
     def _bar(self, d: ImageDraw.ImageDraw, s: Screen) -> None:
         def box(b: H.Box, fill) -> None:

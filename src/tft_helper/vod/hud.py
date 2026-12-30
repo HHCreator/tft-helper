@@ -52,6 +52,10 @@ AUGMENT_AWAY = 13.0                              # 去别人棋盘打的时候�
 # ---- 左边：装备栏和羁绊栏 ----
 # 第一格图标的正中，往下每格加 BENCH_PITCH。量到零点几个像素：对准画面要靠它，差半个像素，推到画面另一头就是两三个
 BENCH_X, BENCH_Y0, BENCH_PITCH, BENCH_SLOTS = 32.6, 283.6, 54.0, 10
+# 超过 10 件时右边再打开一列，第 11 件放这一列最上面，往下和第一列对齐；原来的 10 件不动。少到 10 件又收起来。
+# 开着的时候，整个羁绊栏（图标、人数、名字）往右挪 TRAITS_ASIDE，上下不动
+BENCH_MORE, TRAITS_ASIDE = 57.0, 54.0
+BENCH_SIDES, SIDE_BRIGHT = (67, 111), 12.0       # 第二列格子的左右边框在哪两列像素；比旁边亮这么多就是开着：关着不到 5，开着 30 以上
 TRAITS = Box(102, 252, 266, 778, "left")         # 羁绊名字和下面那行小字
 TRAIT_ROWS, TRAIT_Y0, TRAIT_PITCH = 9, 276.0, 53.0
 TRAIT_ACTIVE_X = 137.0                           # 激活的羁绊名字从这里开始（左边留了人数）
@@ -71,9 +75,11 @@ TEAM_FLAT, TEAM_CLOSE = 5.0, 18.0                # 实测起伏不到 3；颜色
 TEAM_FRAME = Box(1748, 333, 1772, 335, "right")  # 第一个头像边框的上沿，颜色说明几星
 TEAM_STARS = Box(TEAM_X - 19, TEAM_Y0 + 9, TEAM_X + 19, TEAM_Y0 + 21, "right")     # 压在头像下沿的星星
 # 点开别人的棋盘：他那一行整行往左挪 19 个像素，屏幕最右边同一高度多一个朝左的金色三角；羁绊栏、装备栏换成他的，位置不变。
-# 购买框换成一个蓝色的大按钮，可是选秀的时候也是，所以照三角认
-ARROW = Box(1896, 150, 1920, 810, "right")       # 三角在这一块里
+# 购买框换成一个蓝色的大按钮，可是选秀的时候也是，所以照三角认。三角的尖离右边 ARROW_TIP 个像素，往右每走一个像素上下各宽一个，
+# 右边被屏幕切掉；外圈亮金，里面靠右还有一个暗一半的小三角。自己那一行头像的金圈、连胜的火圈也是金色，所以要看形状
+ARROW, ARROW_TIP = Box(1894, 140, 1920, 820, "right"), 22
 FACE = Box(1843, -18, 1879, 18, "right")         # 他的头像，正中和三角一样高：照三角的高度往下挪
+NAME = Box(1660, -13, 1800, 13, "right")         # 他的名字
 
 # ---- 打完了 ----
 PLACE = Box(760, 304, 1160, 356)                 # 出局时画面中间的大字“6TH PLACE”
@@ -174,6 +180,20 @@ class Hud:
 
     def bar_visible(self, frame: Frame) -> bool:
         return bar_shown(lambda box: self.crop(frame, box))
+
+    def two_columns(self, frame: Frame) -> bool:
+        """装备超过 10 件，装备栏的第二列开着：每一格左右的边框都比两边亮。"""
+        left, right = BENCH_SIDES
+        slot = Box(left - 6, BENCH_Y0 - 14, right + 7, BENCH_Y0 + 14, "left")
+        over = []
+        for k in range(BENCH_SLOTS):
+            line = self.crop(frame, slot.moved(dy=k * BENCH_PITCH)).mean(axis=(0, 2))
+            over += [line[x - 1:x + 2].max() - np.concatenate([line[x - 5:x - 2], line[x + 3:x + 6]]).mean() for x in (6, 6 + right - left)]
+        return float(np.median(over)) > SIDE_BRIGHT
+
+    def traits_dx(self, frame: Frame) -> float:
+        """羁绊栏往右挪了多少：装备栏的第二列开着时，给它让位置。"""
+        return TRAITS_ASIDE if self.two_columns(frame) else 0.0
 
     def team_dxs(self, frame: Frame) -> list[float]:
         """右边正在显示伤害统计的话，头像那一列比 TEAM_X 往右多少：找到几条底色就有几种可能，靠右的在前；没在显示是空的。

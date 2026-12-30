@@ -28,6 +28,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Any, Callable, Generator, Iterable, Iterator, Mapping, Sequence
 
 import numpy as np
@@ -40,6 +41,7 @@ from tft_helper.vod.align import Ruler
 from tft_helper.vod.board import TraitTable
 from tft_helper.vod.hud import (
     ARROW,
+    ARROW_TIP,
     CHOICE_HEADER,
     FACE,
     GOLD,
@@ -114,8 +116,8 @@ PAGE_NEAR = 0.02                      # 页面滑进来的时候量的大小会�
 PAGE_LEAST = 3                        # 至少认出这么多个不同的英雄，才算找对了大小
 PAGE_RETRY = 0.5                      # 秒：试遍了也没找到（还在淡入、切到了别的页），过这么久再试，一次比一次久一倍。有人不到两秒就关掉
 PAGE_GONE, PAGE_CLOSED = 60.0, 5.0    # 秒：这么久没见过结算页，再见到的就是另一局的了；认出来以后这么久没再见到，就是关掉了
-ARROW_WIDE, ARROW_TALL = (8, 24), (14, 40)     # 点开别人时右边那个三角大约多宽、多高（像素）
-ARROW_FULL = (0.35, 0.7)              # 三角占它外框的几成
+ARROW_LIKE, ARROW_GOLD = 0.8, 30.0    # 点开别人时右边那个三角：形状有多像才算（自己头像的金圈、连胜的火圈不到），三角里平均要有多金
+ARROW_ROOM, ARROW_RIM = 30, 8         # 比形状时三角正中上下各看多高；里面那个暗的小三角离外面的边多远
 FACE_SIDE = 12                        # 头像缩成这么多格宽，每格、每种颜色只记比平均亮还是暗
 SAME_FACE = 0.85                      # 有这么多格一样，就是同一个头像
 SAME_ROW = 20                         # 三角的高度差不到这么多，还是同一行
@@ -248,14 +250,14 @@ class HudReader:
         """点开了别人的棋盘时，玩家列表里他那一行的正中有多高。没在看别人是 None。"""
         import cv2
 
-        strip = self.hud.crop(frame, ARROW)
-        hue, full, light = cv2.split(cv2.cvtColor(strip, cv2.COLOR_RGB2HSV))
-        gold = ((hue >= 15) & (hue <= 35) & (full >= 80) & (light >= 130)).astype(np.uint8)
-        _, marks, stats, _ = cv2.connectedComponentsWithStats(gold)
-        found = [ARROW.y0 + y + h / 2 for k, (x, y, w, h, area) in enumerate(stats.tolist())
-                 if k and ARROW_WIDE[0] <= w <= ARROW_WIDE[1] and ARROW_TALL[0] <= h <= ARROW_TALL[1]
-                 and ARROW_FULL[0] <= area / (w * h) <= ARROW_FULL[1] and _points_left(marks[y:y + h, x:x + w] == k)]
-        return found[0] if len(found) == 1 else None
+        strip = self.hud.crop(frame, ARROW).astype(np.float32)
+        gold = np.maximum(strip[..., :2].min(axis=2) - strip[..., 2], 0)           # 金色：红和绿都比蓝亮得多
+        shape = _arrow()
+        like = cv2.matchTemplate(gold, shape, cv2.TM_CCOEFF_NORMED)[:, 0]
+        top = int(like.argmax())
+        if like[top] < ARROW_LIKE or gold[top:top + len(shape)][shape > 0].mean() < ARROW_GOLD:
+            return None
+        return ARROW.y0 + top + len(shape) / 2
 
     def face(self, frame: Frame, y: float) -> np.ndarray:
         """正在看的人的头像：缩成 FACE_SIDE 格宽，每格每种颜色比平均亮的是 True。只够分是不是同一个人，看不出画的是什么。"""
@@ -353,7 +355,8 @@ class HudReader:
 
     def traits(self, frame: Frame) -> dict[str, Any] | None:
         """羁绊栏。一行都没认出来时返回 None。"""
-        lines = self.text.lines(self.hud.crop(frame, TRAITS))
+        aside = self.hud.traits_dx(frame)
+        lines = self.text.lines(self.hud.crop(frame, TRAITS.moved(aside)))
         names: dict[int, tuple[str, bool, float]] = {}
         below: dict[int, str] = {}
         middle = (TRAIT_ACTIVE_X + TRAIT_IDLE_X) / 2 - TRAITS.x0
@@ -373,7 +376,7 @@ class HudReader:
         shown = max([*names, *below]) + 1        # 名字没认出来、下面那行小字认出来了的，也算有这一行
         active = [r for r in names if names[r][1]]
         counts = dict(zip(active, self.text.numbers(
-            [self.hud.crop(frame, TRAIT_COUNT.moved(dy=r * TRAIT_PITCH)) for r in active])))
+            [self.hud.crop(frame, TRAIT_COUNT.moved(aside, r * TRAIT_PITCH)) for r in active])))
         table = self.names.table
         rows = []
         for r in sorted(names):
@@ -382,7 +385,7 @@ class HudReader:
             rows.append([trait, count, is_active])
         hidden = 0
         if shown == TRAIT_ROWS:
-            found = re.search(r"(\d{1,2})\s*\+", self._text(frame, TRAIT_HIDDEN))
+            found = re.search(r"(\d{1,2})\s*\+", self._text(frame, TRAIT_HIDDEN.moved(aside)))
             hidden = int(found[1]) if found else 0
         return {"rows": rows, "hidden": hidden, "missing": shown - len(rows)}
 
@@ -470,11 +473,12 @@ def frame_stars(edge: np.ndarray, below: np.ndarray) -> int:
     return 3 if yellow >= GOLD_STARS or (b < r and r >= GOLD_FRAME) else 2 if b >= r else 1
 
 
-def _points_left(shape: np.ndarray) -> bool:
-    """是不是朝左的三角：越往右越高，中间那几行最宽。"""
-    tall, wide = shape.sum(axis=0), shape.sum(axis=1)
-    side, end = max(1, len(tall) // 3), max(1, len(wide) // 4)
-    return tall[:side].mean() < 0.6 * tall[-side:].mean() and max(wide[:end].mean(), wide[-end:].mean()) < 0.7 * wide[end:-end].mean()
+@lru_cache(maxsize=1)
+def _arrow() -> np.ndarray:
+    """朝左的金色三角长什么样：和 ARROW 一样宽，右边被屏幕切掉；外圈是 1，里面那个小的暗一半。"""
+    wide = round(ARROW.x1 - ARROW.x0)
+    inside = np.arange(wide) + 0.5 - (wide - ARROW_TIP) - np.abs(np.arange(-ARROW_ROOM, ARROW_ROOM + 1))[:, None]
+    return np.select([inside >= ARROW_RIM, inside >= 0], [0.5, 1.0], 0.0).astype(np.float32)
 
 
 def stale(version: int) -> tuple[str, ...] | None:
@@ -705,7 +709,7 @@ class Scanner:
             units = reader.unit_count(frame, self._last.get("level"))
             if units:
                 self._put(t, "units", list(units))
-        if self._is_due("traits", t) and self._text_changed("traits", frame, TRAITS):
+        if self._is_due("traits", t) and self._text_changed("traits", frame, TRAITS.moved(reader.hud.traits_dx(frame))):
             traits = reader.traits(frame)
             self._panel = traits or self._panel
             changed = bool(traits) and self._put(t, "traits", traits)
@@ -743,7 +747,7 @@ class Scanner:
             self._last.pop("foe", None)
             self._ink.pop("foe", None)
             return
-        if not self._text_changed("foe", frame, TRAITS):
+        if not self._text_changed("foe", frame, TRAITS.moved(self.reader.hud.traits_dx(frame))):
             return
         traits = self.reader.traits(frame)
         if not traits:
