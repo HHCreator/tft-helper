@@ -16,6 +16,9 @@ from tft_helper.dev import tips as T
 from tft_helper.dev.coach import Coach
 from tft_helper.dev.routes import Planner
 from tft_helper.dev.smeech import SMEECH, Nine, Smeech
+from tft_helper.vod import asif
+from tft_helper.vod.game import build
+from tft_helper.vod.stock import stocks
 from vod_fake import table, unit, units, zh  # noqa: F401
 
 BOARD = "Thresh Jhin Vladimir Mel Galio KSante Nasus Lucian"             # 古典乐 锤石 最后的人，没有史密奇
@@ -89,12 +92,28 @@ def test_the_way_is_worked_out_once(ask, planner, monkeypatch):  # noqa: F811
     assert calls == [1, 1]
 
 
+def a_game(zh, table) -> Log:  # noqa: F811
+    """5-1 换上安妮、塔里克，正好开够 9 个。"""
+    log = Log(zh, table)(0, bar=True, stage="2-1", level=4, health=[100, 1], gold=9).shop(1, "Thresh Jhin Vladimir Annie Taric", 9).board(3, "Nasus KSante")
+    return log(40, stage="4-6", level=9, health=[70, 2], gold=20).board(43, BOARD)(80, stage="5-1").shop(81, "Mel Olaf Sett Olaf Sett", 20).board(84, WIDE)
+
+
+def test_the_exam_reads_these_tips_too(planner, zh, table):  # noqa: F811
+    """要解锁的人在第一个，换上来的在后面。拿录像考的时候说了“先别换人”（没有要换上来的），也考得下去。"""
+    s = scene(planner, "5-1", on=BOARD, routes=[THRESH], sealed=[SMEECH], level=9)
+    assert [t.units for t in T.widening(replace(s, nine=Nine("换谁", units("Annie Taric"))))] == [(SMEECH, *units("Annie Taric"))]
+    log = a_game(zh, table)(100, gold=21)
+    game = build(log.rows, zh, table, 100)[0]
+    coach = Coach(planner)
+    (paper,) = asif.play(game, stocks(game, zh), zh.comp(THRESH), {}, log.rows, [coach], 1.0)
+    assert not paper.wrong and any("史密奇" in t.text for t in coach.look(100).tips)
+
+
 def test_the_tip_and_the_board_do_not_contradict(planner, zh, table):  # noqa: F811
     """场上开够 9 个以后，换谁上场先收起来，等他解锁；他来过商店了，就照平时的说。"""
     s = scene(planner, "5-1", on=BOARD, routes=[THRESH], sealed=[SMEECH], level=9)
     assert said(T.widening, replace(s, nine=Nine("换谁"))) == ["换谁"] and said(T.widening, s) == []
-    log = Log(zh, table)(0, bar=True, stage="2-1", level=4, health=[100, 1], gold=9).shop(1, "Thresh Jhin Vladimir Annie Taric", 9).board(3, "Nasus KSante")
-    log(40, stage="4-6", level=9, health=[70, 2], gold=20).board(43, BOARD)(80, stage="5-1").shop(81, "Mel Olaf Sett Olaf Sett", 20).board(84, WIDE)
+    log = a_game(zh, table)
 
     def look(t: float):
         coach = Coach(planner)

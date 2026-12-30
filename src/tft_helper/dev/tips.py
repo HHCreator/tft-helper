@@ -33,6 +33,7 @@ from tft_helper.dev.routes import COPIES, LOCK, Hand, Planner, Round, Route, rou
 from tft_helper.vod.game import position, star_guess
 from tft_helper.vod.now import Now
 from tft_helper.vod.unlock import wanted
+from tft_helper.wide import SMEECH
 
 if TYPE_CHECKING:
     from tft_helper.dev.smeech import Nine
@@ -249,9 +250,9 @@ def unlocking(s: Scene) -> Iterator[Tip]:
 
 
 def widening(s: Scene) -> Iterator[Tip]:
-    """临时换谁能凑齐羁绊、解锁史密奇。"""
+    """临时换谁能凑齐羁绊、解锁史密奇。和别的解锁一样，要解锁的人放在第一个。"""
     if s.nine:
-        yield Tip("解锁", s.nine.text, units=s.nine.units)
+        yield Tip("解锁", s.nine.text, units=(SMEECH, *s.nine.units))
 
 
 def progress(s: Scene, condition: str) -> tuple[int, int, int] | None:
