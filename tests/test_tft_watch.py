@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from PIL import Image, ImageDraw
 
@@ -97,6 +99,35 @@ def test_what_it_saw_is_kept_on_this_pc(watched, video):
     assert (meta["lang"], meta["bar"], meta["size"], meta["set"]) == ("en", pytest.approx(67, abs=1), [1920, 1080], "TFTSet19") and readings[0].t == 0.0
     assert [r.value for r in readings if r.kind == "stage"] == ["2-1", "2-2", "2-3"] and meta["end"] == readings[-1].t
     assert '"stage": "2-2"' in path.with_name(path.name.replace(".readings.jsonl", ".json")).read_text("utf-8")
+
+
+def test_slow_looks_are_written_down(planner, engine, video, tmp_path):
+    """哪一眼看慢了、慢在哪一步、晚了多久，什么时候切出去了，都存着：漏了一张牌，过后查得出为什么。一认出是第几回合就先存一次。"""
+    desk = Desk(video)
+    watcher = desk.watcher(planner, engine, journal=Journal(tmp_path))
+    kept = lambda: json.loads(next(p for p in tmp_path.glob("*.json")).read_text("utf-8"))  # noqa: E731
+    desk.watch(watcher, 15)
+    first = kept()
+    assert first["slow"] == [] and [note for _, note in first["notes"]] == [W.NOTE_ICONS, W.NOTE_AIMING, W.NOTE_WATCHING]
+
+    grab = desk.grab
+
+    def slowly(rect):
+        desk.t += 1.5
+        return grab(rect)
+
+    desk.grab, began = slowly, desk.t
+    late = watcher.poll().next_poll + 2                                                     # 说好的时间过了两秒才看下一眼
+    desk.grab, desk.t = grab, desk.t + late
+    watcher.poll()
+    desk.window = GameWindow(GAME, False)
+    watcher.poll()
+    watcher.close()
+    after = kept()
+    stuck, overdue = after["slow"]
+    assert stuck["took"] == stuck["steps"]["截图"] == 1.5 and stuck["late"] == 0.0 and set(stuck["steps"]) == {"准备", "截图", "认", "算"}
+    assert overdue["late"] == 2.0 and overdue["took"] == 0.0 and overdue["t"] - stuck["t"] == pytest.approx(desk.t - began, abs=.02)
+    assert [note for _, note in after["notes"]] == [W.NOTE_ICONS, W.NOTE_AIMING, W.NOTE_WATCHING, NOTE_BACKGROUND]
 
 
 def test_our_own_window_is_not_read_as_the_game(planner, engine, video):

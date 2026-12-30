@@ -22,7 +22,7 @@ import numpy as np
 
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.coach import Coach, View
-from tft_helper.dev.journal import Journal
+from tft_helper.dev.journal import Journal, Slow
 from tft_helper.dev.routes import Planner
 from tft_helper.dev.shop import MIN_HEIGHT, NOTE_OLD_CLIENT, NOTE_SMALL, NoPicture
 from tft_helper.dev.shopbar import CARD_W, SHOP_NAME, SHOP_PITCH, SHOP_SLOTS, SHOP_X0, STAGE, Box
@@ -71,6 +71,8 @@ REST, LEAST_S = 0.5, 0.03               # 看一眼花了多久，至少歇它�
 GAP_S = 3.0                             # 两眼隔得比这还久，中间是切出去了，没在看
 BENCH_HALF = 20                         # 装备栏一格的一半
 WAITS = 5000                            # 最多记这么多次等了几秒
+SLOW_S = 1.0                            # 看一眼花了这么久，或者说好的时间过了这么久才看，算慢
+LOOK_S = 0.15                           # 一眼最多花这么久：回合数、商店、金币每一眼都看，别的超了就留到下一眼（vod/reader.py）
 
 NOTE_WATCHING = "正在看"
 NOTE_IDLE = "没在对局里"
@@ -195,13 +197,37 @@ class LiveWatcher:
         self._seen_at = 0.0                             # 上一眼是几点看的
         self._missing = 0.0                             # 一直在看，却看不见自己的购买框，有几秒了
         self._fresh: float | None = None                # 还没算进去的读数里，最早那条是几点的
+        self._next = 0.0                                # 说好几点看下一眼
+        self._ours = time.process_time()                # 看完上一眼时，整个程序一共用了多少 CPU
+        self._steps: dict[str, float] = {}              # 这一眼里每一步花了几秒
+        self._step_at = 0.0
+        self._note = ""
         self.looks = 0                                  # 算过几次（测试、诊断用，下面这个也是）
         self.waits: deque[float] = deque(maxlen=WAITS)  # 每次算完时，最早那条新读数等了几秒
 
     # ---- 每次轮询 ----
 
     def poll(self) -> LiveView:
-        t = self._now()
+        """看一眼。晚了、慢了，或者说的话变了（切出去了、找不到窗口），都记下来，过后查得出哪段没看到、为什么。"""
+        t, own, ours = self._now(), time.thread_time(), time.process_time()
+        late, before = t - self._next, ours - self._ours
+        self._steps, self._step_at = {}, t
+        live = self._watch(t)
+        now, self._ours = self._now(), time.process_time()
+        if max(late, now - t) >= SLOW_S:
+            self.journal.slow.append(Slow(t, max(0.0, late), before, now - t, time.thread_time() - own, self._ours - ours, self._steps))
+        if live.note != self._note:
+            self._note = live.note
+            self.journal.notes.append((t, live.note))
+        self._next = now + live.next_poll
+        return live
+
+    def _step(self, name: str) -> None:
+        """这一步做完了：从上一步做完到现在花了几秒。"""
+        now = self._now()
+        self._steps[name], self._step_at = round(now - self._step_at, 2), now
+
+    def _watch(self, t: float) -> LiveView:
         window = self._find_window()
         if window is None:
             if self._gone_at is None:
@@ -220,24 +246,28 @@ class LiveWatcher:
         if planner is None:
             return self._say(NOTE_NO_DATA, AWAY_S)
         waiting = self._prepare(planner)
+        self._step("准备")
         if waiting:
             return self._say(waiting, LEAST_S if waiting == NOTE_ICONS else AWAY_S)
         try:
             frame = self._take(window.rect, t)
         except NoPicture as exc:
             return self._say(f"截图失败：{exc}", AWAY_S)
+        self._step("截图")
         if int(frame.image[::8, ::8].max()) <= BLANK_MAX:
             return self._say(NOTE_BLANK, AWAY_S)
         self._lost = covered(self._hud or Hud(), frame, self._holes)
         if not self._aim(frame):
             return self._say(NOTE_AIMING, AIM_S)
         wait = self._scanner.feed(frame)
+        self._step("认")
         self._missing += min(t - self._seen_at, GAP_S)
         self._seen_at = t
         if self._scanner.showing:
             self._shown_at, self._missing = t, 0.0
         idle = t - self._shown_at > IDLE_AFTER_S
         self._look(t)
+        self._step("算")
         now = self._now()
         until = t + (IDLE_S if idle else wait)
         if self._due is not None:
@@ -311,7 +341,7 @@ class LiveWatcher:
         self._frames.clear()
         reader = self._kit.reader(names, self._text, self._hud)
         if self._scanner is None:
-            self._scanner = Scanner(reader, self._put)
+            self._scanner = Scanner(reader, self._put, LOOK_S, self._clock)
         else:
             self._scanner.reader = reader           # 换了窗口大小、数据：这一局接着看
         snap = names.snap

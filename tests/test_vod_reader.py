@@ -617,6 +617,37 @@ def in_pieces(video, fresh, path, every):
             video.start = 0.0
 
 
+def test_when_it_is_slow_the_shop_comes_first(en, screen, reader, monkeypatch):
+    """正在打的对局：电脑一忙，每样东西都要看很久。回合数、商店、金币每一眼都看，别的一眼只看一样，轮着来，一样都不落下。认录像时一眼看全。"""
+    clock = [0.0]
+
+    def slowly(real):
+        def read(*args, **more):
+            clock[0] += 0.3
+            return real(*args, **more)
+        return read
+
+    for name in ("level", "unit_count", "traits", "health"):
+        monkeypatch.setattr(reader, name, slowly(getattr(reader, name)))
+    paint = Painter(en)
+    frames = [paint(replace(screen, gold=gold, shop=shop)) for gold, shop in ((53, screen.shop), (50, ("", *screen.shop[1:])))]
+
+    def looks(**how) -> list[set[str]]:
+        out, times = [], 8
+        scanner = R.Scanner(reader, lambda r: out[-1].add(r.kind), clock=lambda: clock[0], **how)
+        for k in range(times):
+            out.append(set())
+            scanner.feed(Frame(frames[k % 2], 0.9 * k))
+        return out
+
+    whole, *_ = looks()
+    first, *later = looks(budget=0.15)
+    assert whole == {"stage", "bar", "shop", "gold", "level", "xp", "units", "traits", "items", "augments", "health"}
+    assert first == {"stage", "bar", "shop", "gold", "level", "xp"}                          # 一样就超了，剩下的留到后面
+    assert all({"shop", "gold"} <= look for look in later) and set().union(first, *later) == whole
+    assert all(len(look - {"shop", "gold", "xp"}) <= 3 for look in later)
+
+
 def test_stopping_and_going_on_reads_the_same(watched, tmp_path):
     video, fresh, readings = watched
     again, stops = in_pieces(video, fresh, tmp_path / "对局.readings.part", 23)

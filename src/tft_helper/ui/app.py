@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication
 
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.tactics import TacticsClient
-from tft_helper.priority import yield_to_game
+from tft_helper.priority import take_turns, yield_to_game
 from tft_helper.settings import Settings, data_dir
 from tft_helper.ui.controller import Controller
 from tft_helper.ui.icons import IconCache
@@ -124,6 +124,7 @@ def run(argv: list[str] | None = None) -> int:
     controller = Controller(window, dev=dev_class(window) if dev_class else None)
     app.aboutToQuit.connect(controller.shutdown)
     yield_to_game()   # 低优先级 + 效率模式：游戏要用 CPU 时先让游戏跑
+    take_turns()      # 界面、认画面、下载几个线程轮着跑时，别互相等太久
 
     def on_connection() -> None:
         while server.hasPendingConnections():

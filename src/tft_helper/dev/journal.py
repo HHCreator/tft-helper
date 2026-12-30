@@ -6,13 +6,18 @@
   python -m tft_helper.vod.asif 这个文件夹 能照着再考一遍；
 - “对局 2026-12-29 20-15.json”：那几个回合开始打以前，认出来的手里有什么、列了哪三条路、各样东西加了几分、提醒了什么；
   每回合说升不升级、搜不搜牌、场上换谁，三选一时每张怎么说、选了哪张；打完以后再写上最后走了哪条、第几名。
+  最后两样是查毛病用的：哪一眼看慢了、慢在哪一步（slow），看得怎么样（切出去了、找不到窗口）什么时候变的（notes）。
+
+一认出是第几回合就先存一次，以后每分钟、打完了、游戏关掉时再存。
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, replace
+import math
+from collections import deque
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -34,6 +39,7 @@ SPOTS = ("2-2", "2-5", "3-2", "3-5", "4-2")          # 定阵点；几-1 是打�
 SETTLED_S = 2 * STAGE_LAG                            # 回合开始这么久以后才记：等级、商店都换过来了
 AFTER_PICK_S = 2.0                                   # 海克斯选完这么久，棋盘边上才看得到
 SAVE_S = 60.0                                        # 隔这么久存一次
+MOST = 500                                           # 看慢了的、看得怎么样变了的，最多各记这么多次
 
 
 @dataclass(frozen=True)
@@ -50,6 +56,19 @@ class Said:
         return "没列" if k is None else "首选" if k == 0 else "列了"
 
 
+@dataclass(frozen=True)
+class Slow:
+    """看慢了的一眼。自己没怎么算、整个程序却很忙：被程序里别的事拖住了；两样都不忙：在等截图，或者被别的程序占着。"""
+
+    t: float                             # 几点开始看的
+    late: float                          # 比说好的晚了几秒才看
+    before: float                        # 上一眼看完到这时，整个程序用了几秒 CPU
+    took: float                          # 这一眼看了几秒
+    own: float                           # 其中自己算了几秒
+    ours: float                          # 整个程序算了几秒
+    steps: dict[str, float]              # 每一步花了几秒
+
+
 class Journal:
     def __init__(self, folder: Path | None = None, today: Callable[[], datetime] = datetime.now) -> None:
         """folder 不给就只记在内存里，不存。"""
@@ -57,6 +76,8 @@ class Journal:
         self._today = today
         self.meta: dict[str, Any] = {}
         self.readings: list[Reading] = []
+        self.slow: deque[Slow] = deque(maxlen=MOST)
+        self.notes: deque[tuple[float, str]] = deque(maxlen=MOST)        # 从几点起，看得怎么样
         self._anew()
 
     def _anew(self) -> None:
@@ -85,7 +106,7 @@ class Journal:
         if self._began is not None and began != self._began:
             self._next(began - 1)
         if not self.name:
-            self.name, self._saved = f"对局 {self._today():%Y-%m-%d %H-%M}", t
+            self.name, self._saved = f"对局 {self._today():%Y-%m-%d %H-%M}", -math.inf
         self._began = began
         if self._over and not now.over:              # 看错了，其实还没打完
             self._over, self.lines, self.end = False, (), {}
@@ -141,6 +162,8 @@ class Journal:
         self.readings = [r for r in self.readings if r.t < start]
         self.save()
         self.readings = mine
+        self.slow.clear()
+        self.notes.clear()
         self._anew()
 
     # ---- 存 ----
@@ -152,7 +175,9 @@ class Journal:
         start = self.readings[0].t
         rows = [replace(r, t=round(r.t - start, 2)) for r in self.readings]
         meta = {"video": self.name, "start": 0.0, "end": rows[-1].t, "asked": [0.0, None], "place": [1.0, 0.0, 0.0], "version": VERSION, **self.meta}
-        said = {"end": self.end, "said": [s.seen for s in self.said], "rounds": {stage: row for stage, row in self.rounds.items() if row}}
+        said = {"end": self.end, "said": [s.seen for s in self.said], "rounds": {stage: row for stage, row in self.rounds.items() if row},
+                "slow": [{**{k: round(v, 2) for k, v in asdict(x).items() if k != "steps"}, "t": round(x.t - start, 2), "steps": x.steps} for x in self.slow],
+                "notes": [[round(at - start, 2), note] for at, note in self.notes]}
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             save_readings(self.folder / f"{self.name}{READINGS}", rows, meta)

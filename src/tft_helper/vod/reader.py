@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from itertools import product
@@ -641,9 +642,13 @@ def same_name(a: Sequence[float] | None, b: Sequence[float] | None) -> bool:
 class Scanner:
     """一帧一帧喂进来，读数有变化就交给 emit。feed() 返回隔多少秒再要下一帧。"""
 
-    def __init__(self, reader: HudReader, emit: Callable[[Reading], None]) -> None:
+    def __init__(self, reader: HudReader, emit: Callable[[Reading], None], budget: float = math.inf, clock: Callable[[], float] = time.perf_counter) -> None:
+        """budget：看正在打的对局时，一眼最多花几秒。回合数、商店、金币每一眼都看；别的到时间了就留到下一眼，等得最久的先看。
+        电脑忙的时候，看一眼要花平时的好几倍，这样买的牌、刷新的商店才不会漏掉。认录像时不限，每一眼都看全。"""
         self.reader = reader
         self.emit = emit
+        self.budget = budget
+        self._clock = clock
         self._new_game()
 
     @property
@@ -653,7 +658,7 @@ class Scanner:
 
     def state(self) -> dict[str, Any]:
         """看过前面的画面才记着的东西。换一个 Scanner 用 recall() 放回去，接着认的就和没停过一样。"""
-        return {"scanner": {k: v for k, v in vars(self).items() if k not in ("reader", "emit")},
+        return {"scanner": {k: v for k, v in vars(self).items() if k not in ("reader", "emit", "budget", "_clock")},
                 "page": {k: getattr(self.reader, k) for k in PAGE_STATE}}
 
     def recall(self, state: Mapping[str, Any]) -> None:
@@ -705,7 +710,7 @@ class Scanner:
         return True
 
     def feed(self, frame: Frame) -> float:
-        t, reader = frame.t, self.reader
+        t, reader, began = frame.t, self.reader, self._clock()
         if self._is_due("stage", t):
             stage, before = reader.stage(frame), self._last.get("stage", "")
             if stage:
@@ -729,30 +734,40 @@ class Scanner:
             gold = reader.gold(frame)
             if gold is not None:
                 self._put(t, "gold", gold)
-        if self._is_due("level", t):
-            level, xp = reader.level(frame), reader.xp(frame)
-            if level:
-                self._put(t, "level", level)
-            if xp:
-                self._put(t, "xp", list(xp))
-        if self._is_due("units", t):
-            units = reader.unit_count(frame, self._last.get("level"))
-            if units:
-                self._put(t, "units", list(units))
-        if self._is_due("traits", t) and self._text_changed("traits", frame, TRAITS.moved(reader.hud.traits_dx(frame))):
-            traits = reader.traits(frame)
-            self._panel = traits or self._panel
-            changed = bool(traits) and self._put(t, "traits", traits)
-            self._calm = 0 if changed else min(self._calm + 1, CALM_TRAITS)
-            self._due["traits"] = t + EVERY["traits"] * max(1, self._calm)
-        self._items(frame)
-        if reader.augments and self._is_due("augments", t):
-            augments = reader.augments.read(reader.hud, frame)
-            if augments:
-                self._put(t, "augments", [list(ids) for ids in augments])
-        if self._is_due("health", t):
-            self._health(frame)
+        rest = {"level": self._level, "units": self._units, "traits": self._traits, "items": self._items, "augments": self._augments, "health": self._health}
+        order = list(rest) if self.budget == math.inf else sorted(rest, key=lambda kind: self._due.get(kind, -1.0))
+        for kind in order:
+            if self._is_due(kind, t):
+                rest[kind](frame)
+                if self._clock() - began >= self.budget:
+                    break
         return FAST if t < self._busy_until else NORMAL
+
+    def _level(self, frame: Frame) -> None:
+        level, xp = self.reader.level(frame), self.reader.xp(frame)
+        if level:
+            self._put(frame.t, "level", level)
+        if xp:
+            self._put(frame.t, "xp", list(xp))
+
+    def _units(self, frame: Frame) -> None:
+        units = self.reader.unit_count(frame, self._last.get("level"))
+        if units:
+            self._put(frame.t, "units", list(units))
+
+    def _traits(self, frame: Frame) -> None:
+        if not self._text_changed("traits", frame, TRAITS.moved(self.reader.hud.traits_dx(frame))):
+            return
+        traits = self.reader.traits(frame)
+        self._panel = traits or self._panel
+        changed = bool(traits) and self._put(frame.t, "traits", traits)
+        self._calm = 0 if changed else min(self._calm + 1, CALM_TRAITS)
+        self._due["traits"] = frame.t + EVERY["traits"] * max(1, self._calm)
+
+    def _augments(self, frame: Frame) -> None:
+        augments = self.reader.augments.read(self.reader.hud, frame) if self.reader.augments else ()
+        if augments:
+            self._put(frame.t, "augments", [list(ids) for ids in augments])
 
     def _away(self, frame: Frame) -> float:
         """底部那一条看不见：在选东西、看别人的棋盘，或者打完了。"""
@@ -806,7 +821,7 @@ class Scanner:
         return who
 
     def _items(self, frame: Frame) -> None:
-        if self.reader.items and self._is_due("items", frame.t):
+        if self.reader.items:
             self._put(frame.t, "items", list(self.reader.items.read(self.reader.hud, frame)))
 
     def _team(self, frame: Frame) -> None:
@@ -851,7 +866,7 @@ class Scanner:
         choice = self.reader.choice(frame, kind)
         if choice:
             self._put(frame.t, "choice", {"kind": choice.kind, "cards": list(choice.cards)})
-        if kind == "item":
+        if kind == "item" and self._is_due("items", frame.t):
             self._items(frame)                # 面板只盖住商店。先记下来，关上以后才看得出多了哪件
 
     def _read_shop(self, frame: Frame) -> None:
