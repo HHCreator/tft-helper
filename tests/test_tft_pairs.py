@@ -113,6 +113,16 @@ def test_one_site_down_keeps_the_other_and_what_was_saved(sites, snap, tmp_path)
     assert pairs.final and pairs.early and len(problems) == 2
 
 
+def test_only_the_final_boards(sites, snap, tmp_path):
+    """选路的“实时”页只用 tactics.tools 的：不去打扰 MetaTFT，原来存着的低人口那份也不丢。"""
+    pairs, problems = fetch(sites, snap, tmp_path, early=False)
+    assert problems == [] and pairs.final and not pairs.early and not any("metatft" in str(r.url) for r in sites.requests)
+    assert pairs_due(pairs) and not pairs_due(pairs, early=False) and pairs_due(Pairs(), early=False)
+    both, _ = fetch(sites, snap, tmp_path)
+    again, _ = fetch(sites, snap, tmp_path, early=False)
+    assert again.early.made == pytest.approx(both.early.made) and again.final.made > both.final.made
+
+
 def test_a_few_missing_units_are_skipped(sites, snap, tmp_path, monkeypatch):
     monkeypatch.setattr(pairing, "SPOILED", 0.3)
     sites.broken.add(f"u-{THRESH}")

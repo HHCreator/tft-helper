@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from tft_helper.vod.hud import (
     AUGMENT_AWAY,
     AUGMENT_CENTER,
     AUGMENT_PITCH,
+    BENCH_MORE,
     BENCH_PITCH,
     BENCH_SLOTS,
     BENCH_X,
@@ -60,6 +62,8 @@ ITEM_SAME = 0.97                        # 两张图标像到这个程度就是�
 ITEM_ORDER = ("component", "craftable", "emblem", "artifact", "other", "radiant")
 UNKNOWN = ""                            # 格子里有东西，但没认出来
 UNSURE = "?"                            # 加在编号前面：像这件，可是没把握
+# 图标两两太像（相关系数 0.64 以上）的几种：摆得清清楚楚也常常没把握。别的成装、散件、纹章都没这么像的
+ALIKE = re.compile("Duplicator|Remover|Encore|Selector|Pentakill")
 
 AUGMENT_SIZES, AUGMENT_CORE = (42, 44), 34
 AUGMENT_REACH = 2
@@ -252,14 +256,15 @@ class ItemIcons:
         self._bank = np.stack(rows) if rows else np.zeros((0, 1), np.float32)
 
     def read(self, hud: Hud, frame: Frame) -> tuple[str, ...]:
-        """装备栏从上到下的装备 id，没认出来的格子是 UNKNOWN，没把握的前面加 UNSURE。
+        """装备栏从上到下的装备 id，没认出来的格子是 UNKNOWN，没把握的前面加 UNSURE。超过 10 件时接着看右边那一列。
 
         装备从上往下连续放，但拖走、用掉一件以后，那一格会空一两秒，下面的才补上来：所以遇到空格还要往下看。
         空格下面认不出来的不算（那里多半本来就没有东西）。"""
         items: list[str] = []
         gap = False
-        for k in range(BENCH_SLOTS):
-            area = self._area(hud, frame, BENCH_X, BENCH_Y0 + k * BENCH_PITCH, "left")
+        for k in range(BENCH_SLOTS * (2 if hud.two_columns(frame) else 1)):
+            right, down = divmod(k, BENCH_SLOTS)
+            area = self._area(hud, frame, BENCH_X + right * BENCH_MORE, BENCH_Y0 + down * BENCH_PITCH, "left")
             if float(area.std()) < ITEM_EMPTY:
                 gap = True
                 continue

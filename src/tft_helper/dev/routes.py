@@ -17,14 +17,17 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
+from copy import copy
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Mapping, Sequence
 
 from tft_helper import itemplan
 from tft_helper.data.models import Comp
+from tft_helper.data.pairs import Pairs
 from tft_helper.data.snapshot import Snapshot
 
 # ---- 游戏规则：S19，Esports Tales 和 SeeMeta 两个网站一致，换赛季要改 ----
@@ -54,12 +57,19 @@ OTHERS_GONE = 0.15       # 同费的其他牌平均被拿走多少
 OPENED = 1               # 你大搜的时候，这一费平时另外解锁了几种：解锁一种，牌池里就多一种，要追的那张就少见一点
 STILL_COMING = 0.6       # 你大搜的时候，别人已经拿到最后张数的几成
 START = {2: 5, 3: 4, 4: 1}            # 平时开始大搜时手里几张（按费用）
+PACE: dict[int, Round] = {4: (2, 2), 5: (2, 5), 6: (3, 2), 7: (3, 5), 8: (4, 2), 9: (5, 2), 10: (6, 6)}     # 没有统计的等级，当平时这回合升到
 RIVAL_HOLDS = {2: 6.0, 3: 6.0, 4: 2.5}    # 一家同行这时大约拿着几张
+CROWDED, MORE = 0.8, 0.5 # 一张牌另外大约有这么多家以上在用，而且比平时多这么多，算有人抢
 TIE = 0.25               # 差这么多名以内当一样强（MetaTFT 一档的宽度）
 MIN_FIT = 0.65           # 手里的装备至少顶得上这个阵容最想要的同样几件的这么多，才算接得上
 NEAR_FIT = 0.2           # 装备多了接得上的阵容也多，比最合适的差这么多以上的不列
 DOUBT = 0.5              # tactics.tools 的平均名次比 MetaTFT 差这么多的阵容，数据先不信
 MAX_OVERLAP = 0.35       # 换路时，关键牌重合到这个程度的不算换
+SPECIAL = ("artifact", "radiant", "emblem")      # 推荐出装里没有的几种装备，照每个阵容里带着它的人平均第几看合不合
+# 特别的装备局数少，平均名次跳得厉害，要连着有多少人这么带一起看。照 MetaTFT 的数量过：在一个阵容里，带它的人比同一种别的平均多一倍的，
+# 名次平常好 LIKED；带的人只有平均的四分之一以下、和一局都没有的，都当差 STRANGE；只有 FEW 局的，这样猜的和它自己的平均名次各算一半
+FEW, LIKED, STRANGE = 80, 0.1, 0.3
+HOLDS = 0.15             # 这件装备有这么多成在他身上，才算多半是他带
 SLOW_UNLOCK = re.compile("秒|次|伤害")      # 解锁条件里有这些的要打几回合才攒得够；别的（上几个谁、带几件装备）当回合就能凑
 
 
@@ -111,6 +121,14 @@ class KeyUnit:
 
 
 @dataclass(frozen=True)
+class Worn:
+    """一件神器（光明装备、纹章）在一个阵容里怎么样。"""
+
+    better: float                                        # 比带同一种别的平均好几名，负数是差
+    holders: tuple[str, ...]                             # 多半谁带，最常带的在前
+
+
+@dataclass(frozen=True)
 class CompStats:
     """一个阵容的详情（comp_details 接口）里选路要用的数。"""
 
@@ -121,6 +139,8 @@ class CompStats:
     versus: dict[str, float]                             # 同桌多一家某个阵容时，平均名次变化多少
     tables: dict[int, int]                               # 一局里有几家玩这个阵容 → 局数（versus 用的那批局）
     early: dict[int, dict[str, float]] = field(default_factory=dict)      # 几级 → 这时候场上的英雄 → 出场率（每级最常见的十套过渡阵容合起来）
+    levels: dict[int, Round] = field(default_factory=dict)                # 几级 → 平时哪回合升到
+    gear: dict[str, Worn] = field(default_factory=dict)                   # 神器、光明装备、纹章 → 带着它怎么样
 
     @property
     def boards(self) -> int:
@@ -157,6 +177,7 @@ def parse_stats(raw: Mapping[str, Any], snap: Snapshot, generic: Mapping[str, st
             seen.update(dict.fromkeys(filter(None, units), count))
         if total := sum(count for _, count in boards):
             early[int(level)] = {unit: count / total for unit, count in seen.items()}
+    levels = {int(row["level"]): (int(row["stage"]), int(row["round"])) for row in res.get("levels") or [] if row.get("stage") and row.get("round")}
     rerolls = {int(k): v for k, v in (res.get("rerolls") or {}).items() if str(k).isdigit()}
     games = max((int(v.get("matches") or 0) for v in rerolls.values()), default=0)
     if not stars or not games:
@@ -167,7 +188,27 @@ def parse_stats(raw: Mapping[str, Any], snap: Snapshot, generic: Mapping[str, st
         versus={str(x["against"]): float(x["place_change"]) for x in res.get("counters") or [] if x.get("place_change") is not None},
         tables={int(float(k)): int(v) for k, v in (res.get("players") or {}).items()},
         early=early,
+        levels=levels,
+        gear=_gear(res.get("itemNames") or [], snap),
     )
+
+
+def _gear(rows: Sequence[Mapping[str, Any]], snap: Snapshot) -> dict[str, Worn]:
+    """每件神器、光明装备、纹章，和这个阵容里同一种别的比，平均好几名。"""
+    found: dict[str, list[tuple[str, int, float, tuple[str, ...]]]] = {}
+    for row in rows:
+        item, count = snap.items.get(row.get("itemNames") or ""), int(row.get("count") or 0)
+        if item is not None and item.kind in SPECIAL and count:
+            holders = tuple(str(h["units"]) for h in row.get("units") or [] if h.get("units") in snap.units and float(h.get("item_pick") or 0) >= HOLDS)
+            found.setdefault(item.kind, []).append((item.id, count, float(row.get("avg") or 0), holders))
+    out = {}
+    for same in found.values():
+        total = sum(count for _, count, _, _ in same)
+        usual = sum(count * avg for _, count, avg, _ in same) / total
+        for item, count, avg, holders in same:
+            guess = max(-STRANGE, LIKED * (min(3.0, math.log2(count * len(same) / total)) - 1))
+            out[item] = Worn((count * (usual - avg) + FEW * guess) / (count + FEW), holders)
+    return out
 
 
 @dataclass(frozen=True)
@@ -257,10 +298,12 @@ class Advice:
 # ---------------------------------------------------------------------------
 
 class Planner:
-    def __init__(self, snap: Snapshot, details: Mapping[str, Mapping[str, Any]], gaps: Mapping[str, float] | None = None) -> None:
-        """details：阵容 id → comp_details 接口的原始数据；gaps：阵容 id → tactics.tools 的平均名次减 MetaTFT 的。"""
+    def __init__(self, snap: Snapshot, details: Mapping[str, Mapping[str, Any]], gaps: Mapping[str, float] | None = None, pairs: Pairs | None = None) -> None:
+        """details：阵容 id → comp_details 接口的原始数据；gaps：阵容 id → tactics.tools 的平均名次减 MetaTFT 的；
+        pairs：谁和谁一起上更好（lineup.py 用）。"""
         self.snap = snap
         self.gaps = dict(gaps or {})
+        self.pairs = pairs or Pairs()
         self.generic = itemplan.generic_items(snap)
         self.telling = {i.id for i in snap.items.values() if i.kind == "craftable"} - set(self.generic)       # 看得出该走哪个阵容的
         self.stats: dict[str, CompStats] = {}
@@ -269,6 +312,7 @@ class Planner:
             if stats is not None:
                 self.stats[comp.id] = stats
         self.all = [c for c in snap.visible_comps() if c.id in self.stats]
+        self._mains = {c.id: itemplan.main_units(snap, c, self.generic) for c in self.all}      # (主 C, 主坦)
         self._keys = {c.id: self._find_keys(c) for c in self.all}
         self.comps = [c for c in self.all if c.share >= MIN_SHARE and self._keys[c.id]]
         # 平时你大搜的时候，同桌另外 7 家一共拿走几张
@@ -278,7 +322,17 @@ class Planner:
                 self.usual[unit] += 7 * c.share * self.held(c, unit) * STILL_COMING
         self.scale = self._calibrate()
 
+    def paired(self, pairs: Pairs) -> Planner:
+        """别的不变，换一份搭配数据。"""
+        other = copy(self)
+        other.pairs = pairs
+        return other
+
     # ---- 一个阵容的情况 ----
+
+    def name(self, ident: str) -> str:
+        """提醒里怎么叫：英雄用短名字，装备、羁绊用本名。"""
+        return self.snap.short_name(ident) if ident in self.snap.units else self.snap.name(ident)
 
     def keys(self, comp: Comp) -> tuple[KeyUnit, ...]:
         return self._keys.get(comp.id, ())
@@ -286,6 +340,20 @@ class Planner:
     def carry(self, comp: Comp) -> KeyUnit | None:
         """主 C 那张关键牌；主 C 不用追（比如五费）时是 None。"""
         return next((k for k in self.keys(comp) if k.weight > 1), None)
+
+    def suits(self, comp: Comp, item: str) -> float:
+        """这件神器（光明装备、纹章）带在这个阵容里，比带同一种别的平均好几名，负数是不合。"""
+        worn = self.stats[comp.id].gear.get(item)
+        return worn.better if worn else -STRANGE
+
+    def holder(self, comp: Comp, item: str) -> str:
+        """这个阵容里多半谁带它，说不准是空。"""
+        worn = self.stats[comp.id].gear.get(item)
+        return next(iter(worn.holders), "") if worn else ""
+
+    def tank(self, comp: Comp) -> str:
+        """主坦；看不出是空。"""
+        return self._mains.get(comp.id, ("", ""))[1]
 
     def main(self, comp: Comp) -> tuple[str, ...]:
         """少了就不是这个阵容的英雄：名字里的和主 C。"""
@@ -304,6 +372,10 @@ class Planner:
         """在几级大搜。"""
         rolls = self.stats[comp.id].rolls
         return max(LOCK, key=lambda lv: rolls.get(lv, 0))
+
+    def pace(self, comp: Comp) -> dict[int, Round]:
+        """走这条路的人平时哪回合升到几级。"""
+        return PACE | self.stats[comp.id].levels
 
     def shops(self, comp: Comp) -> tuple[int, int]:
         """(按几级的概率算, 大搜期间一共看几次商店)：平均花钱搜的次数，加上每回合自动刷新的。"""
@@ -328,7 +400,7 @@ class Planner:
 
     def _find_keys(self, comp: Comp) -> tuple[KeyUnit, ...]:
         stats, level = self.stats[comp.id], self.level(comp)
-        carry, _ = itemplan.main_units(self.snap, comp, self.generic)
+        carry, _ = self._mains[comp.id]
         out = []
         for unit, rate in stats.rates.items():
             cost = self.snap.unit_cost(unit)
@@ -455,12 +527,38 @@ class Planner:
                     copies[k.unit] = hand.copies.get(k.unit, START[k.cost])   # 8 级才找得到，没写就按平时
                 else:
                     copies[k.unit] = hand.copies.get(k.unit, 0) + (not ready)   # 到大搜前多半还会来 1 张
-        gone = {k.unit: hand.rivals[k.unit] * RIVAL_HOLDS[k.cost] if k.unit in hand.rivals else self.usual[k.unit] for k in keys}
+        gone = self._gone(comp, hand)
         usual, mine = self._model(comp)[0], self._model(comp, copies)[0]
         now, states = self._model(comp, copies, gone)
         level = self.level(comp)
         cards, crowd = mine - usual, (now - mine) * self.scale[level]
         return Route(comp, level, comp.avg + cards + crowd, cards, crowd, items, fit, states, ready)
+
+    def usually(self, unit: str) -> float:
+        """平时同桌另外有几家在用他。"""
+        return self.usual[unit] / RIVAL_HOLDS[self.snap.unit_cost(unit)]
+
+    def crowded(self, hand: Hand) -> frozenset[str]:
+        """有人抢的牌：在用的比平时多。谁都用的主坦，平时就有一家左右，不算。"""
+        return frozenset(u for u, n in hand.rivals.items() if n >= max(CROWDED, self.usually(u) + MORE))
+
+    def _gone(self, comp: Comp, hand: Hand) -> dict[str, float]:
+        """关键牌各被别人拿走几张。"""
+        return {k.unit: hand.rivals[k.unit] * RIVAL_HOLDS[k.cost] if k.unit in hand.rivals else self.usual[k.unit] for k in self.keys(comp)}
+
+    def contest(self, comp: Comp, hand: Hand) -> float:
+        """同行让这个阵容差几名，和平时比：没人抢是负的。主 C、主坦这些关键牌都算。
+
+        手里还没几张时按平时起步的张数算：不然没牌的时候反正都追不到，看不出抢不抢；已经有很多张了，才不怕抢：
+        一张牌一共就那么多份，自己拿得多，别人就拿得少。"""
+        keys = self.keys(comp)
+        if not any(k.unit in hand.rivals for k in keys):
+            return 0.0
+        copies = {k.unit: max(START[k.cost], (hand.copies or {}).get(k.unit, 0)) for k in keys}
+        rest = {k.unit: max(0.0, POOL[k.cost] - copies[k.unit]) / (POOL[k.cost] - START[k.cost]) for k in keys}
+        taken, usual = self._gone(comp, hand), {k.unit: self.usual[k.unit] for k in keys}
+        now, before = (self._model(comp, copies, {u: n * rest[u] for u, n in gone.items()})[0] for gone in (taken, usual))
+        return (now - before) * self.scale[self.level(comp)]
 
     def fallbacks(self, advice: Advice, count: int = 2) -> list[Comp]:
         """首选走不成时换谁：先从接得上手里装备的路里挑关键牌不重、定阵不更早的，没有再看 switch_to（还没解锁、来不及的不算）。"""

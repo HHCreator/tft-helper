@@ -17,6 +17,8 @@ HudReader 只管“把这一帧里的某样东西读出来”，Scanner 管“�
 - items     装备栏从上到下的装备 id，没认出来的格子是 ""，像但是没把握的前面加一个 "?"
 - augments  自己已选的海克斯，每个是一组可能的 id（共用图标的分不开），没认出来的是 []
 - choice    {"kind": "augment" / "item", "cards": 从左到右认出来的 id}；离开选择界面时是 None
+- foe       点开了别人的棋盘，他的羁绊栏：和 traits 一样，多一个 "who"：这一局里第几个看到的人。每点开一次记一次，变了再记。
+            只照头像分是不是同一个人，不认是谁、不认名字；头像只记成 12×12 的明暗，不存成图
 - result    {"place": 最后第几}；到了结算页还有 "units"：最后场上的英雄 id（没认出来的是 ""），"stars"、"items"：
             他们各是几星、带着哪些装备（没认出来的不算），和 "more"：还有几个没显示
 """
@@ -25,7 +27,10 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from dataclasses import dataclass, replace
+from functools import lru_cache
+from itertools import product
 from typing import Any, Callable, Generator, Iterable, Iterator, Mapping, Sequence
 
 import numpy as np
@@ -37,12 +42,15 @@ from tft_helper.vision.ocr import OcrLine
 from tft_helper.vod.align import Ruler
 from tft_helper.vod.board import TraitTable
 from tft_helper.vod.hud import (
+    ARROW,
     CHOICE_HEADER,
+    FACE,
     GOLD,
     HEALTH,
     HEALTH_PITCH,
     ITEMS_HEADER,
     LEVEL,
+    NAME,
     PLACE,
     PLAYERS,
     RESULT_ITEM_DY,
@@ -71,6 +79,7 @@ from tft_helper.vod.hud import (
     TRAIT_COUNT,
     TRAIT_HIDDEN,
     TRAIT_IDLE_X,
+    TRAIT_NEED,
     TRAIT_PITCH,
     TRAIT_ROWS,
     TRAIT_Y0,
@@ -88,12 +97,12 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 12                  # 认法变了就加一：以前认过的录像可以用 --again 重认
+VERSION = 13                  # 认法变了就加一：以前认过的录像可以用 --again 重认
 # 这一版只改了哪些的认法：旧读数只重看用得着的那几段，不用全部重认。
 # team 是伤害统计里几星，照存下来的时间重看那几帧；away 是底部那一条看不见时看的那些（AWAY_KINDS），重看那几段；
 # result 是结算页上的头像，重看每一局打完以后的那一段
-ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",), 11: ("result",), 12: ("result",)}
-AWAY_KINDS = ("choice", "items", "health", "result")
+ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",), 11: ("result",), 12: ("result",), 13: ("away",)}
+AWAY_KINDS = ("choice", "items", "health", "foe", "result")
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 RESULT_XS = tuple(RESULT_X0 + k * RESULT_PITCH for k in range(RESULT_SLOTS))      # 结算页上一行头像的中心
 PAGE_STATE = ("_size", "_paged", "_wait", "_try_at")          # HudReader 看过前面的结算页才知道的
@@ -110,6 +119,16 @@ PAGE_NEAR = 0.02                      # 页面滑进来的时候量的大小会�
 PAGE_LEAST = 3                        # 至少认出这么多个不同的英雄，才算找对了大小
 PAGE_RETRY = 0.5                      # 秒：试遍了也没找到（还在淡入、切到了别的页），过这么久再试，一次比一次久一倍。有人不到两秒就关掉
 PAGE_GONE, PAGE_CLOSED = 60.0, 5.0    # 秒：这么久没见过结算页，再见到的就是另一局的了；认出来以后这么久没再见到，就是关掉了
+ARROW_LIKE, ARROW_GOLD = 0.85, 30.0   # 点开别人时右边那个三角：形状有多像才算（自己头像的金圈、连胜的火圈不到），三角里平均要有多金
+ARROW_DARK = 45.0                     # 三角外面是暗的底，中位的亮度不超过这么多（量到最高 42）；游戏大厅那团火光的外面最低 51
+ARROW_ROOM, ARROW_PAD, ARROW_LONG = 26, 2, 18      # 比形状时三角正中上下各看多高；从尖的左边几个像素比到右边几个像素
+FACE_SIDE, FACE_SLIP = 12, 2          # 头像缩成这么多格宽，每格、每种颜色只记比平均亮还是暗；同一个人每次看也会差一两个像素，挪着比
+SAME_FACE = 0.73                      # 有这么多格一样，就是同一个头像。刚点开时鼠标常常还压在头像上，同一个人也只有八成一样；两个人的头像多半不到七成
+SAME_ROW = 20                         # 三角的高度差不到这么多，还是同一行
+SAME_PANEL = 0.5                      # 两份羁绊栏里有这么多一样的羁绊，像是同一个人的
+NAME_PARTS, NAME_GAP = 10, 14         # 名字只记有多宽、墨在从左到右这么多段里各占几成；字里空着的不超过这么多列，再往左就是底板外面的亮背景了
+NAME_WIDE, NAME_INK = 3, 0.15         # 宽差几个像素、各段的差加起来，都不超过这么多就是同一个名字
+NAMED_FACE = 0.65                     # 名字一样的，头像有这么像就是同一个人：鼠标压着头像时到不了 SAME_FACE
 GOLD_FRAME = 125              # 边框偏红、又有这么亮的一定是金色（三星）
 GOLD_STARS = 35               # 头像下沿有这么多黄点的是三星。实测 696 个头像：三星都在 50 个以上，别的都不到 20 个
 
@@ -234,6 +253,44 @@ class HudReader:
                 return rows
         return []
 
+    def looking_at(self, frame: Frame) -> float | None:
+        """点开了别人的棋盘时，玩家列表里他那一行的正中有多高。没在看别人是 None。"""
+        import cv2
+
+        strip = self.hud.crop(frame, ARROW).astype(np.float32)
+        gold = np.maximum(strip[..., :2].min(axis=2) - strip[..., 2], 0)           # 金色：红和绿都比蓝亮得多。白的鼠标箭头压着也不碍事
+        shape = _arrow()
+        like = cv2.matchTemplate(gold, shape, cv2.TM_CCOEFF_NORMED)
+        top, left = np.unravel_index(int(like.argmax()), like.shape)
+        spot = np.s_[top:top + shape.shape[0], left:left + shape.shape[1]]
+        around = strip[spot].max(axis=2)[shape == 0]
+        if like[top, left] < ARROW_LIKE or gold[spot][shape > 0].mean() < ARROW_GOLD or np.median(around) > ARROW_DARK:
+            return None
+        return float(ARROW.y0 + top + len(shape) / 2)
+
+    def face(self, frame: Frame, y: float) -> np.ndarray:
+        """正在看的人的头像：缩成 FACE_SIDE 格宽，每格每种颜色比平均亮的是 True。只够分是不是同一个人，看不出画的是什么。
+
+        第一张是正中的，后面几张往上下左右各挪了 FACE_SLIP 个像素。"""
+        import cv2
+
+        around = FACE.moved(dy=y)
+        area = self.hud.crop(frame, Box(around.x0 - FACE_SLIP, around.y0 - FACE_SLIP, around.x1 + FACE_SLIP, around.y1 + FACE_SLIP, around.anchor))
+        (w, h), moves = around.size, sorted(product(range(2 * FACE_SLIP + 1), repeat=2), key=lambda at: at != (FACE_SLIP, FACE_SLIP))
+        small = np.stack([cv2.resize(area[top:top + h, left:left + w], (FACE_SIDE, FACE_SIDE), interpolation=cv2.INTER_AREA) for top, left in moves])
+        return small > small.mean(axis=(1, 2), keepdims=True)
+
+    def name_shape(self, frame: Frame, y: float) -> list[float] | None:
+        """正在看的人的名字：[有多宽, 墨在第一段占几成, 第二段, …]。够分是不是同一个名字，看不出写的是什么。没看到字是 None。"""
+        line = ink(self.hud.crop(frame, NAME.moved(dy=y))).sum(axis=0)
+        on = np.flatnonzero(line >= 2)
+        breaks = np.flatnonzero(np.diff(on) > NAME_GAP)
+        on = on[breaks[-1] + 1:] if len(breaks) else on          # 名字靠右写
+        if len(on) < 8:
+            return None
+        parts = np.array([part.sum() for part in np.array_split(line[on[0]:on[-1] + 1], NAME_PARTS)])
+        return [int(on[-1] - on[0] + 1), *(parts / parts.sum()).round(4).tolist()]
+
     def again(self, kind: str, frame: Frame, before: Any) -> Any:
         """照着以前的读数重看一帧（见 ONLY）。取到的帧差了一点，看到的不是同一样东西时是 None。"""
         if kind != "team":
@@ -323,7 +380,8 @@ class HudReader:
 
     def traits(self, frame: Frame) -> dict[str, Any] | None:
         """羁绊栏。一行都没认出来时返回 None。"""
-        lines = self.text.lines(self.hud.crop(frame, TRAITS))
+        aside = self.hud.traits_dx(frame)
+        lines = self.text.lines(self.hud.crop(frame, TRAITS.moved(aside)))
         names: dict[int, tuple[str, bool, float]] = {}
         below: dict[int, str] = {}
         middle = (TRAIT_ACTIVE_X + TRAIT_IDLE_X) / 2 - TRAITS.x0
@@ -343,16 +401,17 @@ class HudReader:
         shown = max([*names, *below]) + 1        # 名字没认出来、下面那行小字认出来了的，也算有这一行
         active = [r for r in names if names[r][1]]
         counts = dict(zip(active, self.text.numbers(
-            [self.hud.crop(frame, TRAIT_COUNT.moved(dy=r * TRAIT_PITCH)) for r in active])))
-        table = self.names.table
-        rows = []
-        for r in sorted(names):
-            trait, is_active, _ = names[r]
-            count = counts.get(r) if is_active else _idle_count(below.get(r, ""), table.first.get(trait, 1))
-            rows.append([trait, count, is_active])
+            [self.hud.crop(frame, TRAIT_COUNT.moved(aside, r * TRAIT_PITCH)) for r in active])))
+        first = {r: self.names.table.first.get(names[r][0], 1) for r in names if r not in counts}
+        idle = {r: _idle_count(below.get(r, ""), n) for r, n in first.items()}
+        lost = [r for r, count in idle.items() if count is None and first[r] > 1]          # 那行小字太小，有时候找不到：照位置裁出来再认一次
+        if lost:
+            again = self.text.texts([self.hud.crop(frame, TRAIT_NEED.moved(aside, r * TRAIT_PITCH)) for r in lost])
+            idle |= {r: _idle_count(text, first[r]) for r, (text, _) in zip(lost, again)}
+        rows = [[trait, counts[r] if is_active else idle[r], is_active] for r, (trait, is_active, _) in sorted(names.items())]
         hidden = 0
         if shown == TRAIT_ROWS:
-            found = re.search(r"(\d{1,2})\s*\+", self._text(frame, TRAIT_HIDDEN))
+            found = re.search(r"(\d{1,2})\s*\+", self._text(frame, TRAIT_HIDDEN.moved(aside)))
             hidden = int(found[1]) if found else 0
         return {"rows": rows, "hidden": hidden, "missing": shown - len(rows)}
 
@@ -438,6 +497,14 @@ def frame_stars(edge: np.ndarray, below: np.ndarray) -> int:
     hue, full, light = cv2.split(cv2.cvtColor(below, cv2.COLOR_RGB2HSV))
     yellow = int(((hue >= 19) & (hue <= 33) & (full > 110) & (light > 150)).sum())
     return 3 if yellow >= GOLD_STARS or (b < r and r >= GOLD_FRAME) else 2 if b >= r else 1
+
+
+@lru_cache(maxsize=1)
+def _arrow() -> np.ndarray:
+    """朝左的金色三角的左半截长什么样：尖的左边留一点暗底，往右每走一个像素上下各宽一个；尖上偏白，走 10 个像素才全是金色。"""
+    along = np.arange(-ARROW_PAD, ARROW_LONG) + 0.5
+    inside = along - np.abs(np.arange(-ARROW_ROOM, ARROW_ROOM + 1))[:, None]
+    return (np.clip(inside + 0.5, 0, 1) * np.interp(along, (0, 10), (0.3, 1))).astype(np.float32)
 
 
 def stale(version: int) -> tuple[str, ...] | None:
@@ -546,7 +613,7 @@ EVERY = {                                 # 每样东西至少隔多少秒再看
     "stage": 1.0, "level": 1.0, "units": 1.0, "items": 0.5, "traits": 1.0, "augments": 3.0, "health": 2.0,
     "choice": 0.6, "result": 0.8, "gold": 0.0, "team": 0.8,
 }
-REFRESH = {"gold": 2.0, "traits": 8.0}    # 看起来没变也隔这么久重认一次，免得一次认错一直错下去
+REFRESH = {"gold": 2.0, "traits": 8.0, "foe": 3.0}    # 看起来没变也隔这么久重认一次，免得一次认错一直错下去
 CALM_TRAITS = 4                           # 羁绊栏最费时间：连着几次都没变（打架时），就慢慢隔到几秒看一次
 UNKNOWN_TICKS = 3                         # 商店里有格子连着几帧都认不出来，就先记成没认出来
 
@@ -567,12 +634,21 @@ def differs(a: np.ndarray | None, b: np.ndarray, share: float = 0.08) -> bool:
     return int(np.count_nonzero(a ^ b)) > share * max(40, int(np.count_nonzero(a | b)))
 
 
+def same_name(a: Sequence[float] | None, b: Sequence[float] | None) -> bool:
+    """两次看到的是不是同一个名字（见 HudReader.name_shape）。鼠标盖住一点就对不上，所以对不上不说明是两个人。"""
+    return bool(a and b) and abs(a[0] - b[0]) <= NAME_WIDE and sum(abs(x - y) for x, y in zip(a[1:], b[1:])) <= NAME_INK
+
+
 class Scanner:
     """一帧一帧喂进来，读数有变化就交给 emit。feed() 返回隔多少秒再要下一帧。"""
 
-    def __init__(self, reader: HudReader, emit: Callable[[Reading], None]) -> None:
+    def __init__(self, reader: HudReader, emit: Callable[[Reading], None], budget: float = math.inf, clock: Callable[[], float] = time.perf_counter) -> None:
+        """budget：看正在打的对局时，一眼最多花几秒。回合数、商店、金币每一眼都看；别的到时间了就留到下一眼，等得最久的先看。
+        电脑忙的时候，看一眼要花平时的好几倍，这样买的牌、刷新的商店才不会漏掉。认录像时不限，每一眼都看全。"""
         self.reader = reader
         self.emit = emit
+        self.budget = budget
+        self._clock = clock
         self._new_game()
 
     @property
@@ -582,7 +658,7 @@ class Scanner:
 
     def state(self) -> dict[str, Any]:
         """看过前面的画面才记着的东西。换一个 Scanner 用 recall() 放回去，接着认的就和没停过一样。"""
-        return {"scanner": {k: v for k, v in vars(self).items() if k not in ("reader", "emit")},
+        return {"scanner": {k: v for k, v in vars(self).items() if k not in ("reader", "emit", "budget", "_clock")},
                 "page": {k: getattr(self.reader, k) for k in PAGE_STATE}}
 
     def recall(self, state: Mapping[str, Any]) -> None:
@@ -601,6 +677,9 @@ class Scanner:
         self._unknown = 0
         self._busy_until = -1.0
         self._calm = 0
+        self._row: float | None = None    # 正在看别人的话，他那一行有多高
+        self._people: list[dict[str, Any]] = []       # 看过的人：头像和名字的样子、上次是第几回合在哪一行看的、有哪些羁绊
+        self._panel: dict[str, Any] | None = None     # 羁绊栏上次写的是什么，不管是谁的
 
     def _put(self, t: float, kind: str, value: Any) -> bool:
         if kind in self._last and self._last[kind] == value:
@@ -631,7 +710,7 @@ class Scanner:
         return True
 
     def feed(self, frame: Frame) -> float:
-        t, reader = frame.t, self.reader
+        t, reader, began = frame.t, self.reader, self._clock()
         if self._is_due("stage", t):
             stage, before = reader.stage(frame), self._last.get("stage", "")
             if stage:
@@ -647,6 +726,7 @@ class Scanner:
             self._put(t, "bar", False)
             return self._away(frame)
         self._put(t, "bar", True)
+        self._row = None
         if self._last.get("choice"):
             self._put(t, "choice", None)
         self._read_shop(frame)
@@ -654,44 +734,94 @@ class Scanner:
             gold = reader.gold(frame)
             if gold is not None:
                 self._put(t, "gold", gold)
-        if self._is_due("level", t):
-            level, xp = reader.level(frame), reader.xp(frame)
-            if level:
-                self._put(t, "level", level)
-            if xp:
-                self._put(t, "xp", list(xp))
-        if self._is_due("units", t):
-            units = reader.unit_count(frame, self._last.get("level"))
-            if units:
-                self._put(t, "units", list(units))
-        if self._is_due("traits", t) and self._text_changed("traits", frame, TRAITS):
-            traits = reader.traits(frame)
-            changed = bool(traits) and self._put(t, "traits", traits)
-            self._calm = 0 if changed else min(self._calm + 1, CALM_TRAITS)
-            self._due["traits"] = t + EVERY["traits"] * max(1, self._calm)
-        self._items(frame)
-        if reader.augments and self._is_due("augments", t):
-            augments = reader.augments.read(reader.hud, frame)
-            if augments:
-                self._put(t, "augments", [list(ids) for ids in augments])
-        if self._is_due("health", t):
-            self._health(frame)
+        rest = {"level": self._level, "units": self._units, "traits": self._traits, "items": self._items, "augments": self._augments, "health": self._health}
+        order = list(rest) if self.budget == math.inf else sorted(rest, key=lambda kind: self._due.get(kind, -1.0))
+        for kind in order:
+            if self._is_due(kind, t):
+                rest[kind](frame)
+                if self._clock() - began >= self.budget:
+                    break
         return FAST if t < self._busy_until else NORMAL
+
+    def _level(self, frame: Frame) -> None:
+        level, xp = self.reader.level(frame), self.reader.xp(frame)
+        if level:
+            self._put(frame.t, "level", level)
+        if xp:
+            self._put(frame.t, "xp", list(xp))
+
+    def _units(self, frame: Frame) -> None:
+        units = self.reader.unit_count(frame, self._last.get("level"))
+        if units:
+            self._put(frame.t, "units", list(units))
+
+    def _traits(self, frame: Frame) -> None:
+        if not self._text_changed("traits", frame, TRAITS.moved(self.reader.hud.traits_dx(frame))):
+            return
+        traits = self.reader.traits(frame)
+        self._panel = traits or self._panel
+        changed = bool(traits) and self._put(frame.t, "traits", traits)
+        self._calm = 0 if changed else min(self._calm + 1, CALM_TRAITS)
+        self._due["traits"] = frame.t + EVERY["traits"] * max(1, self._calm)
+
+    def _augments(self, frame: Frame) -> None:
+        augments = self.reader.augments.read(self.reader.hud, frame) if self.reader.augments else ()
+        if augments:
+            self._put(frame.t, "augments", [list(ids) for ids in augments])
 
     def _away(self, frame: Frame) -> float:
         """底部那一条看不见：在选东西、看别人的棋盘，或者打完了。"""
         self._result(frame)
         if not self._over:
+            self._foe(frame)
             self._choice(frame)
-        return AWAY
+        return AWAY if self._row is None else NORMAL       # 连着点开几个人看时，一家只停半秒多
 
     def away_again(self, before: Mapping[str, Any]) -> Callable[[Frame], float]:
-        """重看底部那一条看不见的一段（见 look_away_again）。before 是这一段开始时每样东西是什么。"""
-        self._last = dict(before)
+        """重看底部那一条看不见的一段（见 look_away_again）。before 是这一段开始时每样东西是什么。看过的人接着记。"""
+        people = self._people
+        self._new_game()
+        self._last, self._people, self._panel = dict(before), people, before.get("traits")
         return self._away
 
+    def _foe(self, frame: Frame) -> None:
+        """点开了别人的棋盘：左边的羁绊栏是他的。"""
+        row = self.reader.looking_at(frame)
+        if row is None or self._row is None or abs(row - self._row) > SAME_ROW:
+            self._row = row                       # 不看了，或者刚点开、换了一个人：他那一行还在往左挪，羁绊栏也可能还没换，下一眼再认
+            self._last.pop("foe", None)
+            self._ink.pop("foe", None)
+            return
+        if not self._text_changed("foe", frame, TRAITS.moved(self.reader.hud.traits_dx(frame))):
+            return
+        traits = self.reader.traits(frame)
+        if not traits:
+            return
+        if "foe" not in self._last and traits == self._panel:       # 三角换过去了，羁绊栏还是刚才那个人的：等下一眼
+            self._ink.pop("foe", None)
+            return
+        self._panel = traits
+        self._put(frame.t, "foe", {"who": self._who(frame, row, traits), **traits})
+
+    def _who(self, frame: Frame, row: float, traits: Mapping[str, Any]) -> int:
+        """这一局里第几个看到的人。小小英雄撞了的两个人头像一样：这回合在别的行看到过，羁绊不像、名字也对不上的，不是他。"""
+        face, name = self.reader.face(frame, row), self.reader.name_shape(frame, row)
+        stage, mine = self._last.get("stage"), {trait for trait, *_ in traits["rows"]}
+        who, best = len(self._people), 0.0
+        for k, p in enumerate(self._people):
+            like = float((p["face"] == face).mean(axis=(1, 2, 3)).max())
+            alike = len(mine & set(p["traits"])) / max(1, len(mine | set(p["traits"])))
+            named = same_name(p["name"], name)
+            could = p["stage"] != stage or abs(p["row"] - row) <= SAME_ROW or alike >= SAME_PANEL
+            score = like + alike / 2 + named
+            if (like >= SAME_FACE and could or named and like >= NAMED_FACE) and score > best:
+                who, best = k, score
+        first = self._people[who] if who < len(self._people) else {"face": face[0], "name": name}
+        self._people[who:who + 1] = [{"face": first["face"], "name": first["name"] or name, "stage": stage, "row": row, "traits": sorted(mine)}]
+        return who
+
     def _items(self, frame: Frame) -> None:
-        if self.reader.items and self._is_due("items", frame.t):
+        if self.reader.items:
             self._put(frame.t, "items", list(self.reader.items.read(self.reader.hud, frame)))
 
     def _team(self, frame: Frame) -> None:
@@ -736,7 +866,7 @@ class Scanner:
         choice = self.reader.choice(frame, kind)
         if choice:
             self._put(frame.t, "choice", {"kind": choice.kind, "cards": list(choice.cards)})
-        if kind == "item":
+        if kind == "item" and self._is_due("items", frame.t):
             self._items(frame)                # 面板只盖住商店。先记下来，关上以后才看得出多了哪件
 
     def _read_shop(self, frame: Frame) -> None:
@@ -817,12 +947,14 @@ def look_away_again(readings: Sequence[Reading], reader: HudReader, end: float,
     """选了什么、第几名这些的认法改过：只重看底部那一条看不见的那几段，别的读数不动。frames(从, 到) 给出那一段的画面。"""
     gaps = hidden(readings, end)
     out = [r for r in readings if r.kind != "choice" and not (r.kind in AWAY_KINDS and any(t0 <= r.t < t1 for t0, t1 in gaps))]
+    seen: list[Reading] = []
+    scanner = Scanner(reader, seen.append)
     for t0, t1 in gaps:
-        found: list[Reading] = []
-        before = {**{r.kind: r.value for r in readings if r.kind in AWAY_KINDS and r.t < t0}, "choice": None}
+        before = {**{r.kind: r.value for r in readings if r.kind in (*AWAY_KINDS, "stage", "traits") and r.t < t0}, "choice": None}
         before.pop("result", None)                # 这一局还没打完：以前有的是上一局的
-        _watch(frames(t0, t1), Scanner(reader, found.append).away_again(before))
-        found = [r for r in found if r.t < t1]
+        seen.clear()
+        _watch(frames(t0, t1), scanner.away_again(before))
+        found = [r for r in seen if r.t < t1]
         out += found
         now = {**before, **{r.kind: r.value for r in found}}
         if now["choice"]:

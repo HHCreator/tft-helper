@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from PIL import Image, ImageDraw
 
@@ -13,7 +15,7 @@ from tft_helper.vision.ocr import OcrUnavailable, create_engine
 from tft_helper.vision.screen import CLIENT_LEAGUE, GameWindow, Rect
 from tft_helper.vision.watcher import NOTE_BACKGROUND, NOTE_BLANK, NOTE_NO_WINDOW, RELEASE_S
 from tft_helper.vod.store import load_readings
-from vod_fake import FakeVideo, Script, font, item, table, unit, units, zh  # noqa: F401
+from vod_fake import FakeVideo, Script, font, item, table, trait_panel, unit, units, zh  # noqa: F401
 
 
 @pytest.fixture(scope="module")
@@ -33,10 +35,12 @@ def engine():
 
 @pytest.fixture(scope="module")
 def video(planner, table):  # noqa: F811
-    """大半分钟的假对局：买牌、三选一、升级、换阵、合装备，最后血量掉了。"""
-    g = Script(painter(planner).snap, table, stage="2-1", level=4, xp=(2, 6), gold=10, health=(100, 1), shop=units("Sett Nasus Varus Kennen Elise"))
-    g.board("Olaf Taric", 4).buy(1).board("Olaf Taric Nasus", 6, items=(item("BFSword"), item("ChainVest"))).wait(3, away="other")
-    g.board("Olaf Taric Nasus", 9, away="", stage="2-2", gold=20, shop=units("Illaoi Lucian KSante Ziggs Sett"), health=(92, 3))
+    """大半分钟的假对局：买牌、点开一个人看看、三选一、升级、换阵、合装备，最后血量掉了。"""
+    snap = painter(planner).snap
+    g = Script(snap, table, stage="2-1", level=4, xp=(2, 6), gold=10, health=(100, 1), shop=units("Sett Nasus Varus Kennen Elise"))
+    g.board("Olaf Taric", 4).buy(1).board("Olaf Taric Nasus", 6, items=(item("BFSword"), item("ChainVest")))
+    g.wait(3, away="other", who=4, theirs=trait_panel(units("Draven Braum Olaf Illaoi"), snap, table))
+    g.board("Olaf Taric Nasus", 9, away="", who=0, stage="2-2", gold=20, shop=units("Illaoi Lucian KSante Ziggs Sett"), health=(92, 3))
     g.wait(3, away="choice", cards=("DA_BeltSmith1", "DA_EpicRolldown", "DA_ClearMind"), stage="2-3", level=6, xp=(4, 20), gold=30)
     g.board("Olaf Taric Nasus", 3, away="", augments=("DA_ClearMind",), shop=units("Thresh Mel Jhin Sett Olaf")).buy(0).buy(1).buy(2)
     g.board("Nasus Thresh Mel Jhin", 9, items=())
@@ -70,12 +74,28 @@ def test_it_reads_the_game_from_the_screen(watched, planner):
     assert last.lost == () and last.planner is planner
 
 
+def test_it_notes_whose_board_was_looked_at(watched):
+    """点开一个人看了三秒：他场上是谁记住了，选路时算同行。"""
+    _, seen, _ = watched
+    view = seen[-1][1].view
+    (foe,), (guess,) = view.now.foes, view.rivals.guesses
+    assert (foe.who, foe.stage) == (0, "2-1") and {u for u, p in guess.on.items() if p > .5} == set(units("Draven Braum Olaf Illaoi"))
+    assert view.now.hand.rivals["DA_Draven19"] > 1
+
+
 def test_it_answers_within_two_seconds(watched, video):
     """局面变了，两秒里页面上就要看得到；没变的时候几秒才算一次。"""
     watcher, seen, _ = watched
     changed = next(start for start, screen in video.steps if screen.stage == "2-3" and screen.shop[0] == "" and screen.shop[2] == "")
     assert min(t for t, v in seen if v.view.now and unit("Jhin") in (v.view.now.hand.copies or {})) - changed < 2.0
     assert watcher.looks < video.duration                                                   # 最快一秒一次
+
+
+def test_a_new_board_shows_once_it_settles(watched, video):
+    """场上换了人，三秒没再动，页面上马上就是新的：看到的那一眼最多晚一秒，看够了不用再等下一次。"""
+    _, seen, _ = watched
+    changed = next(start for start, screen in video.steps if screen.panel == video.steps[-1][1].panel)
+    assert 3.0 <= min(t for t, v in seen if v.view.now and set(v.view.now.board) == set(units("Nasus Thresh Mel Jhin"))) - changed < 4.5
 
 
 def test_what_it_saw_is_kept_on_this_pc(watched, video):
@@ -86,6 +106,35 @@ def test_what_it_saw_is_kept_on_this_pc(watched, video):
     assert (meta["lang"], meta["bar"], meta["size"], meta["set"]) == ("en", pytest.approx(67, abs=1), [1920, 1080], "TFTSet19") and readings[0].t == 0.0
     assert [r.value for r in readings if r.kind == "stage"] == ["2-1", "2-2", "2-3"] and meta["end"] == readings[-1].t
     assert '"stage": "2-2"' in path.with_name(path.name.replace(".readings.jsonl", ".json")).read_text("utf-8")
+
+
+def test_slow_looks_are_written_down(planner, engine, video, tmp_path):
+    """哪一眼看慢了、慢在哪一步、晚了多久，什么时候切出去了，都存着：漏了一张牌，过后查得出为什么。一认出是第几回合就先存一次。"""
+    desk = Desk(video)
+    watcher = desk.watcher(planner, engine, journal=Journal(tmp_path))
+    kept = lambda: json.loads(next(p for p in tmp_path.glob("*.json")).read_text("utf-8"))  # noqa: E731
+    desk.watch(watcher, 15)
+    first = kept()
+    assert first["slow"] == [] and [note for _, note in first["notes"]] == [W.NOTE_ICONS, W.NOTE_AIMING, W.NOTE_WATCHING]
+
+    grab = desk.grab
+
+    def slowly(rect):
+        desk.t += 1.5
+        return grab(rect)
+
+    desk.grab, began = slowly, desk.t
+    late = watcher.poll().next_poll + 2                                                     # 说好的时间过了两秒才看下一眼
+    desk.grab, desk.t = grab, desk.t + late
+    watcher.poll()
+    desk.window = GameWindow(GAME, False)
+    watcher.poll()
+    watcher.close()
+    after = kept()
+    stuck, overdue = after["slow"]
+    assert stuck["took"] == stuck["steps"]["截图"] == 1.5 and stuck["late"] == 0.0 and set(stuck["steps"]) == {"准备", "截图", "认", "算"}
+    assert overdue["late"] == 2.0 and overdue["took"] == 0.0 and overdue["t"] - stuck["t"] == pytest.approx(desk.t - began, abs=.02)
+    assert [note for _, note in after["notes"]] == [W.NOTE_ICONS, W.NOTE_AIMING, W.NOTE_WATCHING, NOTE_BACKGROUND]
 
 
 def test_our_own_window_is_not_read_as_the_game(planner, engine, video):

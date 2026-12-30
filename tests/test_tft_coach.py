@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime
@@ -18,9 +19,11 @@ from tft_helper.dev import tips as T
 from tft_helper.dev.coach import Coach, Seen, because
 from tft_helper.dev.follow import OPEN, follow, in_time, lines
 from tft_helper.dev.journal import Journal
+from tft_helper.dev.lineup import Stand
 from tft_helper.dev.routes import Hand, Planner
 from tft_helper.vod import asif
-from tft_helper.vod.game import build, position
+from tft_helper.vod.board import BoardGuess
+from tft_helper.vod.game import Round, build, position
 from tft_helper.vod.now import Now, now, this_game
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.stock import stocks
@@ -68,6 +71,80 @@ def test_a_misread_health_does_not_end_the_game_being_played(zh, table):  # noqa
     assert now(log(55, result={"place": 5}).rows, zh, table, 55.5).over
 
 
+def test_health_does_not_drop_at_a_glance(zh, table):  # noqa: F811
+    """名单滑动的时候，自己的血常常认成 1，过几秒又对了：输一次掉不了那么多的，要看很久才信，掉到 1 的一直不信；掉得不多的，多看几秒就算。"""
+    log = Log(zh, table)(0, stage="3-2", bar=True, level=6, health=[80, 2])(20, health=[1, 8])(32, health=[80, 2])(40, stage="3-3")
+    log(41, health=[71, 3])(45, health=[71, 4])(60, health=[1, 8])(130, health=[40, 6])(240, stage="3-5")
+    health = lambda t: now(log.rows, zh, table, t).health  # noqa: E731
+    assert [health(t) for t in (21, 31, 33, 41, 43, 44)] == [80, 80, 80, 80, 80, 71]
+    assert [health(t) for t in (61, 90, 129, 131, 185, 191)] == [71, 71, 71, 71, 71, 40]
+    back = Log(zh, table)(0, stage="3-2", bar=True, level=6, health=[80, 2])(40, stage="3-3")(105, health=[1, 8])(107, health=[80, 2])
+    assert [now(back.rows, zh, table, t).health for t in (106, 107.5, 109)] == [80] * 3                          # 刚变回来，1 停得更久，也不算
+    low = Log(zh, table)(0, stage="5-2", bar=True, level=8, health=[14, 5])(20, health=[1, 6])
+    assert [now(low.rows, zh, table, t).health for t in (30, 36)] == [14, 1]
+
+
+def test_health_lost_in_this_fight_counts_at_once(zh, table):  # noqa: F811
+    """这回合刚打完掉的血，不用等到下一回合：升级、搜牌照现在的血说。那回合记的还是开打以前的，连胜照它算。"""
+    log = Log(zh, table)(0, stage="5-1", bar=True, level=8, health=[29, 3])(40, stage="5-2")(75, health=[18, 5])
+    before, after = now(log.rows, zh, table, 74), now(log.rows, zh, table, 79)
+    assert before.health == 29 and after.health == 18 and after.rounds[-1].health == 29 and after.streak == before.streak
+
+
+def test_a_digit_missed_is_not_money_spent(zh, table):  # noqa: F811
+    """金币忽然少了很多，多半是少认了一位，下一眼就对了：先照原来的算。一两块地花、升级花的马上算，真少了的过一会儿也算。"""
+    log = Log(zh, table)(0, bar=True, stage="4-1", level=7, xp=[8, 60], gold=55)(10, gold=5)(10.5, gold=55)(20, gold=53)(30, gold=5)
+    log(40, gold=60)(50, gold=12)(50.2, xp=[56, 60])
+    gold = lambda t: now(log.rows, zh, table, t).gold  # noqa: E731
+    assert [gold(t) for t in (9, 10.2, 11, 20.1)] == [55, 55, 55, 53]
+    assert [gold(t) for t in (31, 31.5, 41, 50.5)] == [53, 5, 60, 12] and now(log.rows, zh, table, 31).soon == 31.5
+
+
+def test_a_streak_is_not_broken_by_a_misread(zh, table):  # noqa: F811
+    """血认错了几秒，不能当成刚输了一次：连胜还在。"""
+    log = Log(zh, table)(0, stage="2-1", bar=True, level=4, health=[100, 1])(40, stage="2-2")(80, stage="2-3")(118, health=[1, 8])(120, stage="2-5")
+    assert now(log.rows, zh, table, 123).streak == 3
+
+
+def test_units_being_moved_around_are_not_a_new_board(zh, table):  # noqa: F811
+    """正在把人拿上拿下的那几秒，场上还算原来那些；摆好了、几秒没再动，才算换了。羁绊栏和人数差一眼变，不会各算各的。"""
+    log = Log(zh, table)(0, bar=True, stage="3-1", level=5).board(3, "Draven Braum Olaf Illaoi Taric")
+    log.board(20, "Draven Braum Olaf").board(22, "Draven Braum Olaf Illaoi Taric")                      # 拿下来又放回去
+    log.board(40, "Draven Braum Olaf Illaoi").board(41.5, "Draven Braum Olaf Illaoi Ashe")              # 换了一个
+    board = lambda t: set(now(log.rows, zh, table, t).board)  # noqa: E731
+    before, after = set(units("Draven Braum Olaf Illaoi Taric")), set(units("Draven Braum Olaf Illaoi Ashe"))
+    assert board(10) == board(21) == board(24) == board(40.5) == board(43) == before and board(45) == after
+
+
+def test_a_card_just_bought_is_on_the_bench(zh, table):  # noqa: F811
+    """羁绊完全一样的两个人，只能靠买牌的时间猜。羁绊栏变过以后才买的，还没上场：场上不会跟着变。"""
+    alike = Log(zh, table)(0, bar=True, stage="3-1", level=4, gold=30).shop(1, "Nasus Olaf Taric Sett Zac", 30).board(6, "Olaf Nasus Sett Kennen")
+    before = now(alike.rows, zh, table, 15).board
+    alike.shop(16, "Nasus Olaf Taric Sett -", 29)
+    seen = now(alike.rows, zh, table, 20)
+    assert seen.board == before and unit("Zac") not in seen.board and seen.hand.copies[unit("Zac")] == 1
+
+
+def test_a_shop_that_flies_by_is_not_on_the_shelf(zh, table):  # noqa: F811
+    """搜牌时一批只看一两秒：摆了三秒的才算。买走一张、有一眼没认出来，别的不用重新等。"""
+    log = Log(zh, table)(0, bar=True, stage="3-1", level=5).shop(1, "Nasus Olaf Taric Sett Zac", 30).shop(10, "Ashe Olaf Jhin Mel Sett", 28)
+    log.shop(11, "Ashe ? - Mel Sett", 24).shop(13.5, "Thresh Nasus Galio KSante Sett", 22)
+    shelf = lambda t: now(log.rows, zh, table, t).shelf  # noqa: E731
+    assert shelf(9) == units("Nasus Olaf Taric Sett Zac") and shelf(12) == units("Olaf")
+    assert shelf(13.2) == units("Ashe Olaf Mel Sett") and shelf(14) == units("Sett") and shelf(17) == units("Thresh Nasus Galio KSante Sett")
+
+
+def test_it_knows_when_to_look_again(zh, table):  # noqa: F811
+    """还没看够的，说得出到第几秒就看够了：那时再算一次就行，不用一直算，也不会晚几秒才跟上。"""
+    log = Log(zh, table)(0, bar=True, stage="3-1", level=5, health=[80, 2]).board(3, "Draven Braum Olaf Illaoi Taric")
+    soon = lambda t: now(log.rows, zh, table, t).soon  # noqa: E731
+    assert soon(10) == math.inf
+    log.board(20, "Draven Braum Olaf Illaoi")(21, health=[71, 3])
+    assert soon(20.5) == 23 and soon(22) == 23 and soon(23) == 23.5 and soon(23.5) == math.inf          # 场上 3 秒，血量 2.5 秒
+    log.shop(30, "Ashe Olaf - - -", 20)(31.5, items=["", "?DA_ChainVest"])(40, health=[40, 8])
+    assert soon(30.5) == 33 and soon(33) == 33.5 and soon(34) == math.inf and soon(41) == 100
+
+
 def test_the_winner_is_seen_by_the_shop_being_gone(zh, table):  # noqa: F811
     """前两名打完常常没有“第几名”的大字：看着画面的人说自己的购买框很久没出现了，才算打完。"""
     log = Log(zh, table)(0, stage="6-2", bar=True, level=9, health=[40, 1]).shop(1, "Olaf Taric - - -", 10)(40, bar=False)
@@ -86,9 +163,23 @@ def test_watching_from_the_middle_we_cannot_tell_what_is_locked(zh, table):  # n
 
 
 def test_an_unsure_icon_counts_only_when_it_stays(zh, table):  # noqa: F811
-    log = Log(zh, table)(0, bar=True, stage="2-1", level=4).board(3, "Olaf Taric")(20, items=[*bench("BFSword"), f"?{item('ChainVest')}"])
+    """被压着、没把握的那件：连着看到两秒，其中有一眼看得清楚，才算。"""
+    sword, vest = bench("BFSword ChainVest")
+    log = Log(zh, table)(0, bar=True, stage="2-1", level=4).board(3, "Olaf Taric")(20, items=[sword, f"?{vest}"])(24, items=[sword, vest])
+    log(24.5, items=[sword, f"?{vest}"])
     parts = lambda t: dict(now(log.rows, zh, table, t).hand.parts)  # noqa: E731
-    assert parts(20.5) == {item("BFSword"): 1} and parts(23.0) == {item("BFSword"): 1, item("ChainVest"): 1}
+    assert parts(20.5) == parts(23.0) == {sword: 1} and parts(24.2) == parts(30.0) == {sword: 1, vest: 1}
+
+
+def test_an_empty_slot_that_looks_like_an_item_all_the_time(zh, table):  # noqa: F811
+    """真的对局里，空格子一连几分钟都像巨人腰带、像一件神器，只是一直没把握：不能叫人拿它们去合。"""
+    gloves, vest = bench("SparringGloves ChainVest")
+    ghosts = [f"?{item('GiantsBelt')}", "", "", "?DA_Deathblade"]
+    log = Log(zh, table)(0, bar=True, stage="2-1", level=4, items=[gloves, vest]).board(3, "Olaf Taric")(37, items=[gloves, vest, *ghosts])
+    log(60, items=[gloves, *ghosts])(90, items=[gloves, vest, *ghosts])(150, items=[gloves, vest])
+    for t in (50, 80, 120, 160):
+        seen = now(log.rows, zh, table, t)
+        assert set(seen.bench) <= {gloves, vest} and set(seen.hand.parts) <= {gloves, vest} and not seen.hand.built
 
 
 def test_parts_on_champions_are_not_on_the_bench(zh, table):  # noqa: F811
@@ -103,7 +194,8 @@ def test_parts_on_champions_are_not_on_the_bench(zh, table):  # noqa: F811
 def test_parts_just_used_are_not_on_the_bench(zh, table):  # noqa: F811
     """开着四选一的面板时，没把握的那格看不够久，整个装备栏要等面板关了才重新算数；刚用掉的不能等到那时候才去掉。"""
     unsure, start = f"?{item('ChainVest')}", Log(zh, table)(0, bar=True, stage="3-1", level=5).board(3, "Olaf Taric")
-    log = start(5, items=[unsure, *bench("BFSword SparringGloves")])(20, bar=False, choice={"kind": "item", "cards": ["DA_InfinityEdge"]})
+    log = start(5, items=bench("ChainVest BFSword SparringGloves"))(6, items=[unsure, *bench("BFSword SparringGloves")])
+    log(20, bar=False, choice={"kind": "item", "cards": ["DA_InfinityEdge"]})
     log(21, items=["", *bench("BFSword SparringGloves")])(22, items=[unsure, *bench("BFSword SparringGloves")])(24, items=[unsure, *bench("SparringGloves")])
     seen = lambda t: Counter(now(log.rows, zh, table, t).bench)  # noqa: E731
     assert seen(23) == Counter(bench("ChainVest BFSword SparringGloves")) and seen(25) == Counter(bench("ChainVest SparringGloves"))
@@ -120,6 +212,13 @@ def test_only_the_game_being_played(zh, table):  # noqa: F811
 # ---- 首选 ----------------------------------------------------------------------
 
 
+def test_a_round_number_is_not_believed_at_once(zh, table):  # noqa: F811
+    """回合号一下子跳回好几回合：要看够几秒才算又开了一局。那几秒里还是原来那一局，不能出错。"""
+    log = Log(zh, table)(0, bar=True, stage="3-6", level=6).shop(1, "Nasus Olaf Taric Sett", 10)(30, stage="5-1").shop(31, "Olaf Taric Sett Nasus", 20)
+    log(60, stage="2-1").shop(61, "Sett Nasus Olaf Taric", 4)
+    assert [now(log.rows, zh, table, t).stage for t in (59, 60.5, 63, 65.5, 67)] == ["5-1", "5-1", "5-1", "5-1", "2-1"]
+
+
 def look(planner, log: Log, *times: float, **how):  # noqa: F811
     """一条条喂，每到一个时刻看一眼。"""
     coach, rows, out = Coach(planner, **how), sorted(log.rows, key=lambda r: r.t), []
@@ -132,7 +231,8 @@ def look(planner, log: Log, *times: float, **how):  # noqa: F811
 
 def seen(planner, hand: Hand) -> Seen:  # noqa: F811
     """手里是这些时看到的局面。"""
-    rnd = SimpleNamespace(t0=0.0, board=SimpleNamespace(units=tuple(sorted(hand.on))), health=100, level=6)
+    on = tuple(sorted(hand.on))
+    rnd = Round("{}-{}".format(*hand.now), 0.0, 60.0, board=BoardGuess(on, dict.fromkeys(on, 1.0)) if on else None, health=100, level=6)
     return Seen(Now("{}-{}".format(*hand.now), 0.0, hand, None, (rnd,), (), {}), tuple(lines(planner, hand)))
 
 
@@ -268,6 +368,37 @@ def test_a_new_game_starts_from_scratch(planner, turning, zh, table):  # noqa: F
     assert second.since == "2-1"
 
 
+@pytest.fixture
+def rolling(zh, table):  # noqa: F811
+    """走德莱文，4-3 到了 7 级。rolling(血, *(几点, 几块))：那几眼的金币。"""
+    def make(health: int, *gold: tuple[float, int]) -> Log:
+        log = Log(zh, table)(0, bar=True, stage="4-1", level=7, xp=[8, 60], health=[health, 6]).shop(1, "Draven Draven Draven Braum Olaf", 60)
+        log.shop(2, "- Draven Draven Braum Olaf", 57).shop(3, "- - Draven Braum Olaf", 54).shop(4, "- - - Braum Olaf", 51)
+        log.board(6, "Draven Braum Olaf Illaoi Kaisa Vayne Samira")(40, stage="4-3")
+        for t, coins in gold:
+            log(t, gold=coins)
+        return log
+
+    return make
+
+
+def test_a_round_is_not_full_of_second_thoughts(planner, rolling):  # noqa: F811
+    """该全搜的时候，钱在两块上下跳、卖一张牌，还是搜；血认错一眼，不会忽然叫人全搜。"""
+    says = lambda log, *times: [v.spend.rolling for v in look(planner, log, 20, *times)[1:]]  # noqa: E731
+    dying = rolling(12, (42, 9), (50, 3), (52, 1), (54, 2), (56, 0), (58, 1), (60, 3), (62, 1))
+    assert says(dying, 46, 51, 53, 55, 57, 59, 61, 63) == [True] * 8
+    healthy = rolling(90, (42, 45))(50, health=[1, 8])(57, health=[90, 6])(60, health=[1, 8])(63, health=[90, 6])
+    assert says(healthy, 46, 51, 54, 56, 58, 61, 64) == [False] * 7
+    healthy = rolling(90, (42, 64), (50, 58), (54, 50), (56, 52), (58, 51), (60, 54), (64, 61))
+    assert says(healthy, 46, 51, 55, 57, 59, 61, 65) == [True, True, False, False, False, False, True]
+
+
+def test_what_is_said_before_the_pay_does_not_hold(planner, rolling):  # noqa: F811
+    """回合刚开始还没发工资：照旧的钱说的不算数，发了钱照新的说。"""
+    first, paid, after = (v.spend for v in look(planner, rolling(90, (39, 48), (42.2, 54)), 20, 41, 43, 50)[1:])
+    assert not first.rolling and paid.rolling and after.rolling and paid.roll == 4
+
+
 def test_data_renewed_while_playing(planner, details, turning):  # noqa: F811
     coach = Coach(planner)
     for r in turning.rows:
@@ -313,7 +444,7 @@ def scene(planner, stage: str, *, on="", copies=None, parts="", built=(), sealed
     board = units(on)
     hand = Hand(Counter(built), Counter(bench(parts)), {u: 1 for u in board} | {unit(k): v for k, v in (copies or {}).items()}, {},
                 tuple(map(int, stage.split("-"))), frozenset(sealed), frozenset(board))
-    rnd = SimpleNamespace(board=SimpleNamespace(units=board), health=health, level=level)
+    rnd = SimpleNamespace(board=SimpleNamespace(units=board, emblems=()), health=health, level=level, stars={})
     seen = Now(stage, 0.0, hand, None, (rnd,), (), {"shop": list(units(shop)), "level": level, **last}, streak, tuple(bench(parts)), opened=tuple(opened))
     found = follow(planner, hand).routes
     if routes:
@@ -331,6 +462,21 @@ def test_dear_cards_in_the_shop_are_called_out(planner):  # noqa: F811
     assert said(T.buying, scene(planner, "3-5", on="Nasus", copies={"Thresh": 3, "Jhin": 2}, shop="Thresh Jhin", gold=30, routes=[THRESH])) == [
         "烬（4 费）：首选用得上，手里 2 张"]                                                                # 锤石两星了
     assert said(T.buying, scene(planner, "3-5", on="Nasus", shop="Jhin", gold=30, routes=[DRAVEN, THRESH])) == ["烬（4 费）：锤石那条用得上"]
+
+
+def test_a_star_within_reach_is_called_out(planner):  # noqa: F811
+    """场上的人再来一两张就升星的，几条路都用不上也说；钱不够凑齐、不在场上、要换下去的、打的时候看到已经 2 星的不说。"""
+    def shop(names: str, gold: int = 30, on: str = "Ziggs Nasus", carry: str = "Ziggs", seen: int = 1, **have) -> list[str]:
+        s = scene(planner, "3-2", on=on, copies=have or {"Ziggs": 2}, shop=names, gold=gold, routes=[THRESH])
+        s.now.rounds[-1].stars[unit("Ziggs")] = seen
+        return said(T.buying, replace(s, stand=Stand(unit(carry), unit("KSante"), units(on))))
+
+    assert shop("Ziggs Olaf") == ["吉格斯（1 费）：场上的临时主 C，买了就 2 星"]
+    assert shop("Ziggs Ziggs", Ziggs=1) == ["吉格斯（1 费）：场上的临时主 C，买 2 张就 2 星"] and shop("Ziggs Ziggs", gold=1, Ziggs=1) == []
+    assert shop("Ziggs", Ziggs=1) == shop("Ziggs", Ziggs=3) == shop("Ziggs", on="Nasus", carry="Nasus") == shop("Ziggs", seen=2) == []
+    assert shop("Ziggs", carry="Nasus") == ["吉格斯（1 费）：场上有他，买了就 2 星"]
+    assert shop("Jhin", on="Jhin Nasus", carry="Jhin", Jhin=2) == ["烬（4 费）：首选用得上，手里 2 张，买了就 2 星"]
+    assert shop("Jhin", gold=3, on="Jhin Nasus", carry="Jhin", Jhin=2) == ["烬（4 费）：首选用得上，手里 2 张，还差 1 块"]
 
 
 def test_the_wish_list_comes_right_before_and_during_the_carousel(planner):  # noqa: F811
@@ -389,17 +535,6 @@ def test_when_to_craft(planner):  # noqa: F811
     assert said(T.crafting, replace(worn, now=replace(worn.now, bench=tuple(bench("BFSword"))))) == []      # 拳套带在英雄身上了
 
 
-def test_saving_or_rolling_at_four_two(planner):  # noqa: F811
-    s = lambda **more: scene(planner, "4-2", on="Nasus KSante Galio", routes=[THRESH], **more)  # noqa: E731
-    assert said(T.saving, s(health=80, gold=50, level=7)) == ["血量 80，够稳：默认攒钱升 9 级，不急着把钱搜光"]
-    (at_eight,) = said(T.saving, s(health=40, gold=50, level=8, xp=[0, 68]))
-    assert at_eight.startswith("血量 40，偏低：8 级把剩下的 50 块都搜掉，") and at_eight.endswith("%")
-    (at_seven,) = said(T.saving, s(health=40, gold=50, level=7, xp=[20, 48]))
-    assert "花 28 块升 8 级，再把剩下的 22 块都搜掉" in at_seven
-    assert "7 级把剩下的 10 块都搜掉" in said(T.saving, s(health=40, gold=10, level=7, xp=[20, 48]))[0]          # 升不起
-    assert said(T.saving, s(health=None)) == [] and said(T.saving, scene(planner, "3-6", on="Nasus", health=40, routes=[THRESH])) == []
-
-
 def test_cards_that_fit_several_routes_are_kept(planner):  # noqa: F811
     s = scene(planner, "2-5", on="Olaf Nasus", routes=[DRAVEN, ASHE])
     both = {u for u in units("Olaf Nasus") if all(u in planner.snap.comp(i).units for i in (DRAVEN, ASHE))}
@@ -449,6 +584,25 @@ def test_what_was_said_is_written_down(planner, zh, table, tmp_path):  # noqa: F
     assert all(1 <= len(x["routes"]) <= 3 and x["why"] for x in note["said"])
     saved, meta = load_readings(tmp_path / "对局 2026-12-29 20-15.readings.jsonl")
     assert [(r.kind, r.value) for r in saved] == [(r.kind, r.value) for r in rows] and saved[0].t == 0.0 and meta["end"] == saved[-1].t
+
+
+def test_every_round_and_every_choice_is_written_down(planner, zh, table, tmp_path):  # noqa: F811
+    """每回合说了怎么打记一次；三选一时每张怎么说、选了哪张也记。"""
+    log = Log(zh, table)(0, bar=True, stage="2-1", level=4, health=[100, 1]).shop(1, "Nasus KSante Jhin Ashe Olaf", 20).board(3, "Nasus KSante Galio")
+    log(10, bar=False, choice={"kind": "augment", "cards": ["DA_ClearMind", "DA_RollingForDays", "DA_CalculatedLoss"]})
+    log(20, choice={"kind": "augment", "cards": ["DA_ClearMind", "DA_Cloning", "DA_CalculatedLoss"]})(28, choice=None)(29, bar=True)(30, augments=["DA_ClearMind"])
+    log(60, stage="2-2", gold=24).board(64, "Nasus KSante Galio")(70, bar=False, choice={"kind": "item", "cards": [EDGE, "DA_RedBuff"]})
+    log(78, choice=None)(79, bar=True)(80, items=[EDGE])(100, stage="2-3", gold=28)
+    journal = Journal(tmp_path, today=lambda: datetime(2026, 12, 29, 20, 15))
+    write(journal, planner, log.rows, 130)
+    journal.save()
+    rounds = json.loads((tmp_path / "对局 2026-12-29 20-15.json").read_text("utf-8"))["rounds"]
+    assert list(rounds) == ["2-1", "2-2", "2-3"] and all(any(p.startswith(("攒钱：", "搜牌：")) for p in r["plans"]) for r in rounds.values())
+    choice = rounds["2-1"]["choice"]["海克斯"]
+    assert list(choice["cards"]) == ["清晰头脑", "克隆", zh.name("DA_CalculatedLoss")] and choice["best"] in choice["cards"] and choice["picked"] == "清晰头脑"
+    assert (rounds["2-2"]["gold"], rounds["2-3"]["gold"]) == (24, 28)
+    forged = rounds["2-2"]["choice"]["装备"]
+    assert list(forged["cards"]) == ["无尽之刃", "红霸符"] and forged["best"] == forged["picked"] == "无尽之刃"
 
 
 def test_two_games_in_a_row_are_two_files(planner, zh, table, tmp_path):  # noqa: F811
@@ -503,14 +657,14 @@ def test_playing_a_recording_as_if_it_were_live(planner, zh, table):  # noqa: F8
     assert set(loose.spots) == {"3-2", "3-5", "4-2"} and loose.spots["4-2"][1] == 1
     assert strict.switches.total() <= loose.switches.total() and not loose.wrong and loose.spent and loose.tips
     text = "\n".join(asif.table([loose, strict], "两种分寸"))
-    assert text.startswith("== 两种分寸：2 局") and "合起来 前三" in text and "明显的错 0 处" in text
+    assert text.startswith("== 两种分寸：2 局") and "合起来 前三" in text and "明显的错 0 处" in text and "一局改口几次" in text
 
 
 def test_the_exam_counts_what_he_crafted_and_why_it_switched(planner, zh, table):  # noqa: F811
     """他在装备栏里合装备的那一刻，小窗写的是不是那件；首选换的时候局面里什么变了。"""
     log = Log(zh, table)(0, bar=True, stage="2-1", level=4, health=[100, 1]).board(3, "Draven Braum Olaf Illaoi")
     log(10, items=bench("BFSword SparringGloves"))(25, items=[EDGE])(26, items=[])                      # 合了无尽
-    log(40, stage="2-2")(45, items=bench("ChainVest GiantsBelt"))(60, items=[])                         # 合了一件，小窗没叫合
+    log(40, stage="2-2")(45, items=bench("ChainVest GiantsBelt"))(45.3, items=[])                       # 一掉下来就合了，小窗来不及叫
     log(80, stage="2-3").board(84, "Nasus KSante Galio Jhin").shop(85, "- - - - -", 10)
     log(120, stage="2-5").board(124, "Nasus KSante Galio Jhin")(160, stage="2-6")(200, stage="2-7")(240, stage="3-1")(300)
     game = build(log.rows, zh, table, 300)[0]
@@ -524,7 +678,21 @@ def test_the_exam_counts_what_he_crafted_and_why_it_switched(planner, zh, table)
     assert line.startswith("2-") and " 换 " in line and "（新的一回合）高 " in line
 
 
+def test_changing_its_mind_is_counted(planner):  # noqa: F811
+    """升不升级、搜不搜、场上换谁说得不一样了，就是改口；又说回刚才那句的、几秒里就说回去的另外数。"""
+    paper = asif._Paper(Coach(planner), {}, True)
+    says = lambda up, tank="": SimpleNamespace(spend=SimpleNamespace(up=up, rolling=False), stand=Stand("", tank, ()))  # noqa: E731
+    for t, view in ((0, says(False)), (10, says(True)), (13, says(False)), (20, says(False, "甲")), (40, says(True, "乙")), (60, says(False, "甲"))):
+        paper._listen(t, view)
+    assert paper.out.turns == {"升级": 4, "临时主 C 主坦": 3} and paper.out.returns == {"升级": 3, "临时主 C 主坦": 1} and +paper.out.quick == {"升级": 1}
+
+
 def test_updates_wait_for_things_to_settle(zh):  # noqa: F811
-    log = Log(zh)(1.0, gold=3)(1.2, level=4)(1.4, gold=5)(10.0, gold=6)
-    assert list(asif.moments(log.rows, 1.0)) == [1.5, 10.5]
+    """读数变了过一会儿才算；没有新的读数，有样东西看够了也算一次。"""
+    log = Log(zh)(1.0, gold=3)(1.2, level=4)(1.4, gold=5)(20.0, gold=6)
+    assert list(asif.moments(log.rows, 1.0)) == [1.5, 20.5]
     assert list(asif.moments(Log(zh)(1.0, gold=3)(1.6, gold=4)(1.9, gold=5).rows, 1.0)) == [1.5, 2.5]
+    looked = [0.0]                                                    # 4.2、23、23.5 秒各有一样看够了；离上一次不到一秒的等一等
+    for t in asif.moments(log.rows, 1.0, lambda: min((x for x in (4.2, 23.0, 23.5) if x > looked[-1]), default=math.inf)):
+        looked.append(t)
+    assert looked[1:] == [1.5, 4.2, 20.5, 23.0, 24.0]

@@ -1,11 +1,12 @@
 """看着一局打，随时说得出现在列哪三条路、首选哪条、为什么换、该提醒什么（开发者功能）。
 
-读数一条条喂进来（feed），要看的时候 look(t)：手里有什么照现在为止的读数算（vod/now.py），三条路照选路的算法排（follow.py），
-该提醒什么照 tips.py 的规矩。它们都不记得上一次的样子，这里只管“和上一次比”：
+读数一条条喂进来（feed），要看的时候 look(t)：手里有什么照现在为止的读数算（vod/now.py），别人在用谁照看过的棋盘算（rivals.py），
+三条路照选路的算法排（follow.py）；升不升级、搜不搜在 economy.py，场上怎么摆在 lineup.py，海克斯选哪张在 picks.py，别的提醒在 tips.py。
+升级、搜牌和场上换谁，一回合里照刚才说的，差一点不改口（economy.py、lineup.py 里写着差多少）。别的不记得上一次的样子，这里管“和上一次比”：
 
 - 首选不能喊来喊去：新的那条要比原来的高出 MARGIN 分才换，这一局每换过一次再多要 GROW 分；一回合最多换一次。
   刚拿到指路的纹章、原来那条已经来不及了的例外；
-- 只在新的一回合、来了四费五费、凑出两星、拿到指路的纹章时看要不要换。买了便宜牌、掉了散件、选完海克斯不看；
+- 只在新的一回合、来了四费五费、凑出两星、选完海克斯、拿到指路的纹章、看到有人在抢时看要不要换。买了便宜牌、掉了散件不看；
   场上换了谁，等这回合打完再看：搜牌的时候场上换来换去，还没定；
 - 已经列着的路，别的要高出 STAY 分才顶得掉；
 - 过了最晚的回合只列已经在走的。看到过一次在走就一直算，不会因为场上换了两个人又说来不及；
@@ -17,13 +18,17 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Collection, NamedTuple
 
 from tft_helper.data.models import Comp
-from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.follow import OPEN, Line, best, follow, going_on, held, in_time, lines, points, same_line, telling
+from tft_helper.dev.economy import Spend, spend
+from tft_helper.dev.follow import ARTIFACTS, LATE, OPEN, Line, best, follow, going_on, held, in_time, lean, lines, points, same_line, side, telling
+from tft_helper.dev.lineup import Lineup, Stand
+from tft_helper.dev.picks import Choice, Picks
+from tft_helper.dev.rivals import Rivals, Scouting
 from tft_helper.dev.routes import Advice, Hand, Planner, Round, Route, round_text
+from tft_helper.dev.smeech import Smeech
 from tft_helper.dev.tips import DEAR, Scene, Tip, Weighing, closed, tips, weighing
 from tft_helper.vod.board import TraitTable
 from tft_helper.vod.game import star_guess
@@ -34,6 +39,7 @@ MARGIN = 1.5                  # 换首选：别的路要比原来的首选高出
 GROW = 0.5                    # 这一局每换过一次首选，再换就要多高出这么多分
 STAY = 1.0                    # 列着的三条：别的路要高出这么多分才换掉一条
 FROM = (2, 1)                 # 从这回合开始排路：第一阶段手里还没什么
+PAID = 4.0                    # 秒：回合开始这么久以后，工资、血量都换过来了，这时说的升级、搜牌才算数，后面照着它不改口
 KEEP = 4000                   # 攒了这么多条读数，就把前面几局的扔掉
 
 
@@ -48,6 +54,10 @@ class View:
     tips: tuple[Tip, ...] = ()
     weighing: tuple[Weighing, ...] = ()          # 打完野怪的回合：几条路并排比
     late: tuple[Comp, ...] = ()                  # 主要英雄再也解锁不了、所以没列的
+    spend: Spend | None = None                   # 这回合升不升级、搜不搜、留几块
+    stand: Stand | None = None                   # 场上怎么摆
+    choice: Choice | None = None                 # 正在三选一：每张好在哪，选哪张
+    rivals: Rivals = field(default_factory=Rivals)
 
     @property
     def pick(self) -> Route | None:
@@ -61,25 +71,32 @@ class Seen:
     now: Now | None = None
     found: tuple[Line, ...] | None = None        # 还没到排路的时候是 None
     late: tuple[Comp, ...] = ()
+    rivals: Rivals = field(default_factory=Rivals)
 
 
 class Cue(NamedTuple):
-    """值得再看一眼要不要换首选的局面：这些没变，就只是掉了散件、选了海克斯、买了便宜牌，或者场上还在换来换去。"""
+    """值得再看一眼要不要换首选的局面：这些没变，就只是掉了散件、买了便宜牌，或者场上还在换来换去。"""
 
     now: Round
     stars: frozenset[tuple[str, int]]            # 凑出两星、三星的
     dear: frozenset[str]                         # 手里的四费五费
     led: frozenset[str]                          # 指路的纹章、海克斯
+    augments: frozenset[str]                     # 选了的海克斯
+    crowded: frozenset[str]                      # 有人抢的关键牌
 
 
 class Coach:
     def __init__(self, planner: Planner, *, margin: float = MARGIN, stay: float = STAY, grow: float = GROW, kept: int = KEPT) -> None:
-        self.planner = planner
-        self.table = TraitTable.from_snapshot(planner.snap, quick=True)
+        self._use(planner)
         self.margin, self.stay, self.grow, self.kept = margin, stay, grow, kept
         self.readings: list[Reading] = []
         self._began: float | None = None         # 这一局从第几秒开始的
         self._forget()
+
+    def _use(self, planner: Planner) -> None:
+        self.planner, self.table = planner, TraitTable.from_snapshot(planner.snap, quick=True)
+        self.lineup, self.picks, self.scouting = Lineup(planner, self.table, planner.pairs), Picks(planner), Scouting(planner, self.table)
+        self.smeech = Smeech(planner)
 
     def _forget(self) -> None:
         """新的一局。"""
@@ -90,11 +107,13 @@ class Coach:
         self.going: set[str] = set()             # 过了最晚的回合时看到已经在走的阵容
         self._hand: Hand | None = None           # 首选上一次真排第一时手里有什么：和它比，才说得出别的路凭什么追上来
         self.cue: Cue | None = None              # 上一次看要不要换首选时的局面
+        self._spent: tuple[tuple[Round, str], Spend] | None = None       # 这回合刚才说的升级、搜牌：((哪回合, 首选), 怎么花)
+        self.lineup.forget()
         self._why = self._since = ""
 
     def renew(self, planner: Planner) -> None:
         """数据更新了（每小时一次）：这一局接着看，只换数据。"""
-        self.planner, self.table = planner, TraitTable.from_snapshot(planner.snap, quick=True)
+        self._use(planner)
         comps = {c.id: c for c in planner.comps}
         self._pick = comps.get(self._pick.id) if self._pick else None
         self._listed = tuple(comps[c.id] for c in self._listed if c.id in comps)
@@ -113,9 +132,11 @@ class Coach:
         found = now(self.readings, self.planner.snap, self.table, t, self.kept, quiet)
         if found is None or found.over or found.hand.now < FROM:
             return Seen(found)
+        rivals = self.scouting.look(found.foes, found.level or len(found.board), found.stage, found.rounds, found.hand.copies)
+        found = replace(found, hand=replace(found.hand, rivals=rivals.count))
         hand, comps = found.hand, self.planner.comps
         late = tuple(c for c in comps if any(u in hand.sealed and closed(self.planner, u, hand.now) for u in self.planner.main(c)))
-        return Seen(found, tuple(lines(self.planner, hand, [c for c in comps if c not in late])), late)
+        return Seen(found, tuple(lines(self.planner, hand, [c for c in comps if c not in late])), late, rivals)
 
     def think(self, seen: Seen, talk: bool = True) -> View:
         """和上一次比：首选换不换，该提醒什么。talk：要不要写提醒（考试时只数首选换几次，写提醒最费时间）。"""
@@ -125,7 +146,7 @@ class Coach:
             self._began = began
         if seen.found is None:
             return View(seen.now)
-        hand, cue = seen.now.hand, _cue(self.planner.snap, seen.now.hand)
+        hand, cue = seen.now.hand, _cue(self.planner, seen.now.hand)
         quiet, self.cue = cue == self.cue or hand.now == self._switched_at, cue      # quiet：没发生值得换路的事，或者这回合已经换过了
         hold = math.inf if quiet else self._more
         stay = [(c, hold if self._pick and same_line(c, self._pick) else self.stay) for c in self._listed]
@@ -134,8 +155,19 @@ class Coach:
         pick = self._choose(advice, hand, quiet)
         routes = tuple(sorted(advice.routes, key=lambda r: r is not pick))
         self._listed = tuple(r.comp for r in routes)
-        scene = Scene(self.planner, seen.now, routes)
-        return View(seen.now, routes, self._why, self._since, tips(scene) if talk else (), weighing(scene) if talk else (), seen.late)
+        if not talk:
+            return View(seen.now, routes, self._why, self._since, late=seen.late, rivals=seen.rivals)
+        scene = Scene(self.planner, seen.now, routes, seen.rivals)
+        of = hand.now, pick.comp.id if pick else ""
+        money = spend(scene, self.lineup.more(seen.now, routes), self._spent[1] if self._spent and self._spent[0] == of else None)
+        if money and seen.now.t - seen.now.since >= PAID:
+            self._spent = of, money
+        stand = self.lineup.look(seen.now, routes, money.xp if money and money.up else None)             # 该升级的，照升完以后的位置摆
+        nine = self.smeech.look(seen.now, routes, stand)
+        if stand and nine and nine.ready:                                                                # 正等着解锁史密奇：先别换人
+            stand = replace(stand, units=seen.now.board, swap=None, no="", heirs=())
+        scene = replace(scene, stand=stand, nine=nine)
+        return View(seen.now, routes, self._why, self._since, tips(scene), weighing(scene), seen.late, money, scene.stand, self.picks.look(scene), seen.rivals)
 
     # ---- 首选 ----
 
@@ -169,11 +201,11 @@ class Coach:
         return self._hand is not None and bool(self._hand.led & set(route.comp.name_ids))
 
 
-def _cue(snap: Snapshot, hand: Hand) -> Cue:
+def _cue(planner: Planner, hand: Hand) -> Cue:
     copies = hand.copies or {}
     stars = frozenset((u, star_guess(n)) for u, n in copies.items() if n >= 3)
-    dear = frozenset(u for u, n in copies.items() if n and snap.unit_cost(u) >= DEAR)
-    return Cue(hand.now, stars, dear, hand.led)
+    dear = frozenset(u for u, n in copies.items() if n and planner.snap.unit_cost(u) >= DEAR)
+    return Cue(hand.now, stars, dear, hand.led, hand.augments, planner.crowded(hand))
 
 
 def because(planner: Planner, before: Hand | None, hand: Hand, old: Comp | None, new: Route, going: Collection[str] = ()) -> str:
@@ -202,6 +234,17 @@ def because(planner: Planner, before: Hand | None, hand: Hand, old: Comp | None,
     if name == "海克斯和纹章":
         toward = [t for t in sorted(hand.toward - then.toward) if t in new.comp.name_ids or t in {x.id for x in new.comp.traits}] or sorted(hand.toward & set(new.comp.name_ids))
         return f"海克斯、纹章指着 {'、'.join(map(snap.name, toward))}" if toward else "海克斯指着它"
+    if name == "海克斯偏向":
+        picked = [snap.augments[a] for a in sorted(hand.augments - then.augments or hand.augments) if a in snap.augments and lean(snap.augments[a]).value * side(planner, new.comp) > 0]
+        gives = "、".join(dict.fromkeys(why for a in picked for why in lean(a).why))
+        return f"选了 {'、'.join(a.name for a in picked)}{f'（{gives}）' if gives else ''}，更合{'打到后期的' if side(planner, new.comp) == LATE else '低费追三星的'}"
+    if name == "神器":
+        item = max((i for i, n in hand.built.items() if n and i in snap.items and snap.items[i].kind in ARTIFACTS), key=lambda i: planner.suits(new.comp, i))
+        who = planner.holder(new.comp, item)
+        return f"{snap.name(item)} 正合{f' {snap.short_name(who)} 带' if who else '它用'}"
+    if name == "同行":
+        taken = [k.unit for k in planner.keys(old) if k.unit in planner.crowded(hand)] if old is not None else []
+        return f"{'、'.join(map(snap.short_name, taken))} 有人抢" if taken else "没什么人抢它的牌"
     if name == "解锁了":
         locked = [u for u in planner.main(old) if u in hand.sealed] if old is not None else []
         opened = [u for u in planner.main(new.comp) if u in then.sealed - hand.sealed]
