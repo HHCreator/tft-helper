@@ -66,7 +66,6 @@ PHYSICAL, MAGIC = re.compile("物理加成"), re.compile("法术加成")
 ANYONE = re.compile("攻击速度|伤害增幅|暴击|法力|弹射|再额外发射|属性|强化|聚光灯")
 
 
-
 @dataclass(frozen=True)
 class Weights:
     """前后不一样的几样各算几分。"""
