@@ -275,7 +275,7 @@ def card_augments_html(planner: Planner, hand: Hand, route: Route) -> str:
     if hand.now > LAST:
         return ""
     kinds, names = wanted(planner, route)
-    return dim(f"海克斯要{kinds}" + (f"；推荐 {'、'.join(planner.snap.name(a) for a in names)}" if names else ""))
+    return dim(f"海克斯要{kinds}" + (f"；推荐 {'、'.join(names)}" if names else ""))
 
 
 class RoutesPage(QWidget):

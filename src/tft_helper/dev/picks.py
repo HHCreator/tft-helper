@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
@@ -43,6 +44,7 @@ LAST = (4, 2)                 # 最后一次选海克斯
 STREAK = 2                    # 连着赢（输）这么多回合以上，算正在连赢（连输）
 SLOW = {"持续经济", "延迟经济", "延迟装备", "延迟战力"}
 MOST_NAMES = 4                # 每条路最多列几张推荐的
+GRADE = re.compile(r"\s*(?:I{1,3}|IV|V|\++)$")           # 海克斯名字最后的“II”“+”：同一张的几种大小
 
 
 @dataclass(frozen=True)
@@ -200,7 +202,9 @@ def shares(routes: Sequence[Route]) -> list[tuple[float, Route]]:
 
 
 def wanted(planner: Planner, route: Route) -> tuple[str, tuple[str, ...]]:
-    """这条路要什么样的海克斯：(给什么的, MetaTFT 推荐的几张，强的在前)。"""
-    late = side(planner, route.comp) == LATE
-    listed = [x.id for x in route.comp.augments if x.id in planner.snap.augments]
-    return "给经验、给钱、给高费棋子的" if late else "给 D、给低费棋子的，再是给装备、给战力的", tuple(listed[:MOST_NAMES])
+    """这条路要什么样的海克斯：(给什么的, MetaTFT 推荐的几张叫什么，强的在前)。同一张的几种大小都推荐的，只写一次。"""
+    late, listed = side(planner, route.comp) == LATE, {}
+    for name in (planner.snap.name(x.id) for x in route.comp.augments if x.id in planner.snap.augments):
+        listed.setdefault(GRADE.sub("", name), []).append(name)
+    names = tuple(same[0] if len(same) == 1 else stem for stem, same in listed.items())
+    return "给经验、给钱、给高费棋子的" if late else "给 D、给低费棋子的，再是给装备、给战力的", names[:MOST_NAMES]

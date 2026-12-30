@@ -135,5 +135,13 @@ def test_only_while_choosing(choose, planner):  # noqa: F811
 
 def test_what_a_route_wants(planner):  # noqa: F811
     route = lambda i: scene(planner, "2-1", on="Ashe", routes=[i]).routes[0]  # noqa: E731
-    assert P.wanted(planner, route(THRESH)) == ("给经验、给钱、给高费棋子的", ("DA_Expedition", RELIC, "DA_HeartOfSteel"))
+    assert P.wanted(planner, route(THRESH)) == ("给经验、给钱、给高费棋子的", ("远征", "光明圣物", "心之钢"))
     assert P.wanted(planner, route(ASHE)) == ("给 D、给低费棋子的，再是给装备、给战力的", ())
+
+
+def test_one_augment_in_three_sizes_is_listed_once():
+    """只推荐了一种大小的，照原来的名字写。"""
+    names = ("意外之礼", "意外之礼+", "剑之工匠 II", "纵深", "纵深 II", "纵深 III", "DD街区", "克隆")
+    known = SimpleNamespace(snap=SimpleNamespace(augments=dict.fromkeys(names), name=str), level=lambda comp: 8)
+    way = SimpleNamespace(comp=SimpleNamespace(augments=[SimpleNamespace(id=n) for n in names]))
+    assert P.wanted(known, way)[1] == ("意外之礼", "剑之工匠 II", "纵深", "DD街区")
