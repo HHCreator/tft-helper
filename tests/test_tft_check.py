@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
+from tft_helper.data import tactics
 from tft_helper.data.models import Comp, Unit
 from tft_helper.kit import check, cli, sites
 from tft_helper.kit.cache import CachingClient
@@ -49,6 +50,17 @@ def guide(title: str, tier: str, units: list[str], main: str = "", index: int = 
     } | more
 
 
+def units_page(patch: str, group: int, units: dict[str, Any] | None = None, traits: dict[str, Any] | None = None, total: int = TOTAL) -> str:
+    """tactics.tools 的英雄统计网页：数据在 __NEXT_DATA__ 里。"""
+
+    def rows(table: dict[str, tuple[int, float]] | None) -> dict[str, Any]:
+        return {name: {"count": n, "place": avg, "top4": 50.0, "won": 12.5} for name, (n, avg) in (table or {}).items()}
+
+    stats = {"totalEntries": total, "units": rows(units), "traits": rows(traits), "items": []}
+    data = {"props": {"pageProps": {"aperture": {"patch": {"_0": 16251}, "rankGroup": group}, "statsData": stats}}}
+    return f'<title>TFT Units Stats - Best Units for Set 19 Patch {patch}</title><script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script>'
+
+
 class FakeSites:
     """tactics.tools 和 TFT Academy；down 里的网址返回 503。"""
 
@@ -80,9 +92,8 @@ class FakeSites:
         host, path = request.url.host, request.url.path
         if host in self.down:
             return httpx.Response(503)
-        if host == "tactics.tools" and path == "/team-compositions":
-            page = {"props": {"pageProps": {"aperture": {"patch": {"_0": 16251}, "rankGroup": 1}}}}
-            return httpx.Response(200, text=f"<title>Best Comps for Set 19 Patch {self.patch}</title><script>{json.dumps(page, separators=(',', ':'))}</script>")
+        if host == "tactics.tools" and path in ("/units/all", "/units/plat", "/units", "/units/top"):
+            return httpx.Response(200, text=units_page(self.patch, ("/units/top", "/units", "/units/plat", "/units/all").index(path)))
         if host == "api.tft.tools" and path.startswith("/team-compositions/") and path.endswith("/16251"):
             return httpx.Response(200, json={"count": TOTAL, "place": 4.5, "groups": self.groups})
         if host == "tftacademy.com" and path == "/api/tierlist/comps" and request.url.params["set"] == "19":
@@ -228,7 +239,7 @@ def test_rank_filter_uses_the_closest_group(run, others):
 def test_rank_groups(text, number):
     from tft_helper.data import ranks
 
-    assert sites.rank_group(ranks.parse(text))[0] == number
+    assert tactics.rank_group(ranks.parse(text))[0] == number
 
 
 def test_downloads_are_cached_and_keep_no_names_or_guide_text(run, others, tmp_path):
@@ -252,8 +263,8 @@ def comp(cid: str, units: list[str], share: float, name_ids: tuple[str, ...] = (
     return Comp(cid, cid, "A", avg, 0.5, 0.1, share, int(share * TOTAL), tuple(units), carries=tuple(units[:carries]), name_ids=name_ids)
 
 
-def stat(units: list[str], share: float, avg: float = 4.4) -> sites.StatComp:
-    return sites.StatComp(tuple(units), tuple(units[:4]), avg, 0.5, 0.1, share, int(share * TOTAL), {}, (), {})
+def stat(units: list[str], share: float, avg: float = 4.4) -> tactics.StatComp:
+    return tactics.StatComp(tuple(units), tuple(units[:4]), avg, 0.5, 0.1, share, int(share * TOTAL), {}, (), {})
 
 
 def article(title: str, units: list[str], tier: str = "B", main: str = "", listed: bool = True) -> sites.Guide:

@@ -1,9 +1,10 @@
 # 云顶之弈助手（TFT Helper）
 
-帮新手上手云顶之弈（TFT）的 Windows 置顶小窗，盖在游戏上面。数据来自 [MetaTFT](https://www.metatft.com/comps)，暂时只有中文界面。
+帮新手上手云顶之弈（TFT）的 Windows 置顶小窗，盖在游戏上面。数据来自 [MetaTFT](https://www.metatft.com/comps)，阵容再和 [tactics.tools](https://tactics.tools/) 对照，暂时只有中文界面。
 
-- **阵容**：MetaTFT 的阵容榜（S/A/B/C/D 档、平均名次、前四率、升级节奏），可以换段位，搜手里已有的英雄或羁绊；
-- **阵容详情**：主 C 出装、装备优先级、优先给谁带装备、每个等级的阵容和站位、每级平均搜几次牌、要先解锁的英雄、复制阵容代码；
+- **阵容**：MetaTFT 的阵容榜（S/A/B/C/D 档、平均名次、前四率、升级节奏），旁边是 tactics.tools 的平均名次，可以换段位，搜手里已有的英雄或羁绊；
+- **阵容详情**：主 C 出装、装备优先级、优先给谁带装备、每个等级的阵容和站位、每级平均搜几次牌、和主 C 合得来的英雄羁绊、
+  要先解锁的英雄（史密奇还写着临时换谁能凑齐羁绊）、复制阵容代码；
 - **装备**：点手里的散件和已经合好的装备，推荐能合出主 C / 主坦核心装备的阵容，写明现在合什么、哪些散件留着、剩下的合什么过渡装；
 - **装备榜**：MetaTFT 的装备评级（成装、神器、光明装备、纹章）和适配英雄；对局里用成装、神器锻造器，选光明装备、纹章时，
   自动认出这几件，在每张卡片上显示评级和适配英雄；
@@ -44,6 +45,7 @@ python -m pytest -q                 # 界面测试在没有显示器的机器上
 python -m tft_helper                # 打开小窗；加 --dev 打开开发者功能（选路、购买框标记、实时建议……，平时关着）
 python tools/mtft.py comps --top 15 # 查 MetaTFT 数据（见 docs/METATFT-KIT.md）
 python tools/mtft.py check          # 和 tactics.tools、TFT Academy 互相核对阵容强弱（公开版没有）
+python tools/mtft.py pair 巴德     # 棋子搭配：和谁、和哪档羁绊、带什么最好；smeech 是史密奇路线
 python tools/vod.py 录像.mp4        # 一局录像 → 每回合的变阵时间线（研究用，见 docs/VOD-KIT.md）
 ```
 

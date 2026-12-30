@@ -39,11 +39,13 @@ from tft_helper.data import augtags
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.models import Comp, CompDetail
 from tft_helper.data.snapshot import Snapshot
+from tft_helper.data.tactics import SITE, StatComp, TacticsClient
 from tft_helper.settings import Settings
 from tft_helper.ui import render
 from tft_helper.ui.compview import CompView
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.itemtiers import ItemsTab, ItemTiersPage
+from tft_helper.ui.reference import Reference
 from tft_helper.ui.store import DataStore
 from tft_helper.ui.theme import DIM, STAR, STYLE, WARN, dim, span
 from tft_helper.ui.widgets import CopyCodeButton, ItemStrip, ItemTile, RankButton, UnitStrip, item_tooltip
@@ -125,9 +127,12 @@ class CompRow(ClickableRow):
         self.strip = UnitStrip(icons)
         self.strip.set_units(snap, comp.units, stars=comp.three_stars, carries=comp.carries)
         self.box.addWidget(self.strip)
+        self.hits: list[str] = []
+        self.stat: StatComp | None = None      # tactics.tools 的同一个阵容
 
-    def set_hits(self, hits: list[str]) -> None:
-        self.label.setText(render.comp_row_html(self.snap, self.comp, hits))
+    def set_hits(self, hits: list[str], stat: StatComp | None = None) -> None:
+        self.hits, self.stat = hits, stat
+        self.label.setText(render.comp_row_html(self.snap, self.comp, hits, stat))
 
     def set_target(self, is_target: bool) -> None:
         self.setProperty("target", "true" if is_target else "false")
@@ -203,10 +208,11 @@ class CompsPage(QWidget):
     target_changed = Signal(object)   # 阵容 id 或 None
     ranks_changed = Signal(str)
 
-    def __init__(self, store: DataStore, icons: IconCache) -> None:
+    def __init__(self, store: DataStore, icons: IconCache, reference: Reference) -> None:
         super().__init__()
         self.store = store
         self.icons = icons
+        self.reference = reference
         self.snap: Snapshot | None = None
         self.target_id: str | None = None
         self.current_id: str | None = None
@@ -283,6 +289,8 @@ class CompsPage(QWidget):
         self.rank_button.ranks_changed.connect(self.ranks_changed.emit)
         store.detail_loaded.connect(self._on_detail)
         store.detail_failed.connect(self._on_detail_failed)
+        reference.site_loaded.connect(self._on_site)
+        reference.notes_loaded.connect(self._on_notes)
 
     @property
     def summary(self) -> QLabel:
@@ -316,7 +324,7 @@ class CompsPage(QWidget):
                 row = CompRow(snap, m.comp, self.icons)
                 row.clicked.connect(self.open_comp)
                 self._rows[m.comp.id] = row
-            row.set_hits(m.hits)
+            row.set_hits(m.hits, self.reference.stat(m.comp.id))
             row.set_target(m.comp.id == self.target_id)
             self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)
             row.show()
@@ -325,6 +333,7 @@ class CompsPage(QWidget):
         if not self.show_all.isChecked() and hidden:
             text += f"（藏起 {hidden} 个冷门）"
         self.count_label.setText(text)
+        self.count_label.setToolTip(render.SECOND_TIP if self.reference.site else "")
 
     def shown_rows(self) -> list[CompRow]:
         """列表里现在显示的行，按显示顺序。"""
@@ -341,7 +350,9 @@ class CompsPage(QWidget):
         if comp is None or snap is None:
             return
         self.current_id = comp_id
-        self.view.show_comp(snap, comp, self.store.detail(comp_id), self._errors.get(comp_id, ""))
+        self.view.show_comp(snap, comp, self.store.detail(comp_id), self._errors.get(comp_id, ""),
+                            stat=self.reference.stat(comp_id), notes=self.reference.notes(comp_id))
+        self.reference.request(comp)
         self.copy_code.set_code(advisor.team_code(snap, comp.units))
         self.pin.blockSignals(True)
         self.pin.setChecked(comp_id == self.target_id)
@@ -369,6 +380,18 @@ class CompsPage(QWidget):
         self._errors[comp_id] = error
         if comp_id == self.current_id:
             self._refresh_detail()
+
+    def _on_site(self) -> None:
+        self.rebuild()
+        comp = self.snap.comp(self.current_id) if self.snap and self.current_id else None
+        if comp is not None:
+            self.view.set_stat(self.snap, comp, self.reference.stat(comp.id))
+            self.reference.request(comp)
+
+    def _on_notes(self, comp_id: str) -> None:
+        comp = self.snap.comp(comp_id) if self.snap and comp_id == self.current_id else None
+        if comp is not None:
+            self.view.set_notes(self.snap, comp, self.reference.notes(comp_id))
 
     def clear_target(self) -> None:
         self.target_id = None
@@ -805,9 +828,10 @@ class TargetPage(QWidget):
         + dim("新手建议：前期先拿强势的散卡过渡，到 3-2 前后看手里的牌和装备，在“阵容”页搜你已有的英雄，挑一个 S/A 档的。")
     )
 
-    def __init__(self, store: DataStore, icons: IconCache) -> None:
+    def __init__(self, store: DataStore, icons: IconCache, reference: Reference) -> None:
         super().__init__()
         self.store = store
+        self.reference = reference
         self.snap: Snapshot | None = None
         self.comp: Comp | None = None
         layout = QVBoxLayout(self)
@@ -835,6 +859,7 @@ class TargetPage(QWidget):
         # 后台线程发的信号要连到 QObject 的方法上（排队交给界面线程），不能连 lambda
         store.detail_loaded.connect(self._on_detail)
         store.detail_failed.connect(self._on_detail_failed)
+        reference.notes_loaded.connect(self._on_notes)
         self._error = ""
         self.render()
 
@@ -847,6 +872,10 @@ class TargetPage(QWidget):
         if self.comp is not None and comp_id == self.comp.id:
             self._error = error
             self.render()
+
+    def _on_notes(self, comp_id: str) -> None:
+        if self.comp is not None and self.snap is not None and comp_id == self.comp.id:
+            self.view.set_notes(self.snap, self.comp, self.reference.notes(comp_id))
 
     def set_snapshot(self, snap: Snapshot) -> None:
         self.snap = snap
@@ -869,7 +898,8 @@ class TargetPage(QWidget):
         if not has:
             return
         self.copy_code.set_code(advisor.team_code(self.snap, self.comp.units))
-        self.view.show_comp(self.snap, self.comp, self.store.detail(self.comp.id), self._error)
+        self.view.show_comp(self.snap, self.comp, self.store.detail(self.comp.id), self._error, notes=self.reference.notes(self.comp.id))
+        self.reference.request(self.comp)
 
 
 # ---------------------------------------------------------------------------
@@ -894,7 +924,9 @@ class Overlay(QWidget):
         on_quit: Callable[[], None] | None = None,
         icons: IconCache | None = None,
         settings: Settings | None = None,
+        tactics: Callable[[], TacticsClient] | None = None,
     ) -> None:
+        """tactics：怎么连 tactics.tools 取对照和搭配；None（测试）就不取，app.py 传联网的。"""
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool,
@@ -902,6 +934,7 @@ class Overlay(QWidget):
         self.store = store
         self.icons = icons or IconCache()   # 默认不下载头像（测试）；app.py 传联网的
         self.settings = settings or Settings()
+        self.reference = Reference(tactics)
         self._on_quit = on_quit or QApplication.quit
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
@@ -957,12 +990,12 @@ class Overlay(QWidget):
         v.addLayout(self.tabs)
 
         self.pages = QStackedWidget()
-        self.comps_page = CompsPage(store, self.icons)
+        self.comps_page = CompsPage(store, self.icons, self.reference)
         self.items_page = ItemsPage(self.icons)
         self.item_tiers = ItemTiersPage(store, self.icons)
         self.items_tab = ItemsTab(self.items_page, self.item_tiers)
         self.augments_page = AugmentsPage()
-        self.target_page = TargetPage(store, self.icons)
+        self.target_page = TargetPage(store, self.icons, self.reference)
         for name, page in zip(self.TABS, (self.comps_page, self.items_tab, self.augments_page, self.target_page)):
             self.add_page(name, page)
         v.addWidget(self.pages, 1)
@@ -984,6 +1017,7 @@ class Overlay(QWidget):
         store.loading.connect(self._on_loading)
         store.loaded.connect(self._on_loaded)
         store.failed.connect(self._on_failed)
+        self.reference.site_loaded.connect(self._show_sources)
 
         self._build_menu()
         self.show_tab(0)
@@ -1112,6 +1146,7 @@ class Overlay(QWidget):
 
     def _on_loaded(self, snap: Snapshot) -> None:
         self.store.accept(snap)
+        self.reference.set_snapshot(snap)
         self.refresh_button.setEnabled(True)
         self.subtitle.setText(f"{snap.set_name or snap.tft_set} · {snap.patch}")
         for page in (self.comps_page, self.items_page, self.item_tiers, self.augments_page, self.target_page):
@@ -1124,10 +1159,19 @@ class Overlay(QWidget):
             items.update(i.item for i in comp.top_items)
         items.update(c for i in list(items) if i in snap.items for c in snap.items[i].composition)
         self.icons.prefetch_items(sorted(items))
+        self._show_sources()
+
+    def _show_sources(self) -> None:
+        """底部那一行：数据从哪来、什么时候的。"""
+        snap = self.store.snapshot
+        if snap is None:
+            return
         when = time.strftime("%H:%M", time.localtime(snap.fetched_at))
         text = f"数据：MetaTFT 排位 {rank_filter.label(snap.ranks)} 近 3 天 · {render.count_text(snap.total_boards)}盘 · {when} 更新"
         if snap.ranks_used:
             text += f" · {rank_filter.label(snap.ranks)}样本太少，MetaTFT 放宽到了{rank_filter.label(snap.ranks_used)}"
+        if self.reference.site is not None:
+            text += f" · 斜杠后面的平均名次是 {SITE} 的"
         html = dim(text, 10)
         if snap.warnings:
             html += dim(" · ", 10) + span("部分数据没下载到", WARN, size=10)

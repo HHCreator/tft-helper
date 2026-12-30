@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Sequence
 
-from tft_helper import advisor, itemplan
+from tft_helper import advisor, itemplan, wide
 from tft_helper.data.augtags import DETAILS, KINDS
 from tft_helper.data.models import (
     ITEM_KIND_LABELS,
@@ -19,8 +19,11 @@ from tft_helper.data.models import (
     Item,
     ItemCarrier,
     UnitBuild,
+    comp_tier,
 )
+from tft_helper.data.pairs import Link, Partners
 from tft_helper.data.snapshot import Snapshot
+from tft_helper.data.tactics import SITE, StatComp, disagree
 from tft_helper.ui.theme import (
     DIM,
     GOOD,
@@ -61,12 +64,17 @@ def lock_badge() -> str:
 # 阵容
 # ---------------------------------------------------------------------------
 
-def comp_row_html(snap: Snapshot, comp: Comp, hits: Sequence[str] = ()) -> str:
-    """阵容榜的一行（头像另外画）：档位、名字、节奏、平均名次、前四率。"""
+def avg_html(avg: float) -> str:
+    return span(f"{avg:.2f}", TIER_COLORS.get(comp_tier(avg), DIM))
+
+
+def comp_row_html(snap: Snapshot, comp: Comp, hits: Sequence[str] = (), stat: StatComp | None = None) -> str:
+    """阵容榜的一行（头像另外画）：档位、名字、节奏、平均名次（MetaTFT / tactics.tools）、前四率。"""
     short, _ = advisor.levelling_info(comp.levelling)
+    second = f"{dim(' / ')}{avg_html(stat.avg)}{span('!', WARN, bold=True) if disagree(comp, stat) else ''}" if stat else ""
     head = (
         f"{tier_badge(comp.tier)}&nbsp; <b>{e(comp.name)}</b>&nbsp; {span(short, STAR, size=11)}"
-        f"&nbsp; {dim('平均')} {span(f'{comp.avg:.2f}', TIER_COLORS.get(comp.tier, DIM))}"
+        f"&nbsp; {dim('平均')} {avg_html(comp.avg)}{second}"
         f"&nbsp; {dim('前四 ' + pct(comp.top4, 0))}"
     )
     out = p(head)
@@ -75,7 +83,19 @@ def comp_row_html(snap: Snapshot, comp: Comp, hits: Sequence[str] = ()) -> str:
     return out
 
 
-def comp_summary_html(snap: Snapshot, comp: Comp, *, stats: bool = True) -> str:
+SECOND_TIP = f"两个数是 MetaTFT / {SITE} 的平均名次；! = 两家差 0.2 名以上，那一套别太信档位"
+
+
+def second_opinion_html(comp: Comp, stat: StatComp) -> str:
+    """tactics.tools 怎么看这个阵容。"""
+    out = dim(f"{SITE}：平均名次 {stat.avg:.2f} · 前四 {pct(stat.top4)} · 吃鸡 {pct(stat.win)} · 选取率 {pct(stat.share)}")
+    if disagree(comp, stat):
+        both, better = (comp.avg + stat.avg) / 2, "MetaTFT" if comp.avg < stat.avg else SITE
+        out += "<br>" + span(f"两家差 {abs(stat.avg - comp.avg):.2f}，{better} 给得高。稳妥点按两家平均 {both:.2f}（{comp_tier(both)} 档）看", WARN, size=11)
+    return p(out, top=2)
+
+
+def comp_summary_html(snap: Snapshot, comp: Comp, *, stats: bool = True, stat: StatComp | None = None) -> str:
     short, long = advisor.levelling_info(comp.levelling)
     parts = [p(f'{tier_badge(comp.tier)}&nbsp; <span style="font-size:14px; font-weight:bold">{e(comp.name)}</span>'
                + ("" if stats else f"&nbsp; {span(short, STAR, bold=True)}"))]
@@ -84,6 +104,8 @@ def comp_summary_html(snap: Snapshot, comp: Comp, *, stats: bool = True) -> str:
             f"平均名次 {comp.avg:.2f} · 前四 {pct(comp.top4)} · 吃鸡 {pct(comp.win)} · "
             f"选取率 {pct(comp.share)} · {count_text(comp.count)}盘"
         ), top=3))
+        if stat is not None:
+            parts.append(second_opinion_html(comp, stat))
         parts.append(p(f"{span(short, STAR, bold=True)}&nbsp; {e(long)}", top=3))
     else:
         parts.append(p(dim(long), top=2))
@@ -116,6 +138,44 @@ CARRIERS_HINT = "带满 3 件越多越优先"
 CARRIERS_TIP = ("按整个阵容里这个英雄带满 3 件装备的比例排，越靠前越该先给装备。"
                 "常带 = 这个英雄上场时带着这件装备的比例；整套 = 它带满 3 件时最常见的几套组合，"
                 "出场 = 用这一套的比例，平均 = 用这一套时的平均名次，括号里是比整个阵容的平均名次好（绿）或差（红）多少名。")
+
+
+def smeech_html(snap: Snapshot, comp: Comp, swaps: Sequence[wide.Swap]) -> str:
+    """怎么临时换几个人，凑够羁绊解锁史密奇。"""
+    if not swaps:
+        return ""
+    others = [u for u in comp.units if u != wide.SMEECH]
+    opened = wide.active(snap, others)
+
+    def named(units: Sequence[str]) -> str:
+        return "、".join(e(snap.name(u)) for u in units)
+
+    lines = []
+    for swap in swaps:
+        out = f"换下 {named(swap.out)}，" if swap.out else ""
+        new = "、".join(snap.name(t) for t in swap.traits if t not in opened)
+        lines.append(p(f"· {out}换上 <b>{named(swap.add)}</b> {dim(f'多开 {new}', 10)}", top=2))
+    title = f"解锁{snap.name(wide.SMEECH)}：{wide.LEVEL} 级时凑 {wide.goal_of(snap)} 个羁绊（这套不算他有 {len(opened)} 个）"
+    return section(title, "一星就行，解锁以后换回来") + "".join(lines)
+
+
+FITS = -0.05          # 好不到这么多的不列：和随便上谁差不多
+PARTNERS_HINT = f"{SITE}；绿字 = 比两人各自该有的名次还好多少"
+PARTNERS_TIP = ("一起在场时的平均名次，减去两个英雄各自平时好多少，剩下的才是他们合不合得来，越负越好。"
+                "只列他在场的局里 5% 以上这样搭的，都是打完时的棋盘。")
+
+
+def link_text(found: Link) -> str:
+    return f"一起时平均 {found.avg:.2f}，比他平时 {found.gain:+.2f}；他在场的局里 {pct(found.share, 0)} 这样，{found.count:,} 局"
+
+
+def partner_traits_html(snap: Snapshot, found: Partners, top: int = 5) -> str:
+    """他和哪档羁绊合得来。"""
+    good = [(t, x) for t, x in found.traits if x.beyond <= FITS][:top]
+    if not good:
+        return ""
+    named = [f"{e(keep(snap.name(t) + str(snap.traits[t].needed(level) or '')))}&nbsp;{span(keep(f'{x.beyond:+.2f}'), GOOD, size=10)}" for (t, level), x in good]
+    return p(dim("羁绊：") + "&nbsp; ".join(named), top=2)
 
 
 def rate_text(rate: float) -> str:
