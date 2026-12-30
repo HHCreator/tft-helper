@@ -677,6 +677,18 @@ def test_a_team_of_someone_else_is_not_mine(zh, table):
     assert unit("Jhin") in third.fought and not third.board.agrees                    # 多半是自己的，只有一个对不上：留着，标出来
 
 
+def test_a_team_seen_while_looking_away_has_to_fit_better(zh, table):
+    """看不见自己的底栏时看到的伤害统计，多半是别人的：碰巧有一半羁绊对得上的不算，七成以上的才算。选装备时也看不见底栏，自己的照样算。"""
+    board, other = "Smeech Mel Yorick Galio Swain Olaf", "Vi Yorick Rell Taric"
+
+    def fought(names: str, **how) -> set[str]:
+        log = Log(zh, table)(0, stage="6-5", bar=True, level=6).board(5, board)(36, **how).team(37, names)
+        return set(build(log.rows, zh, table, 60.0)[0].rounds[-1].fought)
+
+    assert fought(other, bar=True) == set(units(other)) and fought(other, bar=False) == set()
+    assert fought(board, bar=False) == fought(board, bar=False, choice={"kind": "item", "cards": []}) == set(units(board))
+
+
 def test_the_second_page_of_traits_is_not_the_board(zh, table):
     """羁绊多于 9 个时可以翻到第二页，只剩最后几行：不拿来推棋盘，也不拿来判断伤害统计是谁的。"""
     board = "Jhin Mel Galio Nasus Lucian Olaf Taric Zac Annie"

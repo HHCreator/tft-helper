@@ -44,7 +44,9 @@ from tft_helper.vod.hud import (
     ITEMS_HEADER,
     LEVEL,
     PLACE,
+    PLACE_FIRST,
     PLAYERS,
+    RESULT_BACK,
     RESULT_ITEM_DY,
     RESULT_MORE,
     RESULT_PITCH,
@@ -109,6 +111,8 @@ PAGE_FIRST, PAGE_REACH = 4, 6         # 一个个试的时候只看前几个头�
 PAGE_NEAR = 0.02                      # 页面滑进来的时候量的大小会偏一点：有头像认不出来时，在这么大的范围里再试一遍
 PAGE_LEAST = 3                        # 至少认出这么多个不同的英雄，才算找对了大小
 PAGE_RETRY = 0.5                      # 秒：试遍了也没找到（还在淡入、切到了别的页），过这么久再试，一次比一次久一倍。有人不到两秒就关掉
+PAGE_USUAL = (1.0, 0.94, 0.86, 0.67)  # 见过的几种大小
+OWN_GOLD = 45                         # 结算页上只有自己那一行的底是金色：红和绿都比蓝多这么多以上。量到自己的 64 到 110，别人的最多 30
 PAGE_GONE, PAGE_CLOSED = 60.0, 5.0    # 秒：这么久没见过结算页，再见到的就是另一局的了；认出来以后这么久没再见到，就是关掉了
 GOLD_FRAME = 125              # 边框偏红、又有这么亮的一定是金色（三星）
 GOLD_STARS = 35               # 头像下沿有这么多黄点的是三星。实测 696 个头像：三星都在 50 个以上，别的都不到 20 个
@@ -183,7 +187,7 @@ class HudReader:
     def _stage(self, frame: Frame, box: Box) -> str | None:
         text, score = self.text.texts([self.hud.crop(frame, box)])[0]
         found = re.fullmatch(r"\D*(\d)\D{0,2}(\d)\D*", text)
-        if not found or score < STAGE_SCORE:
+        if not found or score < STAGE_SCORE or re.search(r"\(\d+\)", text):        # “(41)”是切去看网页，标签上写的几条通知
             return None
         stage, rnd = int(found[1]), int(found[2])
         return f"{stage}-{rnd}" if 1 <= stage <= 9 and 1 <= rnd <= STAGE_ROUNDS.get(stage, 7) else None
@@ -243,12 +247,18 @@ class HudReader:
 
     # ---- 打完了 ----
 
+    def finish(self, frame: Frame) -> dict[str, Any] | None:
+        """刚打完时画面中间的大字：第几名。"""
+        low, high = (place_of(text) for text, _ in self.text.texts([self.hud.crop(frame, box) for box in (PLACE, PLACE_FIRST)]))
+        place = low or (1 if high == 1 else None)
+        return {"place": place} if place else None
+
     def result(self, frame: Frame) -> dict[str, Any] | None:
-        """出局画面、结算页上写的第几名；结算页上还有最后场上的英雄。"""
-        place = next(filter(None, (place_of(line.text) for line in self.text.lines(self.hud.crop(frame, RESULT_TOP)))), None)
+        """刚打完时、结算页上写的第几名；结算页上还有最后场上的英雄。"""
+        title = next(filter(None, (place_of(line.text) for line in self.text.lines(self.hud.crop(frame, RESULT_TOP)))), None)
+        place = title or self._own_row(frame)
         if place is None:
-            middle = place_of(self._text(frame, PLACE))
-            return {"place": middle} if middle else None
+            return self.finish(frame)
         y = RESULT_Y0 + (place - 1) * RESULT_ROW
         page = self._page(frame, y)
         if page is None:
@@ -263,6 +273,20 @@ class HudReader:
             "place": place, "units": [unit or "" for unit, _ in zip(found, xs)], "stars": [_result_stars(page, frame, x, y) for x in xs],
             "items": [list(self.worn.worn(page, frame, x, y + RESULT_ITEM_DY)) if self.worn else [] for x in xs], "more": more,
         }
+
+    def _own_row(self, frame: Frame) -> int | None:
+        """结算页上自己是第几行，也就是第几名：只有自己那一行的底是金色的。左上角的“6TH PLACE”常被主播自己的战绩卡压住，这时靠它。"""
+        for size in dict.fromkeys((self._size, *PAGE_USUAL)) if self.units else ():
+            page = self.hud.zoomed(size)
+            backs = [np.median(page.crop(frame, RESULT_BACK.moved(dy=k * RESULT_ROW)), axis=(0, 1)) for k in range(PLAYERS)]
+            own = [k for k, (r, g, b) in enumerate(backs) if min(r, g) - b >= OWN_GOLD]
+            if len(own) != 1:
+                continue
+            y = RESULT_Y0 + own[0] * RESULT_ROW
+            if len({self.units.match(page, frame, x, y) for x in RESULT_XS} - {None}) >= PAGE_LEAST:       # 别的画面上也有金色的，要认得出头像
+                self._size = size
+                return own[0] + 1
+        return None
 
     def _page(self, frame: Frame, y: float) -> Hud | None:
         """结算页是按多大画的：上次的大小对得上就用它，不然从小到大试一遍，看哪种大小认得出 y 那一行的头像。没找到是 None。"""
@@ -714,12 +738,11 @@ class Scanner:
         # 最后一下扣血时，底部那一条已经没了。没有回合数的是回了大厅，那时右边的数字不是血量
         if not self._over and self._is_due("health", frame.t) and self.reader.stage(frame):
             self._health(frame)
-        if not self._is_due("result", frame.t):
-            return
-        found = self.reader.result(frame)
+        before = self._last.get("result")
+        # 画面中间的大字有人马上点掉，最短只亮 0.6 秒：还不知道第几名时每一眼都看。结算页要停好几秒，隔一会儿看一眼就行
+        found = self.reader.result(frame) if self._is_due("result", frame.t) else None if before else self.reader.finish(frame)
         if not found:
             return
-        before = self._last.get("result")
         if before and clearness(found) < clearness(before):
             return
         self._over = self._over or self._last.get("stage") or "9-9"

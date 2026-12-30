@@ -170,9 +170,9 @@ def put(image: np.ndarray, place: Place) -> np.ndarray:
 
 class Painter:
     def __init__(self, snap: Snapshot, bar_dx: int = 0, width: int = W, place: Place = STRAIGHT, stats_dx: int = 0,
-                 two_columns: bool = False, page: float = 1.0, page_title: bool = True, dim: float = 1.0) -> None:
+                 two_columns: bool = False, page: float = 1.0, page_title: bool = True, card: bool = False, dim: float = 1.0) -> None:
         """stats_dx：伤害统计的面板窄一些，里面的头像往右挪了几个像素；two_columns：它展开成了左右两栏。
-        page：结算页朝左上角缩到几倍；page_title：左上角的“6TH PLACE”跟不跟着缩。dim：录像偏暗，颜色都乘这么多。"""
+        page：结算页朝左上角缩到几倍；page_title：左上角的“6TH PLACE”跟不跟着缩；card：它被主播自己的战绩卡压住了。dim：录像偏暗，颜色都乘这么多。"""
         self.snap = snap
         self.bar_dx = bar_dx
         self.width = width
@@ -181,6 +181,7 @@ class Painter:
         self.two_columns = two_columns
         self.page = page
         self.page_title = page_title
+        self.card = card
         self.dim = dim
         self.extra = width - W
         rng = np.random.default_rng(7)
@@ -223,8 +224,9 @@ class Painter:
         self._players(d, s)
         self._damage(image, d, s)
         if s.away == "out":
-            self._text(d, 960, 288, "YOU FINISHED", 17, fill=(176, 171, 151))
-            self._text(d, 960, 330, f"{ordinal(s.place)} PLACE", 50, fill=(237, 228, 210))
+            y = 179 if s.place == 1 else 330          # 得了第一的写得高一截
+            self._text(d, 960, y - 42, "YOU FINISHED", 17, fill=(176, 171, 151))
+            self._text(d, 960, y, f"{ordinal(s.place)} PLACE", 50, fill=(237, 228, 210))
             return np.asarray(image.convert("L").convert("RGB"))
         self._traits(d, s.panel if s.away != "other" else TraitPanel(()))
         if s.away:
@@ -320,7 +322,7 @@ class Painter:
         return np.asarray(image)
 
     def _result(self, s: Screen) -> np.ndarray:
-        """结算页：每人一行，自己那行底色不一样；最多显示 8 个头像，更多时第 8 格写“+几”。"""
+        """结算页：每人一行，自己那行的底是金色的；最多显示 8 个头像，更多时第 8 格写“+几”。"""
         image = Image.new("RGB", (self.width, HEIGHT), (17, 24, 28))
         d = ImageDraw.Draw(image)
         title = lambda d: self._text(d, 334, 28, f"{ordinal(s.place)} PLACE", 28, fill=(187, 155, 72))  # noqa: E731
@@ -329,7 +331,7 @@ class Painter:
         for k in range(H.PLAYERS):
             y = H.RESULT_Y0 + k * H.RESULT_ROW
             own = k == s.place - 1
-            d.rectangle([self._x(240, "center"), y - 48, self._x(1700, "center"), y + 48], fill=(70, 72, 34) if own else (28, 36, 42))
+            d.rectangle([self._x(240, "center"), y - 33, self._x(1700, "center"), y + 33], fill=(134, 128, 24) if own else (42, 66, 48))
             board = s.final if own else tuple(self.snap.units)[k:k + 6]
             for i, ident in enumerate(board if len(board) <= H.RESULT_SLOTS else board[:H.RESULT_SLOTS - 1]):
                 icon = Image.fromarray(pattern(ident)[..., :3]).resize((62, 62), Image.LANCZOS)
@@ -348,8 +350,12 @@ class Painter:
                 self._text(d, 1346, y, f"+{len(board) - H.RESULT_SLOTS + 1}", 20)
         if self.page != 1:
             image = Image.fromarray(put(np.asarray(image), Place(self.page)))
+        d = ImageDraw.Draw(image)
         if not self.page_title:
-            title(ImageDraw.Draw(image))
+            title(d)
+        if self.card:
+            d.rectangle([90, 4, 560, 60], fill=(16, 18, 30))
+            self._text(d, 330, 32, "RANK 36  4.5 AVG. PLACE", 24)
         return np.asarray(image)
 
     def _traits(self, d: ImageDraw.ImageDraw, panel: TraitPanel) -> None:

@@ -54,6 +54,7 @@ FULL_PANELS = 4               # 满 9 行的羁绊栏看到过这么多种，读
 BOTTOM_READ = 0.37            # 聊天有空档时也读得到几次：挡住的录像里 12% 到 32%，没挡住的都在 42% 以上
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵（为解锁临时换的人不算）
 MIN_FOREIGN = 4               # 伤害统计里至少认出这么多个英雄，才看是不是别人的
+MINE_FITS, AWAY_FITS = 0.5, 0.7     # 里面英雄的羁绊有这么多对得上自己的羁绊栏才是自己的；看不见自己的底栏时多半在看别人，要多一些
 MIN_PAGED = 5                 # 场上至少这么多人，羁绊才可能多到要翻页
 MIN_FOR_COMP = 5              # 场上至少这么多英雄才去找最像的阵容
 COMP_LIKENESS = 0.5
@@ -954,14 +955,16 @@ def carousel(stage: str) -> bool:
     return a > 1 and b == 4
 
 
-def is_mine(seen: Reading, panel: TraitPanel, table: TraitTable) -> bool:
+def is_mine(seen: Reading, panel: TraitPanel, table: TraitTable, away: bool = False) -> bool:
     """一份伤害统计里是不是自己的英雄。打完了去看别人的棋盘，里面就是别人的，他们的羁绊多半不在自己的羁绊栏里。
+    away：那时看不见自己的底栏。选装备、切画面的时候也看不见，所以不能都当成别人的，只是卡得严一些。
 
-    拿 19.2b 的 56 个阵容两两比过（各取 5 到 9 个英雄，自己的少认出几个）：自己的都有一半以上对得上，别人的 97% 没有。"""
+    拿 19.2b 的 56 个阵容两两比过（各取 5 到 9 个英雄，自己的少认出几个）：自己的都有一半以上对得上，别人的 97% 没有。
+    在真实录像里量过：看不见底栏时，自己的几乎都有七成以上，别人的几乎都没有。"""
     counts = Counter(t for u in {u for u, _ in seen.value} for t in table.units.get(u, ()))
     shown = {table.alias.get(row.trait, row.trait): row.count for row in panel.rows}
     fits = sum(min(n, shown[t] or n) for t, n in counts.items() if t in shown)
-    return sum(u in table.units for u, _ in seen.value) < MIN_FOREIGN or 2 * fits >= sum(counts.values())
+    return sum(u in table.units for u, _ in seen.value) < MIN_FOREIGN or fits >= (AWAY_FITS if away else MINE_FITS) * sum(counts.values()) - 1e-9
 
 
 def _spare(found: Sequence[Reading], size: int) -> int | None:
@@ -1016,7 +1019,7 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         current, shown = longest(level, t0, t1), head_count(readings, t0, t1)
         # 选秀那回合不打，棋盘没动过
         panels = () if carousel(span.value) else _panels(traits, t0, t1, shown[0] if shown else current or 0, table, covered)
-        own = [x for x in after_fight[k] if not panels or any(is_mine(x, panel, table) for panel, _ in panels)]
+        own = [x for x in after_fight[k] if not panels or any(is_mine(x, panel, table, at(bar, x.t) is False) for panel, _ in panels)]
         r = Round(span.value, t0, t1, fought=fighters(own, table.units), panel=panels[0][0] if panels else None)
         if current is not None:
             before, top_level = top_level, max(top_level, current)       # “时间跳跃”一次能升三四级
