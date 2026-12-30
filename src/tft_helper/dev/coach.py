@@ -23,7 +23,7 @@ from typing import Collection, NamedTuple
 
 from tft_helper.data.models import Comp
 from tft_helper.dev.economy import Spend, spend
-from tft_helper.dev.follow import LATE, OPEN, Line, best, follow, going_on, held, in_time, lean, lines, points, same_line, side, telling
+from tft_helper.dev.follow import ARTIFACTS, LATE, OPEN, Line, best, follow, going_on, held, in_time, lean, lines, points, same_line, side, telling
 from tft_helper.dev.lineup import Lineup, Stand
 from tft_helper.dev.picks import Choice, Picks
 from tft_helper.dev.rivals import Rivals, Scouting
@@ -226,6 +226,10 @@ def because(planner: Planner, before: Hand | None, hand: Hand, old: Comp | None,
         picked = [snap.augments[a] for a in sorted(hand.augments - then.augments or hand.augments) if a in snap.augments and lean(snap.augments[a]).value * side(planner, new.comp) > 0]
         gives = "、".join(dict.fromkeys(why for a in picked for why in lean(a).why))
         return f"选了 {'、'.join(a.name for a in picked)}{f'（{gives}）' if gives else ''}，更合{'打到后期的' if side(planner, new.comp) == LATE else '低费追三星的'}"
+    if name == "神器":
+        item = max((i for i, n in hand.built.items() if n and i in snap.items and snap.items[i].kind in ARTIFACTS), key=lambda i: planner.suits(new.comp, i))
+        who = planner.holder(new.comp, item)
+        return f"{snap.name(item)} 正合{f' {snap.short_name(who)} 带' if who else '它用'}"
     if name == "同行":
         taken = [k.unit for k in planner.keys(old) if k.unit in planner.crowded(hand)] if old is not None else []
         return f"{'、'.join(map(snap.short_name, taken))} 有人抢" if taken else "没什么人抢它的牌"

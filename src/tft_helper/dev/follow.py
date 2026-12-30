@@ -11,6 +11,7 @@
    更合低费追三星的（赌狗）；给装备、给战力的马上用得上，也算偏赌狗，只是算一半（见 lean）。
 5. 同行：主 C、主坦这些关键牌有人抢，差几名扣几分，没人抢加一点（Planner.contest）。追三星的多一家同行差得多，找四费的差得少，
    是 MetaTFT 实测的；不知道别人在用谁的时候按平时算，不加不扣。
+6. 神器：手里的神器、光明装备，这个阵容的人带着它比带别的神器平均好几名（Planner.suits）；没什么人这么带的扣一点。
 
 强度只看一眼：太差的、两家网站数据对不上的不列；分数差不多的几条里，挑预计名次（只算同行，不算手里几张牌）好的先走。
 二阶段拿到的指路海克斯、纹章，多半一直跟到最后：它指的那条提到最前。
@@ -29,11 +30,12 @@ from tft_helper.data.models import Augment, Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, Route, round_text
 
-FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了", "海克斯偏向", "同行")
+FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了", "海克斯偏向", "同行", "神器")
 SHOWN = 3                     # 列几条路
 # 从哪一回合起 → 每多一件装备、每多用得上一个人……各加几分。2026-12-25 照当时的录像定死：
-# 以后的新录像只拿来给它打分，打过分的不能再拿来改它。“海克斯偏向”“同行”是后来照玩家的经验加的，不是照录像定的
-ALWAYS = {"海克斯偏向": 0.5, "同行": 2.5}
+# 以后的新录像只拿来给它打分，打过分的不能再拿来改它。ALWAYS 里的几样是后来照玩家的经验加的，不是照录像定的
+ALWAYS = {"海克斯偏向": 0.5, "同行": 2.5, "神器": 1.5}
+ARTIFACTS = ("artifact", "radiant")      # 纹章已经算在“海克斯和纹章”里
 WEIGHTS: tuple[tuple[Round, dict[str, float]], ...] = (
     ((1, 1), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.3, **ALWAYS}),
     ((3, 5), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.5, "关键牌": 3.0, **ALWAYS}),
@@ -96,6 +98,7 @@ def _scores(planner: Planner, hand: Hand, comp: Comp, usual: dict[str, float], t
         float(not any(u in hand.sealed for u in planner.main(comp))),
         tilt * side(planner, comp),
         -planner.contest(comp, hand),
+        sum(planner.suits(comp, i) * n for i, n in hand.built.items() if i in planner.snap.items and planner.snap.items[i].kind in ARTIFACTS),
     )
 
 

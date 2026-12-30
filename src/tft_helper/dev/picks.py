@@ -1,4 +1,4 @@
-"""选海克斯（开发者功能）：三选一时哪张合哪条路，和每条路平时要哪些海克斯。
+"""几选一（开发者功能）：三选一时哪张海克斯合哪条路，锻造器里选哪件装备，和每条路平时要哪些海克斯。
 
 海克斯和走哪条路分不开，一张一张这样比：
 
@@ -8,6 +8,9 @@
 - 点名的羁绊几条路都不玩，扣分。二阶段还没定，扣得少，说清楚选了要改走哪个阵容；
 - 看现在的局面：4-2 才拿、要攒好多回合的赚不到多少；血不多了，先要马上能打的；正在连赢，要输才给的用不上。
 
+选装备也照列着的几条路比，首选算足，别的少算，再看一点装备本身的档位：神器、光明装备、纹章看走那条路的人带着它合不合、多半给谁
+（gear.py），成装看推荐出装里还缺不缺，散件看再拿一个能合出什么。
+
 只写档位、分类和理由，不写胜率、平均名次。不联网、不碰界面。
 """
 
@@ -16,15 +19,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
+from tft_helper import itemplan
 from tft_helper.data.augtags import ECON, GEAR, POWER
 from tft_helper.data.models import Augment, Comp
+from tft_helper.dev import gear
 from tft_helper.dev.economy import WEAK, lives
 from tft_helper.dev.follow import LATE, lean, pointers, side
-from tft_helper.dev.routes import MAX_AVG, Planner, Route
-from tft_helper.dev.tips import Scene
+from tft_helper.dev.routes import MAX_AVG, SPECIAL, Planner, Route
+from tft_helper.dev.tips import Scene, wanted_parts
 
 TIERS = {"S": 1.2, "A": 0.8, "B": 0.4, "C": 0.0, "D": -0.4}
 UNKNOWN = 0.4                 # 不在榜上的
+PLAIN = 0.25                  # 装备的档位只算这么多成：带在谁身上比它本身要紧
+SUITS = 2.0                   # 神器、光明装备、纹章在那条路里每好一名
+LATER = 0.2                   # 散件：最想要的那个 1 分，往后一个少这么多
+CROWN, ROOM = "Tacticians", 3.0               # 金铲铲冠冕这几件：推荐出装里没有，可是走哪条路都要，场上能多上一个人
 OTHERS, FAR = 0.4, 1.5        # 不是首选的路：比首选低 FAR 分的话一点都不算，可是最少算这么多
 LISTED, NAMED, LEANING = 1.5, 1.2, 1.0        # MetaTFT 给那个阵容推荐的，点名了那个阵容的，偏那种路的
 STRANGE, TURNING = -1.5, -0.7                 # 点名的几条路都不玩；二阶段，还来得及改走别的
@@ -38,41 +47,44 @@ MOST_NAMES = 4                # 每条路最多列几张推荐的
 
 @dataclass(frozen=True)
 class Card:
-    """三选一里的一张。"""
+    """几选一里的一张。"""
 
-    augment: str
+    id: str                              # 海克斯或者装备
     score: float
     text: str                            # 一句话：好在哪、不好在哪
 
 
 @dataclass(frozen=True)
 class Choice:
-    """正在三选一。"""
+    """正在几选一。"""
 
     cards: tuple[Card, ...]              # 从左到右
     best: str
-    swap: tuple[str, ...] = ()           # 可以先换掉看看的：不打算选、又还没换过
+    swap: tuple[str, ...] = ()           # 海克斯里可以先换掉看看的：不打算选、又还没换过
+    kind: str = "海克斯"                  # 海克斯 / 装备
 
     @property
     def about(self) -> tuple[str, ...]:
-        return ("海克斯", *(c.augment for c in self.cards))
+        return (self.kind, *(c.id for c in self.cards))
 
 
 class Picks:
-    """照一份数据比海克斯。"""
+    """照一份数据比海克斯、比装备。"""
 
     def __init__(self, planner: Planner) -> None:
         self.planner, self.snap = planner, planner.snap
         self.points: Mapping[str, Sequence[str]] = pointers(planner.snap)
 
     def look(self, s: Scene) -> Choice | None:
-        """没在三选一（或者是在选装备）时是 None。"""
+        """没在选的时候是 None。"""
         choice = s.now.last.get("choice") or {}
+        if choice.get("kind") == "item":
+            return self._items(s, [i for i in choice.get("cards", ()) if i in self.snap.items])
         shown = [a for a in choice.get("cards", ()) if a in self.snap.augments]
         if choice.get("kind") != "augment" or not shown:
             return None
         cards = tuple(self.card(s, self.snap.augments[a]) for a in shown)
-        best = max(cards, key=lambda c: c.score).augment
+        best = max(cards, key=lambda c: c.score).id
         offered = s.now.picks[-1].offered if s.now.picks and s.now.picks[-1].kind == "augment" else ()
         fresh = {slot[-1] for slot in offered if len(slot) == 1}             # 每一格只能换一次
         return Choice(cards, best, tuple(a for a in shown if a in fresh and a != best))
@@ -89,8 +101,8 @@ class Picks:
         whose = lambda routes: s.called(routes).removesuffix("都")  # noqa: E731
         late = way.value * LATE > 0
         listed, named, leaning = [], [], []
-        for k, route in enumerate(s.routes):
-            share, comp = 1.0 if k == 0 else min(1.0, max(OTHERS, 1 - (s.routes[0].score - route.score) / FAR)), route.comp
+        for share, route in shares(s.routes):
+            comp = route.comp
             if a.id in {x.id for x in comp.augments}:
                 listed.append(route)
                 score += LISTED * share
@@ -134,6 +146,57 @@ class Picks:
         if s.at >= LAST and kind == ECON and slow:
             return TOO_LATE, [], ["现在才拿，攒不了几回合"]
         return 0.0, [], []
+
+    # ---- 选装备 ----
+
+    def _items(self, s: Scene, shown: Sequence[str]) -> Choice | None:
+        """选哪件装备。"""
+        if not shown or not s.routes:
+            return None
+        parts = {part: (k, item, routes) for k, (part, item, routes) in enumerate(wanted_parts(s))} if any(self.snap.items[i].kind == "component" for i in shown) else {}
+        cards = []
+        for item in shown:
+            kind = self.snap.items[item].kind
+            if kind == "component":
+                worth, text = self._part(s, parts.get(item))
+            elif CROWN in item:
+                worth, text = ROOM, "场上多一个位置，走哪条路都要"
+            else:
+                worth, text = (self._special if kind in SPECIAL else self._whole)(s, item)
+            cards.append(Card(item, round(worth + PLAIN * TIERS.get(self.snap.tier(item), 0.0), 2), text or "列着的几条路用不太上"))
+        return Choice(tuple(cards), max(cards, key=lambda c: c.score).id, kind="装备")
+
+    def _special(self, s: Scene, item: str) -> tuple[float, str]:
+        """神器、光明装备、纹章：几条路里谁带、合不合。"""
+        score = SUITS * sum(share * self.planner.suits(r.comp, item) for share, r in shares(s.routes))
+        said = []
+        for w in gear.wearers(self.planner, s.routes, item):
+            who = f"{s.called((w.route,))}的 {s.name(w.unit)}"
+            said.append(f"正合{who}" if w.worth >= gear.GOOD else f"{who} 也能带" if w.worth >= gear.FINE else f"{who} 能带，不太合")
+        now = gear.opens(s, item)
+        return score, "，".join([*said, *([f"现在戴上就能开 {now}"] if now else [])])
+
+    def _whole(self, s: Scene, item: str) -> tuple[float, str]:
+        """成装：推荐出装里还缺不缺这一件。"""
+        score, said = 0.0, []
+        for (share, route), plan in zip(shares(s.routes), s.ready):
+            wants = [n for n in itemplan.comp_needs(self.snap, route.comp, self.planner.generic) if n.item == item][sum(n.item == item for n in plan.done):]
+            if wants:
+                score += share * (wants[0].value + wants[0].core)
+                said.append(f"{s.called((route,))}{f'的 {s.name(wants[0].unit)}' if wants[0].unit else ''} 要")
+        return score, "，".join(said)
+
+    def _part(self, s: Scene, found: tuple[int, str, tuple[Route, ...]] | None) -> tuple[float, str]:
+        """散件：再拿一个以后能合出什么，几条路加起来最值钱的在前。"""
+        if found is None:
+            return 0.0, ""
+        rank, item, routes = found
+        return 1 - LATER * rank, f"合 {s.name(item)}，{s.called(routes)}要"
+
+
+def shares(routes: Sequence[Route]) -> list[tuple[float, Route]]:
+    """每条路算几成：首选算足，别的比它低多少分就少算多少，最少算 OTHERS。"""
+    return [(1.0 if k == 0 else min(1.0, max(OTHERS, 1 - (routes[0].score - r.score) / FAR)), r) for k, r in enumerate(routes)]
 
 
 def wanted(planner: Planner, route: Route) -> tuple[str, tuple[str, ...]]:

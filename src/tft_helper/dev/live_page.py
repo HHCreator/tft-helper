@@ -43,7 +43,7 @@ from tft_helper.vod.store import READINGS
 
 SETTING = "live_advice"
 RETRY_MS = 30_000                        # 阵容详情没下载下来，隔这么久再试一次
-KIND_COLORS = {"买": GOOD, "换下": LINK, "解锁": "#dc96ff", "选秀": STAR, "合装备": "#62b0f5", "攒钱": GOOD, "搜牌": WARN, "先拿着": DIM,
+KIND_COLORS = {"买": GOOD, "换下": LINK, "解锁": "#dc96ff", "选秀": STAR, "合装备": "#62b0f5", "给谁带": "#62b0f5", "攒钱": GOOD, "搜牌": WARN, "先拿着": DIM,
                "升级": "#4da3ff", "场上": LINK, "交装备": "#62b0f5", "同行": "#ff9f43"}
 MOST_PICTURES = 3                        # 一句提醒前面最多画几个图标
 WAITING = "进了对局会自己开始看：前三条路从 2-1 起列，要开着游戏的“窗口化”。"
@@ -74,17 +74,18 @@ def pick_html(view: View) -> str:
 
 
 def choice_html(view: View, snap: Snapshot) -> str:
-    """正在三选一：每张好在哪，最合的那张打星；还没换过、又不打算选的，先换一张看看。"""
+    """正在几选一：每张好在哪，最合的那张打星；海克斯还没换过、又不打算选的，先换一张看看。"""
     choice = view.choice
     if choice is None:
         return ""
     rows = []
     for card in choice.cards:
-        a, best = snap.augments[card.augment], card.augment == choice.best
-        what = "、".join(x for x in (f"{a.tier} 档" if a.tier else "", *a.kinds[:1]) if x)
-        rows.append(("★ " if best else "　 ") + span(e(a.name), STAR if best else TEXT, bold=best) + dim(f"（{what}）" if what else "") + f"：{e(card.text)}")
+        best, tier = card.id == choice.best, snap.tier(card.id)
+        kinds = snap.augments[card.id].kinds[:1] if card.id in snap.augments else ()
+        what = "、".join(x for x in (f"{tier} 档" if tier else "", *kinds) if x)
+        rows.append(("★ " if best else "　 ") + span(e(snap.name(card.id)), STAR if best else TEXT, bold=best) + dim(f"（{what}）" if what else "") + f"：{e(card.text)}")
     swap = "、".join(e(snap.name(a)) for a in choice.swap)
-    return span("海克斯", "#dc96ff", bold=True) + dim("　照现在列着的几条路和局面比的") + "".join(f"<br>{row}" for row in rows) + (f"<br>{dim(f'还能换的先换一张看看：{swap}')}" if swap else "")
+    return span(choice.kind, "#dc96ff", bold=True) + dim("　照现在列着的几条路和局面比的") + "".join(f"<br>{row}" for row in rows) + (f"<br>{dim(f'还能换的先换一张看看：{swap}')}" if swap else "")
 
 
 def weighing_html(titles: dict[str, str], rows: Sequence[Weighing], name: Callable[[str], str]) -> str:

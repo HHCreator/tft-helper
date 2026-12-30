@@ -330,7 +330,7 @@ def scene(planner, stage: str, *, on="", copies=None, parts="", built=(), sealed
     board = units(on)
     hand = Hand(Counter(built), Counter(bench(parts)), {u: 1 for u in board} | {unit(k): v for k, v in (copies or {}).items()}, {},
                 tuple(map(int, stage.split("-"))), frozenset(sealed), frozenset(board))
-    rnd = SimpleNamespace(board=SimpleNamespace(units=board), health=health, level=level)
+    rnd = SimpleNamespace(board=SimpleNamespace(units=board, emblems=()), health=health, level=level)
     seen = Now(stage, 0.0, hand, None, (rnd,), (), {"shop": list(units(shop)), "level": level, **last}, streak, tuple(bench(parts)), opened=tuple(opened))
     found = follow(planner, hand).routes
     if routes:
@@ -462,15 +462,18 @@ def test_every_round_and_every_choice_is_written_down(planner, zh, table, tmp_pa
     log = Log(zh, table)(0, bar=True, stage="2-1", level=4, health=[100, 1]).shop(1, "Nasus KSante Jhin Ashe Olaf", 20).board(3, "Nasus KSante Galio")
     log(10, bar=False, choice={"kind": "augment", "cards": ["DA_ClearMind", "DA_RollingForDays", "DA_CalculatedLoss"]})
     log(20, choice={"kind": "augment", "cards": ["DA_ClearMind", "DA_Cloning", "DA_CalculatedLoss"]})(28, choice=None)(29, bar=True)(30, augments=["DA_ClearMind"])
-    log(60, stage="2-2", gold=24).board(64, "Nasus KSante Galio")(100, stage="2-3", gold=28)
+    log(60, stage="2-2", gold=24).board(64, "Nasus KSante Galio")(70, bar=False, choice={"kind": "item", "cards": [EDGE, "DA_RedBuff"]})
+    log(78, choice=None)(79, bar=True)(80, items=[EDGE])(100, stage="2-3", gold=28)
     journal = Journal(tmp_path, today=lambda: datetime(2026, 12, 29, 20, 15))
     write(journal, planner, log.rows, 130)
     journal.save()
     rounds = json.loads((tmp_path / "对局 2026-12-29 20-15.json").read_text("utf-8"))["rounds"]
     assert list(rounds) == ["2-1", "2-2", "2-3"] and all(any(p.startswith(("攒钱：", "搜牌：")) for p in r["plans"]) for r in rounds.values())
-    choice = rounds["2-1"]["choice"]
+    choice = rounds["2-1"]["choice"]["海克斯"]
     assert list(choice["cards"]) == ["清晰头脑", "克隆", zh.name("DA_CalculatedLoss")] and choice["best"] in choice["cards"] and choice["picked"] == "清晰头脑"
     assert (rounds["2-2"]["gold"], rounds["2-3"]["gold"]) == (24, 28)
+    forged = rounds["2-2"]["choice"]["装备"]
+    assert list(forged["cards"]) == ["无尽之刃", "红霸符"] and forged["best"] == forged["picked"] == "无尽之刃"
 
 
 def test_two_games_in_a_row_are_two_files(planner, zh, table, tmp_path):  # noqa: F811

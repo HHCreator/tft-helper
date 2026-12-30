@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from copy import copy
@@ -64,6 +65,11 @@ MIN_FIT = 0.65           # 手里的装备至少顶得上这个阵容最想要�
 NEAR_FIT = 0.2           # 装备多了接得上的阵容也多，比最合适的差这么多以上的不列
 DOUBT = 0.5              # tactics.tools 的平均名次比 MetaTFT 差这么多的阵容，数据先不信
 MAX_OVERLAP = 0.35       # 换路时，关键牌重合到这个程度的不算换
+SPECIAL = ("artifact", "radiant", "emblem")      # 推荐出装里没有的几种装备，照每个阵容里带着它的人平均第几看合不合
+# 特别的装备局数少，平均名次跳得厉害，要连着有多少人这么带一起看。照 MetaTFT 的数量过：在一个阵容里，带它的人比同一种别的平均多一倍的，
+# 名次平常好 LIKED；带的人只有平均的四分之一以下、和一局都没有的，都当差 STRANGE；只有 FEW 局的，这样猜的和它自己的平均名次各算一半
+FEW, LIKED, STRANGE = 80, 0.1, 0.3
+HOLDS = 0.15             # 这件装备有这么多成在他身上，才算多半是他带
 SLOW_UNLOCK = re.compile("秒|次|伤害")      # 解锁条件里有这些的要打几回合才攒得够；别的（上几个谁、带几件装备）当回合就能凑
 
 
@@ -115,6 +121,14 @@ class KeyUnit:
 
 
 @dataclass(frozen=True)
+class Worn:
+    """一件神器（光明装备、纹章）在一个阵容里怎么样。"""
+
+    better: float                                        # 比带同一种别的平均好几名，负数是差
+    holders: tuple[str, ...]                             # 多半谁带，最常带的在前
+
+
+@dataclass(frozen=True)
 class CompStats:
     """一个阵容的详情（comp_details 接口）里选路要用的数。"""
 
@@ -126,6 +140,7 @@ class CompStats:
     tables: dict[int, int]                               # 一局里有几家玩这个阵容 → 局数（versus 用的那批局）
     early: dict[int, dict[str, float]] = field(default_factory=dict)      # 几级 → 这时候场上的英雄 → 出场率（每级最常见的十套过渡阵容合起来）
     levels: dict[int, Round] = field(default_factory=dict)                # 几级 → 平时哪回合升到
+    gear: dict[str, Worn] = field(default_factory=dict)                   # 神器、光明装备、纹章 → 带着它怎么样
 
     @property
     def boards(self) -> int:
@@ -174,7 +189,26 @@ def parse_stats(raw: Mapping[str, Any], snap: Snapshot, generic: Mapping[str, st
         tables={int(float(k)): int(v) for k, v in (res.get("players") or {}).items()},
         early=early,
         levels=levels,
+        gear=_gear(res.get("itemNames") or [], snap),
     )
+
+
+def _gear(rows: Sequence[Mapping[str, Any]], snap: Snapshot) -> dict[str, Worn]:
+    """每件神器、光明装备、纹章，和这个阵容里同一种别的比，平均好几名。"""
+    found: dict[str, list[tuple[str, int, float, tuple[str, ...]]]] = {}
+    for row in rows:
+        item, count = snap.items.get(row.get("itemNames") or ""), int(row.get("count") or 0)
+        if item is not None and item.kind in SPECIAL and count:
+            holders = tuple(str(h["units"]) for h in row.get("units") or [] if h.get("units") in snap.units and float(h.get("item_pick") or 0) >= HOLDS)
+            found.setdefault(item.kind, []).append((item.id, count, float(row.get("avg") or 0), holders))
+    out = {}
+    for same in found.values():
+        total = sum(count for _, count, _, _ in same)
+        usual = sum(count * avg for _, count, avg, _ in same) / total
+        for item, count, avg, holders in same:
+            guess = max(-STRANGE, LIKED * (min(3.0, math.log2(count * len(same) / total)) - 1))
+            out[item] = Worn((count * (usual - avg) + FEW * guess) / (count + FEW), holders)
+    return out
 
 
 @dataclass(frozen=True)
@@ -306,6 +340,16 @@ class Planner:
     def carry(self, comp: Comp) -> KeyUnit | None:
         """主 C 那张关键牌；主 C 不用追（比如五费）时是 None。"""
         return next((k for k in self.keys(comp) if k.weight > 1), None)
+
+    def suits(self, comp: Comp, item: str) -> float:
+        """这件神器（光明装备、纹章）带在这个阵容里，比带同一种别的平均好几名，负数是不合。"""
+        worn = self.stats[comp.id].gear.get(item)
+        return worn.better if worn else -STRANGE
+
+    def holder(self, comp: Comp, item: str) -> str:
+        """这个阵容里多半谁带它，说不准是空。"""
+        worn = self.stats[comp.id].gear.get(item)
+        return next(iter(worn.holders), "") if worn else ""
 
     def tank(self, comp: Comp) -> str:
         """主坦；看不出是空。"""

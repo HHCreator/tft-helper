@@ -114,12 +114,13 @@ class Journal:
         """每回合开始打以前说了怎么打，记一次；三选一的每换一张都重记，选完了补上选的哪张。"""
         now, row = view.now, self.rounds.setdefault(view.now.stage, {})
         if view.choice is not None:
-            row["choice"] = {"cards": {planner.name(c.augment): [c.score, c.text] for c in view.choice.cards}, "best": planner.name(view.choice.best)}
+            row.setdefault("choice", {})[view.choice.kind] = {"cards": {planner.name(c.id): [c.score, c.text] for c in view.choice.cards}, "best": planner.name(view.choice.best)}
         elif "plans" not in row and view.pick is not None and t >= now.since + SETTLED_S:
             row |= {"level": now.level, "gold": now.gold, "health": now.health, "plans": [f"{tip.kind}：{tip.text}" for tip in wording.plans(planner, view)]}
         for pick in now.picks:
-            if pick.picked and "choice" in (said := self.rounds.get(pick.stage, {})):
-                said["choice"]["picked"] = planner.name(pick.picked)
+            said = self.rounds.get(pick.stage, {}).get("choice", {}).get("海克斯" if pick.kind == "augment" else "装备")
+            if said and pick.picked:
+                said["picked"] = planner.name(pick.picked)
 
     def _finish(self, t: float, planner: Planner) -> None:
         """打完了：最后走的是哪条，那几个回合列没列中。"""

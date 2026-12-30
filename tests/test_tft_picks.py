@@ -81,7 +81,7 @@ def choose(planner):  # noqa: F811
 
 
 def texts(choice: P.Choice) -> dict[str, str]:
-    return {c.augment: c.text for c in choice.cards}
+    return {c.id: c.text for c in choice.cards}
 
 
 def test_the_card_for_the_route_wins(choose):
@@ -90,7 +90,7 @@ def test_the_card_for_the_route_wins(choose):
     assert low.best == ROLLS and high.best == EXP
     assert texts(low)[ROLLS] == "给 D，合追三星的首选" and texts(low)[EXP] == "给经验，更合打到后期的路"
     assert texts(high)["DA_AugmentedPower"] == "几条路都能用"
-    assert [c.augment for c in low.cards] == [ROLLS, EXP, "DA_AugmentedPower"]
+    assert [c.id for c in low.cards] == [ROLLS, EXP, "DA_AugmentedPower"]
 
 
 def test_recommended_by_the_site(choose):
@@ -128,8 +128,8 @@ def test_cards_not_wanted_can_be_changed_first(choose):
     assert choose("3-2", [ASHE], ROLLS, EXP, RELIC, changed=(EXP,)).swap == (RELIC,)
 
 
-def test_only_while_choosing_augments(choose, planner):  # noqa: F811
-    assert choose("3-2", [ASHE], "DA_InfinityEdge", kind="item") is None and choose("3-2", [ASHE], "DA_没见过") is None
+def test_only_while_choosing(choose, planner):  # noqa: F811
+    assert choose("3-2", [ASHE], "DA_没见过", kind="item") is None and choose("3-2", [ASHE], "DA_没见过") is None
     assert P.Picks(planner).look(scene(planner, "3-2", on="Ashe", routes=[ASHE])) is None
 
 

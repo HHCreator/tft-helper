@@ -9,6 +9,7 @@
   解锁了，只为凑条件上的可以换下来；
 - 装备栏里合得出、列出来的路要的装备才说，有几件就列几件，挑哪件自己定；二阶段连着输的时候不说，连赢三回合以上时说能多拿几块；
 - 掉了散件、选完海克斯，只说合什么，不催换路；
+- 装备栏里的神器、光明装备、纹章，说给谁带（gear.py）；
 - 快到定阵的回合，最近没怎么看过别人的，提醒看一圈有没有人在用首选的主 C、主坦：抢的人多了要换路，定了再看就晚了。
 """
 
@@ -22,6 +23,7 @@ from typing import Iterable, Iterator, Sequence
 
 from tft_helper import itemplan
 from tft_helper.advisor import unlock_text
+from tft_helper.dev import gear
 from tft_helper.dev.follow import OPEN, REROLL, fillers, held, side
 from tft_helper.dev.lineup import Stand
 from tft_helper.dev.rivals import Rivals
@@ -50,7 +52,7 @@ MOST = 5                      # 一次最多说几句
 class Tip:
     """一句提醒。"""
 
-    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 同行 / 先拿着
+    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 给谁带 / 同行 / 先拿着
     text: str
     units: tuple[str, ...] = ()          # 说的是哪几个英雄、装备：画图标用，也看得出是不是同一件事
     items: tuple[str, ...] = ()
@@ -292,6 +294,12 @@ def bearer(s: Scene, item: str, final: str = "") -> str:
     return next((u for u in usual if u in on), min(often, key=often.__getitem__, default=""))
 
 
+def wearing(s: Scene) -> Iterator[Tip]:
+    """装备栏里的神器、光明装备、纹章给谁带。"""
+    for item, unit, text in gear.wear(s) if s.routes else ():
+        yield Tip("给谁带", text, units=(unit,) if unit else (), items=(item,))
+
+
 def holding(s: Scene) -> Iterator[Tip]:
     """还没定下来：手里哪些牌好几条路都用得上，先别卖。"""
     if len(s.routes) < 2 or s.at >= OPEN[s.routes[0].level][0]:
@@ -319,7 +327,7 @@ def contested_units(planner: Planner, route: Route) -> tuple[str, ...]:
     return tuple(k.unit for k in keys if k.weight > 1 or k.unit == tank)
 
 
-RULES = (buying, swapping, unlocking, wishes, crafting, scouting, holding)      # 急的在前
+RULES = (buying, swapping, unlocking, wishes, crafting, wearing, scouting, holding)      # 急的在前
 
 
 def tips(scene: Scene) -> tuple[Tip, ...]:

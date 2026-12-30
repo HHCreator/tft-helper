@@ -107,6 +107,19 @@ def test_which_augment_to_take(qapp, planner, game):  # noqa: F811
     assert page.choice.isHidden() and "★" not in page.text()
 
 
+def test_which_item_to_take(qapp, planner, game):  # noqa: F811
+    """锻造器几选一：和选海克斯一样写，没有“先换一张看看”。"""
+    log = Log(game.snap, game.table)
+    log.rows = [r for r in game.rows if r.t < 280]
+    log(285, bar=False, choice={"kind": "item", "cards": ["DA_InfinityEdge", "DA_RedBuff", "DA_GargoyleStoneplate"]})(300, choice=None)(301, bar=True)
+    page = LivePage(IconCache())
+    page.set_view(at(planner, log, 290))
+    text = page.choice.text()
+    assert text.count("★") == 1 and text.startswith("<span") and ">装备</span>" in text and "首选的 " in text and "还能换" not in text
+    page.set_view(at(planner, log, 305))
+    assert page.choice.isHidden()
+
+
 def test_who_else_is_on_the_same_cards(qapp, planner, game, zh, table):  # noqa: F811
     """看过别人的棋盘：写首选的主 C、主坦几家在用，卡片上被抢的牌也写。这一局手里还没几张，锤石有人用了，首选就让给德莱文。"""
     log = Log(zh, table)
