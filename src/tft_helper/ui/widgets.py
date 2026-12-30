@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Collection, Iterable, Sequence
+from typing import Collection, Iterable, Mapping, Sequence
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -25,7 +25,7 @@ from tft_helper import advisor
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.ui.icons import IconCache
-from tft_helper.ui.theme import DIM, FONT_FAMILIES, STAR, TEXT, TIER_COLORS, cost_color, e
+from tft_helper.ui.theme import DIM, FONT_FAMILIES, GOOD, STAR, TEXT, TIER_COLORS, cost_color, e
 
 LOCK_FILL = QColor("#2c3170")
 LOCK_RING = QColor("#9aa6ff")
@@ -150,8 +150,8 @@ class UnitTile(QWidget):
     HEIGHT = STAR_PAD + ICON + 3 + NAME_PX + 4
 
     def __init__(self, icons: IconCache, snap: Snapshot, unit_id: str, *, star: int = 0, carry: bool = False,
-                 tier: str = "") -> None:
-        """tier：头像右下角的档位（适不适合带某件装备）。"""
+                 tier: str = "", caption: str = "", tip: str = "") -> None:
+        """tier：头像右下角的档位（适不适合带某件装备）；caption：名字下面再写一行小字；tip：悬停说明最后加一行。"""
         super().__init__()
         self.icons = icons
         self.snap = snap
@@ -159,8 +159,9 @@ class UnitTile(QWidget):
         self.star = star
         self.carry = carry
         self.tier = tier
-        self.setFixedSize(self.WIDTH, self.HEIGHT)
-        self.setToolTip(unit_tooltip(snap, unit_id, star=star))
+        self.caption = caption
+        self.setFixedSize(self.WIDTH, self.HEIGHT + (self.NAME_PX + 3 if caption else 0))
+        self.setToolTip(unit_tooltip(snap, unit_id, star=star) + (f"<br>{e(tip)}" if tip else ""))
         icons.changed.connect(self._icons_changed)
 
     @property
@@ -186,7 +187,12 @@ class UnitTile(QWidget):
         p.setPen(QColor("#ffd9b8") if self.carry else QColor(TEXT))
         fm = QFontMetrics(p.font())
         name = fm.elidedText(self.snap.short_name(self.unit_id), Qt.TextElideMode.ElideRight, self.width())
-        p.drawText(QRectF(0, rect.bottom() + 2, self.width(), self.NAME_PX + 4), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, name)
+        under = QRectF(0, rect.bottom() + 2, self.width(), self.NAME_PX + 4)
+        p.drawText(under, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, name)
+        if self.caption:
+            p.setFont(_font(self.NAME_PX))
+            p.setPen(QColor(GOOD))
+            p.drawText(under.translated(0, self.NAME_PX + 3), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, self.caption)
         p.end()
 
 
@@ -386,14 +392,20 @@ class UnitStrip(QWidget):
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
 
-    def set_units(self, snap: Snapshot, units: Sequence[str], *, stars: Iterable[str] = (), carries: Iterable[str] = ()) -> None:
+    def set_units(self, snap: Snapshot, units: Sequence[str], *, stars: Iterable[str] = (), carries: Iterable[str] = (),
+                  notes: Mapping[str, tuple[str, str]] | None = None) -> None:
+        """notes：英雄 → (名字下面的小字, 悬停说明里加的一行)。"""
         for tile in self.tiles:
             self.flow.removeWidget(tile)
             tile.hide()
             tile.setParent(None)
             tile.deleteLater()
         stars, carries = set(stars), set(carries)
-        self.tiles = [UnitTile(self.icons, snap, u, star=3 if u in stars else 0, carry=u in carries) for u in units]
+        notes = notes or {}
+        self.tiles = [
+            UnitTile(self.icons, snap, u, star=3 if u in stars else 0, carry=u in carries,
+                     caption=notes.get(u, ("", ""))[0], tip=notes.get(u, ("", ""))[1]) for u in units
+        ]
         for tile in self.tiles:
             self.flow.addWidget(tile)
         self.flow.invalidate()

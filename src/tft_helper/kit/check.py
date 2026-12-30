@@ -8,78 +8,31 @@
 from __future__ import annotations
 
 import argparse
-import math
 import re
 import sys
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol, Sequence, TypeVar
+from typing import Any, Callable, Sequence, TypeVar
 
 from tft_helper import advisor
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.metatft import MetaTftError
 from tft_helper.data.models import Comp, comp_tier
 from tft_helper.data.snapshot import MIN_SHARE, Snapshot
+from tft_helper.data.tactics import GAP, MATCH, SITE, SIZE_STEP, SiteError, StatComp, StatSite, closest, doublings, load_site, pair_stats, similarity
+from tft_helper.data.tactics import disagree as too_far
+from tft_helper.data.tactics import place_gaps as place_gaps      # dev/routes_load.py 从这里取
 from tft_helper.kit.cli import Kit, build_label, emit_json, find_comp, pct
-from tft_helper.kit.sites import ACADEMY, TACTICS, Guide, SiteClient, SiteError, StatComp, StatSite, parse_academy, parse_tactics, rank_group
+from tft_helper.kit.sites import ACADEMY, Guide, SiteClient, parse_academy
 
-# 相似度到这个数才算同一个阵容。2026-12-22 用 19.2b 的真实数据逐个看过：0.7 以上的都对，0.6~0.67 的有对有错
-MATCH = 0.7
 # 攻略的主角英雄正好写在 MetaTFT 的阵容名字里时加这么多（心之钢 厄斐琉斯 和 心之钢 瑟提 的英雄几乎一样，靠它分）
 MAIN_BONUS = 0.2
-# 选取率差一倍扣（或加）这么多：一样像时大组对大组，别让选取率 0.2% 的变体抢走 5% 的那一组
-SIZE_STEP = 0.04
-# 两家平均名次差这么多才算有分歧（差一档是 0.25）
-GAP = 0.2
-# 名次 1~8 的标准差，用来估平均名次的误差
-PLACE_SD = 2.3
 
 T = TypeVar("T")
-
-
-class _Board(Protocol):
-    units: tuple[str, ...]
-    carries: tuple[str, ...]
 
 
 # ---------------------------------------------------------------------------
 # 对阵容
 # ---------------------------------------------------------------------------
-
-def similarity(a: _Board, b: _Board) -> float:
-    """两个阵容有多像，0~1：共同的英雄占两边全部英雄的比例，带装备的主力算得更重（一边是主力算 2，两边都是算 3）。"""
-
-    def weight(unit: str) -> int:
-        return 1 + (unit in a.carries) + (unit in b.carries)
-
-    either = set(a.units) | set(b.units)
-    both = set(a.units) & set(b.units)
-    return sum(map(weight, both)) / sum(map(weight, either)) if either else 0.0
-
-
-def closest(board: _Board, options: Sequence[T]) -> tuple[T | None, float]:
-    best = max(options, key=lambda o: similarity(board, o), default=None)
-    return best, similarity(board, best) if best is not None else 0.0
-
-
-def pair_stats(comps: Sequence[Comp], stats: Sequence[StatComp]) -> dict[str, StatComp]:
-    """MetaTFT 阵容 id → tactics.tools 的那一组，一对一，像的先配。
-
-    选取率低于 MIN_SHARE 的小组不用：样本少，而且多半是没成型就出局的局（平均名次 6 以上）。
-    """
-    options = []
-    for comp in comps:
-        for stat in stats:
-            like = similarity(comp, stat)
-            if stat.share >= MIN_SHARE and like >= MATCH:
-                options.append((like - SIZE_STEP * abs(_doublings(comp.share, stat.share)), comp.id, stat))
-    out: dict[str, StatComp] = {}
-    used: set[StatComp] = set()
-    for _, comp_id, stat in sorted(options, key=lambda o: -o[0]):
-        if comp_id not in out and stat not in used:
-            out[comp_id] = stat
-            used.add(stat)
-    return out
-
 
 def pair_guides(comps: Sequence[Comp], found: Sequence[Guide]) -> tuple[dict[str, list[Guide]], list[Guide]]:
     """(MetaTFT 阵容 id → 讲它的攻略, 对不上任何阵容的攻略)。一个阵容可以有几篇攻略，最有代表性的在前。"""
@@ -87,7 +40,7 @@ def pair_guides(comps: Sequence[Comp], found: Sequence[Guide]) -> tuple[dict[str
     alone: list[Guide] = []
     for guide in found:
         options = [
-            (like + MAIN_BONUS * (guide.main in comp.name_ids) + SIZE_STEP * _doublings(comp.share, MIN_SHARE), like, comp)
+            (like + MAIN_BONUS * (guide.main in comp.name_ids) + SIZE_STEP * doublings(comp.share, MIN_SHARE), like, comp)
             for comp in comps
             if (like := similarity(comp, guide)) >= MATCH
         ]
@@ -98,11 +51,6 @@ def pair_guides(comps: Sequence[Comp], found: Sequence[Guide]) -> tuple[dict[str
         # 平常就能玩的在前（X 档要特定的海克斯、装备），然后是上了榜的、更像的
         paired.setdefault(comp.id, []).append(((guide.tier == "X", not guide.listed, -like), guide))
     return {cid: [g for _, g in sorted(rows, key=lambda r: r[0])] for cid, rows in paired.items()}, alone
-
-
-def _doublings(a: float, b: float) -> float:
-    """a 是 b 的 2 的几次方倍；太小的选取率按 0.01% 算。"""
-    return math.log2(max(a, 1e-4) / max(b, 1e-4))
 
 
 # ---------------------------------------------------------------------------
@@ -134,10 +82,7 @@ class Row:
     @property
     def disagree(self) -> bool:
         """两家数据差得多，而且不是样本少造成的（超过两倍误差）。"""
-        if self.stat is None or not self.comp.count:
-            return False
-        noise = PLACE_SD * math.sqrt(1 / self.comp.count + 1 / self.stat.count)
-        return abs(self.gap) >= max(GAP, 2 * noise)
+        return self.stat is not None and too_far(self.comp, self.stat)
 
     @property
     def agreed_good(self) -> bool:
@@ -256,27 +201,11 @@ def _load(s: Snapshot, fresh: bool) -> tuple[StatSite | None, tuple[Guide, ...] 
 
     try:
         number = re.search(r"\d+", s.tft_set)
-        site = attempt(lambda: _tactics(client, s))
+        site = attempt(lambda: load_site(client, s))
         found = attempt(lambda: parse_academy(client.academy(int(number.group()) if number else 0), s))
         return site, found, problems
     finally:
         client.close()
-
-
-def _tactics(client: SiteClient, s: Snapshot) -> StatSite:
-    group, ranks = rank_group(s.ranks_used or s.ranks)
-    return parse_tactics(client.tactics(group), ranks, s)
-
-
-def place_gaps(s: Snapshot, fresh: bool = False) -> dict[str, float]:
-    """阵容 id → tactics.tools 的平均名次减 MetaTFT 的，只有两家都有的阵容（开发者功能“选路”用）。连不上时抛 SiteError。"""
-    client = SiteClient(fresh=fresh)
-    try:
-        site = _tactics(client, s)
-    finally:
-        client.close()
-    comps = {c.id: c for c in s.comps}
-    return {comp_id: stat.avg - comps[comp_id].avg for comp_id, stat in pair_stats(s.comps, site.comps).items()}
 
 
 def _metatft_levels(kit: Kit, comp: Comp) -> dict[int, tuple[float, float]]:
@@ -311,9 +240,9 @@ def _print_sources(kit: Kit, s: Snapshot, site: StatSite | None, found: Sequence
         wanted = rank_filter.label(s.ranks_used or s.ranks)
         note = "" if ranks == wanted else f"（没有单独的“{wanted}”数据，用最接近的）"
         days = " 到 ".join(d[5:] for d in site.dates if d)
-        print(f"{TACTICS} {site.patch}（排位，{ranks}{note}，{days}，{site.count:,} 个阵容样本）")
+        print(f"{SITE} {site.patch}（排位，{ranks}{note}，{days}，{site.count:,} 个阵容样本）")
         if s.patch and site.patch != s.patch:   # 刚更新版本的那一两天
-            print(f"注意：MetaTFT 是 {s.patch}，{TACTICS} 是 {site.patch}，版本不一样，名次不能直接比")
+            print(f"注意：MetaTFT 是 {s.patch}，{SITE} 是 {site.patch}，版本不一样，名次不能直接比")
     if found is not None:
         latest = max((g.updated for g in found), default="")
         print(f"{ACADEMY}（高手排的档，{len(found)} 篇攻略，最近更新 {latest[5:]}；X=要有特定的海克斯或装备才玩，*=没上榜的变体）")
@@ -355,13 +284,13 @@ def _print_row(s: Snapshot, report: Report, row: Row, levels: dict[int, tuple[fl
     print(f"【{comp.name}】[{comp.id}] 综合 {comp_tier(row.avg)} {row.avg:.2f} —— {row.verdict}")
     print(f"MetaTFT        {comp.tier} {comp.avg:.2f}  top4 {pct(comp.top4)}%  win {pct(comp.win)}%  pick {pct(comp.share)}%  n={comp.count:,}")
     if stat:
-        print(f"{TACTICS}  {comp_tier(stat.avg)} {stat.avg:.2f}  top4 {pct(stat.top4)}%  win {pct(stat.win)}%  pick {pct(stat.share)}%  "
+        print(f"{SITE}  {comp_tier(stat.avg)} {stat.avg:.2f}  top4 {pct(stat.top4)}%  win {pct(stat.win)}%  pick {pct(stat.share)}%  "
               f"n={stat.count:,}  相似度 {similarity(comp, stat):.2f}")
     elif site:
         near, like = closest(comp, [g for g in site.comps if g.share >= MIN_SHARE])
         if near is not None:
             owner = next((r.comp.name for r in report.rows if r.stat is near), "")
-            print(f"{TACTICS}  没有单独的一组，最像的是{f'对到“{owner}”的那组' if owner else ''}"
+            print(f"{SITE}  没有单独的一组，最像的是{f'对到“{owner}”的那组' if owner else ''}"
                   f"（相似度 {like:.2f}，平均 {near.avg:.2f}）：{_names(s, near.units)}")
     for g in row.guides:
         print(f"{ACADEMY}    {_guide_tier(g)} {g.title}（{g.subtitle}，{g.style}，{g.updated[5:]} 更新，相似度 {similarity(comp, g):.2f}）{g.url}")
@@ -395,7 +324,7 @@ def _print_units(s: Snapshot, row: Row) -> None:
         print(f"  {name}：{'；'.join(parts) or '一样'}")
 
     if row.stat:
-        compare(TACTICS, row.stat.units, row.stat.unit_rates)
+        compare(SITE, row.stat.units, row.stat.unit_rates)
     if row.guide:
         compare(ACADEMY, row.guide.units, {})
 
@@ -409,7 +338,7 @@ def _print_items(s: Snapshot, row: Row) -> None:
         if build:
             parts.append("MetaTFT 推荐 " + build_label(s, build.items))
         if stat and stat.items.get(unit):
-            parts.append(f"{TACTICS} 常带 " + "、".join(f"{s.name(i)} {pct(rate, 0)}%" for i, rate in stat.items[unit][:4]))
+            parts.append(f"{SITE} 常带 " + "、".join(f"{s.name(i)} {pct(rate, 0)}%" for i, rate in stat.items[unit][:4]))
         if guide and guide.items.get(unit):
             parts.append("攻略 " + build_label(s, guide.items[unit]))
         if parts:
@@ -419,9 +348,9 @@ def _print_items(s: Snapshot, row: Row) -> None:
 def _print_lone(s: Snapshot, report: Report) -> None:
     for stat, comp, like in report.lone_stats:
         near = f"（最像 {comp.name}，相似度 {like:.2f}）" if comp else ""
-        print(f"  {TACTICS} {_stat_cell(stat.avg, stat.share)}：{_names(s, stat.units)}{near}")
+        print(f"  {SITE} {_stat_cell(stat.avg, stat.share)}：{_names(s, stat.units)}{near}")
     for guide, stat in report.lone_guides:
-        data = f"；{TACTICS} 平均 {stat.avg:.2f}，{stat.count:,} 局" if stat else ""
+        data = f"；{SITE} 平均 {stat.avg:.2f}，{stat.count:,} 局" if stat else ""
         print(f"  {ACADEMY} {_guide_tier(guide)} {guide.title}（{guide.subtitle}，{guide.style}）：{_names(s, guide.units)}{data} {guide.url}")
 
 
@@ -429,7 +358,7 @@ def _print_lone(s: Snapshot, report: Report) -> None:
 
 def _stat_json(g: StatComp) -> dict[str, Any]:
     return {
-        "site": TACTICS, "avg": g.avg, "tier": comp_tier(g.avg), "top4": g.top4, "win": g.win, "share": g.share, "count": g.count,
+        "site": SITE, "avg": g.avg, "tier": comp_tier(g.avg), "top4": g.top4, "win": g.win, "share": g.share, "count": g.count,
         "units": g.units, "carries": g.carries,
     }
 
