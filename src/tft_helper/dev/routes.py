@@ -54,6 +54,7 @@ OTHERS_GONE = 0.15       # 同费的其他牌平均被拿走多少
 OPENED = 1               # 你大搜的时候，这一费平时另外解锁了几种：解锁一种，牌池里就多一种，要追的那张就少见一点
 STILL_COMING = 0.6       # 你大搜的时候，别人已经拿到最后张数的几成
 START = {2: 5, 3: 4, 4: 1}            # 平时开始大搜时手里几张（按费用）
+PACE: dict[int, Round] = {4: (2, 2), 5: (2, 5), 6: (3, 2), 7: (3, 5), 8: (4, 2), 9: (5, 2), 10: (6, 6)}     # 没有统计的等级，当平时这回合升到
 RIVAL_HOLDS = {2: 6.0, 3: 6.0, 4: 2.5}    # 一家同行这时大约拿着几张
 TIE = 0.25               # 差这么多名以内当一样强（MetaTFT 一档的宽度）
 MIN_FIT = 0.65           # 手里的装备至少顶得上这个阵容最想要的同样几件的这么多，才算接得上
@@ -121,6 +122,7 @@ class CompStats:
     versus: dict[str, float]                             # 同桌多一家某个阵容时，平均名次变化多少
     tables: dict[int, int]                               # 一局里有几家玩这个阵容 → 局数（versus 用的那批局）
     early: dict[int, dict[str, float]] = field(default_factory=dict)      # 几级 → 这时候场上的英雄 → 出场率（每级最常见的十套过渡阵容合起来）
+    levels: dict[int, Round] = field(default_factory=dict)                # 几级 → 平时哪回合升到
 
     @property
     def boards(self) -> int:
@@ -157,6 +159,7 @@ def parse_stats(raw: Mapping[str, Any], snap: Snapshot, generic: Mapping[str, st
             seen.update(dict.fromkeys(filter(None, units), count))
         if total := sum(count for _, count in boards):
             early[int(level)] = {unit: count / total for unit, count in seen.items()}
+    levels = {int(row["level"]): (int(row["stage"]), int(row["round"])) for row in res.get("levels") or [] if row.get("stage") and row.get("round")}
     rerolls = {int(k): v for k, v in (res.get("rerolls") or {}).items() if str(k).isdigit()}
     games = max((int(v.get("matches") or 0) for v in rerolls.values()), default=0)
     if not stars or not games:
@@ -167,6 +170,7 @@ def parse_stats(raw: Mapping[str, Any], snap: Snapshot, generic: Mapping[str, st
         versus={str(x["against"]): float(x["place_change"]) for x in res.get("counters") or [] if x.get("place_change") is not None},
         tables={int(float(k)): int(v) for k, v in (res.get("players") or {}).items()},
         early=early,
+        levels=levels,
     )
 
 
@@ -304,6 +308,10 @@ class Planner:
         """在几级大搜。"""
         rolls = self.stats[comp.id].rolls
         return max(LOCK, key=lambda lv: rolls.get(lv, 0))
+
+    def pace(self, comp: Comp) -> dict[int, Round]:
+        """走这条路的人平时哪回合升到几级。"""
+        return PACE | self.stats[comp.id].levels
 
     def shops(self, comp: Comp) -> tuple[int, int]:
         """(按几级的概率算, 大搜期间一共看几次商店)：平均花钱搜的次数，加上每回合自动刷新的。"""

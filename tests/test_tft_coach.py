@@ -404,17 +404,6 @@ def test_when_to_craft(planner):  # noqa: F811
     assert said(T.crafting, replace(worn, now=replace(worn.now, bench=tuple(bench("BFSword"))))) == []      # 拳套带在英雄身上了
 
 
-def test_saving_or_rolling_at_four_two(planner):  # noqa: F811
-    s = lambda **more: scene(planner, "4-2", on="Nasus KSante Galio", routes=[THRESH], **more)  # noqa: E731
-    assert said(T.saving, s(health=80, gold=50, level=7)) == ["血量 80，够稳：默认攒钱升 9 级，不急着把钱搜光"]
-    (at_eight,) = said(T.saving, s(health=40, gold=50, level=8, xp=[0, 68]))
-    assert at_eight.startswith("血量 40，偏低：8 级把剩下的 50 块都搜掉，") and at_eight.endswith("%")
-    (at_seven,) = said(T.saving, s(health=40, gold=50, level=7, xp=[20, 48]))
-    assert "花 28 块升 8 级，再把剩下的 22 块都搜掉" in at_seven
-    assert "7 级把剩下的 10 块都搜掉" in said(T.saving, s(health=40, gold=10, level=7, xp=[20, 48]))[0]          # 升不起
-    assert said(T.saving, s(health=None)) == [] and said(T.saving, scene(planner, "3-6", on="Nasus", health=40, routes=[THRESH])) == []
-
-
 def test_cards_that_fit_several_routes_are_kept(planner):  # noqa: F811
     s = scene(planner, "2-5", on="Olaf Nasus", routes=[DRAVEN, ASHE])
     both = {u for u in units("Olaf Nasus") if all(u in planner.snap.comp(i).units for i in (DRAVEN, ASHE))}

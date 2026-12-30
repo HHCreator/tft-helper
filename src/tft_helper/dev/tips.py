@@ -1,14 +1,13 @@
 """对局里什么时候提醒什么（开发者功能）：看现在的局面和选路列的几条路，每条规矩出一两句话。
 
-只管“现在该说什么”，上一次说过什么、换没换首选是 coach.py 的事。不联网、不碰界面。规矩和为什么这样定，写在模型计划书里（只有自己看得到）；
-这里只有规矩本身：
+只管“现在该说什么”，上一次说过什么、换没换首选是 coach.py 的事；升级、搜牌、留多少钱在 economy.py，场上换谁在 lineup.py。
+不联网、不碰界面。规矩和为什么这样定，写在模型计划书里（只有自己看得到）；这里只有规矩本身：
 
 - 商店里来了前三条用得上的四费五费、首选的关键牌，马上说；四阶段起多半定下来了，只说首选用得上的；
 - 选秀前一回合（几-3）和选秀时，列最想要的散件和英雄，各给哪条路；
 - 首选的主要英雄还没解锁的，写条件、凑到多少、谁凑得上，赶在打野怪的几-7；别的路要的，手里的人已经够凑齐条件时才说。
   解锁了，只为凑条件上的可以换下来；
 - 装备栏里合得出、列出来的路要的装备才说，有几件就列几件，挑哪件自己定；二阶段连着输的时候不说，连赢三回合以上时说能多拿几块；
-- 到了 4-2，血多就攒钱升 9，血少就说现在搜有几成；
 - 掉了散件、选完海克斯，只说合什么，不催换路。
 """
 
@@ -23,7 +22,7 @@ from typing import Iterable, Iterator, Sequence
 from tft_helper import itemplan
 from tft_helper.advisor import unlock_text
 from tft_helper.dev.follow import OPEN, fillers, held
-from tft_helper.dev.routes import ODDS, Hand, Planner, Round, Route, hit_chance, round_text
+from tft_helper.dev.routes import Hand, Planner, Round, Route, round_text
 from tft_helper.vod.game import star_guess
 from tft_helper.vod.now import Now
 from tft_helper.vod.unlock import wanted
@@ -36,9 +35,6 @@ CAROUSEL, CREEPS = 4, 7       # 每阶段第几回合选秀、打野怪
 WISHES, HEROES = 3, 3         # 选秀的愿望单列几件散件、几个英雄
 STREAK = ((6, 3), (5, 2), (3, 1))        # 连着赢（输）这么多回合以上，每回合多给几块。S19 和以前一样
 HOT = 3                       # 连赢这么多回合以上，值得为它早点合装备
-STEADY = 55                   # 到了 4-2，血比这多就攒钱升 9
-DECIDE = ((4, 1), (4, 3))     # 从哪回合到哪回合说攒钱还是搜牌
-ROLL, XP = 2, 4               # 刷新一次几块；一次买几点经验（也是几块）
 LOCKED = 2                    # 没解锁的最多说几个
 LEVEL_SOON = 1                # 解锁条件要几级起才算的，差这么多级以内才说
 BEFORE_CAROUSEL = re.compile(r"第\s*(\d)\s*阶段选秀前")       # 过了就再也解锁不了
@@ -50,7 +46,7 @@ MOST = 5                      # 一次最多说几句
 class Tip:
     """一句提醒。"""
 
-    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 攒钱 / 搜牌 / 先拿着
+    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 先拿着
     text: str
     units: tuple[str, ...] = ()          # 说的是哪几个英雄、装备：画图标用，也看得出是不是同一件事
     items: tuple[str, ...] = ()
@@ -278,31 +274,6 @@ def bearer(s: Scene, item: str) -> str:
     return next((u for u in usual if u in s.now.board), on[0] if on else "")
 
 
-def saving(s: Scene) -> Iterator[Tip]:
-    """到了 4-2：血多攒钱升 9，血少说现在搜有几成。只有 8 级搜的路才有得选。"""
-    route, health = next(iter(s.routes), None), s.now.health
-    if route is None or health is None or not DECIDE[0] <= s.at <= DECIDE[1] or route.level < 8:
-        return
-    if health > STEADY:
-        yield Tip("攒钱", f"血量 {health}，够稳：默认攒钱升 9 级，不急着把钱搜光")
-        return
-    level, gold, key = s.now.level or 0, s.now.gold or 0, s.planner.carry(route.comp)
-    if key is None or level not in ODDS or s.have(key.unit) >= key.need or key.unit in s.hand.sealed:
-        return
-    cost = to_next_level(s) if level == route.level - 1 else None          # 还差一级的，先算上升级要花的
-    first = f"花 {cost} 块升 {level + 1} 级，再" if cost is not None and gold - cost >= ROLL else ""
-    if first:
-        level, gold = level + 1, gold - cost
-    chance = hit_chance(level, key.cost, key.need, gold // ROLL + 1, s.have(key.unit), round(s.planner.usual[key.unit], 2), s.planner.others(key.unit))
-    yield Tip("搜牌", f"血量 {health}，偏低：{first or f'{level} 级'}把剩下的 {gold} 块都搜掉，{s.name(key.unit)}（有 {s.have(key.unit)} 张）凑到两星大约 {chance:.0%}", units=(key.unit,))
-
-
-def to_next_level(s: Scene) -> int | None:
-    """升到下一级还要花几块：4 块钱 4 点经验。没看清经验时是 None。"""
-    have, need = s.now.last.get("xp") or (0, 0)
-    return -(-(need - have) // XP) * XP if need > have else None
-
-
 def holding(s: Scene) -> Iterator[Tip]:
     """还没定下来：手里哪些牌好几条路都用得上，先别卖。"""
     if len(s.routes) < 2 or s.at >= OPEN[s.routes[0].level][0]:
@@ -312,7 +283,7 @@ def holding(s: Scene) -> Iterator[Tip]:
         yield Tip("先拿着", f"{s.names(many)}：两条路以上用得上，先别卖", units=tuple(many))
 
 
-RULES = (buying, swapping, unlocking, wishes, crafting, saving, holding)      # 急的在前
+RULES = (buying, swapping, unlocking, wishes, crafting, holding)      # 急的在前
 
 
 def tips(scene: Scene) -> tuple[Tip, ...]:
