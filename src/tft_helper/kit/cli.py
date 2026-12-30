@@ -520,6 +520,12 @@ def cmd_check(kit: Kit, a: argparse.Namespace) -> int:
     return check.cmd_check(kit, a)
 
 
+def cmd_pair(kit: Kit, a: argparse.Namespace) -> int:
+    from tft_helper.kit import pair_cli   # 它要用这个文件里的 Kit，写在开头会互相引用
+
+    return pair_cli.cmd_pair(kit, a)
+
+
 def cmd_route(kit: Kit, a: argparse.Namespace) -> int:
     from tft_helper.dev import routes_cli   # 开发者功能，用到时才加载
 
@@ -657,6 +663,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("name", nargs="*", help="只看一个阵容的详细对照（名字、英雄名、id 或 #序号）；不写就列总表")
     sp.add_argument("--all", action="store_true", help="列出全部阵容，包括冷门的和别的网站没有的")
     sp.set_defaults(fn=cmd_check)
+
+    sp = sub.add_parser("pair", parents=[common], help="棋子搭配：一个英雄配谁、开什么羁绊、带什么最好（tactics.tools、MetaTFT）")
+    sp.add_argument("name", nargs="*", help="1 到 3 个英雄或羁绊；羁绊后面可以跟人数，如 pair 巴德 迅击鼓手3")
+    sp.add_argument("--sort", choices=("beyond", "gain", "share"), default="beyond",
+                    help="beyond 按合不合得来（默认），gain 按一起时的名次，share 按常不常一起上")
+    sp.add_argument("--min-share", type=float, default=2, metavar="百分比", help="只列这些棋盘里出现过这么多的（默认 2%%）")
+    sp.add_argument("--fetch", action="store_true", help="改为下载整份搭配存在本机，给开发者功能的“实时”页用")
+    sp.set_defaults(fn=cmd_pair)
 
     sp = sub.add_parser("route", parents=[common], help="选路（开发者功能）：手里的英雄、装备、海克斯最指着哪几条路")
     sp.add_argument("items", nargs="*", help="手里的装备，散件和合好的都写，有两件就写两次；常用的俗称也认，如 羊刀")

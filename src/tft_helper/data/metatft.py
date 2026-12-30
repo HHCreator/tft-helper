@@ -99,9 +99,9 @@ class MetaTftClient:
         return self.get(f"{API}/tft-comps-api/comps_data", {"queue": self.queue})
 
     def comps_stats(self, patch: str = "current") -> dict[str, Any]:
-        return self.get(f"{API}/tft-comps-api/comps_stats", self._stat_params(patch))
+        return self.get(f"{API}/tft-comps-api/comps_stats", self.stat_params(patch))
 
-    def _stat_params(self, patch: str) -> dict[str, Any]:
+    def stat_params(self, patch: str = "current") -> dict[str, Any]:
         """名次统计的几个接口共用的筛选：排位、版本、最近几天、段位（样本太少时允许 MetaTFT 自己放宽）。"""
         return {
             "queue": self.queue,
@@ -124,10 +124,10 @@ class MetaTftClient:
         return self.get(f"{API}/tft-comps-api/unit_items_processed")
 
     def items_matches(self, patch: str = "current") -> dict[str, Any]:
-        return self.get(f"{API}/tft-stat-api/items_matches", self._stat_params(patch))
+        return self.get(f"{API}/tft-stat-api/items_matches", self.stat_params(patch))
 
     def item_detail(self, item_id: str, patch: str = "current") -> dict[str, Any]:
-        return self.get(f"{API}/tft-stat-api/item_detail", {**self._stat_params(patch), "itemName": item_id})
+        return self.get(f"{API}/tft-stat-api/item_detail", {**self.stat_params(patch), "itemName": item_id})
 
     def lookup(self, tft_set: str, lang: str = "zh_cn") -> dict[str, Any]:
         if lang not in LANGS:
