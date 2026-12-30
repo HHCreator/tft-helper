@@ -90,6 +90,11 @@ class Scene:
         """手里几张。"""
         return (self.hand.copies or {}).get(unit, 0)
 
+    def star(self, unit: str) -> int:
+        """现在几星：照买过几张估的，打的时候看到更高的照看到的。"""
+        seen = next((r.stars for r in reversed(self.now.rounds) if r.board), {})
+        return max(star_guess(self.have(unit)), seen.get(unit, 1))
+
     def name(self, ident: str) -> str:
         return self.planner.name(ident)
 
@@ -154,7 +159,7 @@ def buying(s: Scene) -> Iterator[Tip]:
         routes, have, key, cost = s.using(unit), s.have(unit), keys.get(unit), s.planner.snap.unit_cost(unit)
         useful = routes and have < max(PAIR if cost >= DEAR else 0, key.need if key else 0) and (s.at < SETTLED or s.routes[0] in routes)
         star = star_guess(have + sale[unit])
-        lack = COPIES[star] - have if unit in on and have and star > star_guess(have) else 0
+        lack = COPIES[star] - have if unit in on and have and star > s.star(unit) else 0
         if lack and s.now.gold is not None and s.now.gold < lack * cost:
             lack = 0
         if not useful and not lack:
