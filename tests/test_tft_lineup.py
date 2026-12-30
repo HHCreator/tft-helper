@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tft_helper.data.models import Comp, Trait, Unit, UnitBuild
+from tft_helper.data.models import Comp, CompTrait, Trait, Unit, UnitBuild
 from tft_helper.data.pairs import Around, Pairs, PairSet, Totals
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.lineup import FIXES, Lineup, heir_text, perk, swap_text
@@ -56,10 +56,11 @@ def snap() -> Snapshot:
     return found
 
 
-def route(*units: str, carry: str = "", tank: str = ""):
-    """一条路：最后要这些人，主 C、主坦照推荐出装认（主坦带的都是肉装）。"""
+def route(*units: str, carry: str = "", tank: str = "", **tiers: int):
+    """一条路：最后要这些人，主 C、主坦照推荐出装认（主坦带的都是肉装）。tiers：最后开的羁绊，第几档。"""
     builds = tuple(UnitBuild(u, items, 100, 4.0, 0.0) for u, items in ((carry, ("剑",) * 3), (tank, ("甲",) * 3)) if u)
-    return SimpleNamespace(comp=Comp("1", "路", "A", 4.3, None, None, 0.02, 100, units, builds=builds))
+    traits = tuple(CompTrait(f"T_{list(TRAITS).index(t)}", tier, None) for t, tier in tiers.items())
+    return SimpleNamespace(comp=Comp("1", "路", "A", 4.3, None, None, 0.02, 100, units, traits=traits, builds=builds))
 
 
 class Table:
@@ -70,13 +71,13 @@ class Table:
         self.lineup = Lineup(self.planner, TraitTable.from_snapshot(snap, quick=True), pairs)
         self.name = snap.short_name
 
-    def now(self, board: str, bench: str = "", shop: str = "", *, level: int = 0, gold: int = 30, best: str = "", two: str = "", sealed: str = "", emblems=()):
+    def now(self, board: str, bench: str = "", shop: str = "", *, at=(2, 5), level: int = 0, gold: int = 30, best: str = "", two: str = "", sealed: str = "", emblems=()):
         on = tuple(board.split())
         copies = Counter({u: 1 for u in (*on, *bench.split())}) + Counter({u: 2 for u in two.split()})
-        last = Round("2-5", 0, 30, level=level or len(on), size=len(on))
+        last = Round("%d-%d" % at, 0, 30, level=level or len(on), size=len(on))
         last.board = BoardGuess(on, {u: 1.0 for u in on}, tuple(emblems))
         last.fought = {u: 1 for u in best.split()}
-        hand = Hand(copies=copies, on=frozenset(on), now=(2, 5), sealed=frozenset(sealed.split()))
+        hand = Hand(copies=copies, on=frozenset(on), now=at, sealed=frozenset(sealed.split()))
         return SimpleNamespace(rounds=(last,), hand=hand, shop=tuple(shop.split()), gold=gold, level=level or len(on), last={})
 
     def look(self, *args, routes=(), **more):
@@ -218,6 +219,35 @@ def test_a_good_match_does_not_outweigh_a_star(snap):
     fond = Table(snap, pairs=together(巴德=4.4, 吉格斯=5.2))
     assert fond.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜 吉格斯", two="吉格斯 塔里克 凯南").swap is None
     assert fond.said("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜 吉格斯") == "巴德 换下 吉格斯：1 费换成 3 费，迅击鼓手 2 还在，巴德 和 芸阿娜 搭得好"
+
+
+def test_from_stage_four_the_last_board_comes_first(table):
+    """过渡的时候换下最后要上的 1 费、多开一档羁绊是值得的；四阶段起照最后的阵容摆，不为多开一档拆它。"""
+    end = route("佐伊", "德莱文", "锤石", carry="德莱文", tank="锤石")
+    where = "芸阿娜 佐伊 塔里克 凯南", "吉格斯 韦鲁斯"
+    early, late = (table.look(*where, routes=(end,), best="芸阿娜", two="芸阿娜 塔里克 凯南", at=at) for at in ((3, 5), (4, 1)))
+    assert early.swap.out == ("佐伊",) and "多开 迅击鼓手 2" in early.swap.good[0] and late.swap is None
+
+
+def test_traits_of_the_last_board_are_not_broken_late(table):
+    """四阶段起为一张贵两费的牌少一档羁绊是值得的，除非首选最后也要开到这一档。"""
+    where = "芸阿娜 吉格斯 韦鲁斯 塔里克 凯南", "德莱文"
+    look = lambda end: table.look(*where, routes=(end,), best="芸阿娜", two="芸阿娜 韦鲁斯 塔里克 凯南", at=(4, 2)).swap  # noqa: E731
+    assert look(route("锤石")).out == ("吉格斯",) and look(route("锤石", 迅击鼓手=2)) is None
+
+
+def test_the_ones_the_first_choice_is_about_stay(snap):
+    """首选少不了的那几个上了场就不换下，哪怕还是 1 星、还不是他在输出。"""
+    end = route("吉格斯", "锤石", carry="吉格斯", tank="锤石")
+    where = "芸阿娜 吉格斯 塔里克 凯南", "巴德"
+    assert Table(snap).look(*where, routes=(route("锤石"),), best="芸阿娜", two="芸阿娜 塔里克 凯南").swap.out == ("吉格斯",)
+    assert Table(snap).look(*where, routes=(end,), best="芸阿娜", two="芸阿娜 塔里克 凯南").swap is None
+    assert Table(snap, needs=("吉格斯",)).look(*where, routes=(route("锤石"),), best="芸阿娜", two="芸阿娜 塔里克 凯南").swap is None
+
+
+def test_two_for_two_says_what_they_cost(table):
+    found = table.said("芸阿娜 塔里克 凯南 佐伊 奇亚娜", "德莱文 巴德", best="芸阿娜", two="芸阿娜 塔里克 凯南")
+    assert found == "巴德、德莱文 换下 佐伊、奇亚娜：给芸阿娜多开 迅击鼓手 2，1、2 费换成 3、3 费"
 
 
 def test_what_a_trait_is_good_for(snap):

@@ -1,17 +1,18 @@
 """场上怎么摆（开发者功能）：手里的、商店里买得起的，换一两个上场，现在就更能打。
 
 过渡不是一直上那几个打工的人，要看着场上的临时主 C、主坦：来了更贵的牌，或者换一个人能给主 C 多开一个输出羁绊、
-给主坦多开一个肉羁绊，就换。换不换要取舍，几样东西都折成“多开一档羁绊大约 1 分”来比：
+给主坦多开一个肉羁绊，就换。换不换要取舍，几样东西都折成分来比：
 
-- 羁绊：多开一档，主 C、主坦吃得到的算 HELPS 分，吃不到的算 IDLE 分。给钱的羁绊帮不上打架，不叫人去开；已经开着的攒到一半，也不叫人拆；
-- 星级：每升一星 STAR 分；
-- 费用：每贵一费 COST 分；
-- 首选最后也要他的，加 ENDING 分：早晚要上，来了就不用再上打工的了；
-- 搭配：两两之间搭得好的加分，不搭的扣分（bonds.py）。每个人和别人平均每好一名算 BOND 分，没有数据就不算。
+- 星级、费用：每升一星 STAR 分，每贵一费 COST 分，整局一样；
+- 羁绊：多开一档，主 C、主坦吃得到的算 helps 分，吃不到的算 idle 分。给钱的羁绊帮不上打架，不叫人去开；已经开着的攒到一半，也不叫人拆；
+- 搭配：两两之间搭得好的加分，不搭的扣分（bonds.py）。每个人和别人平均每好一名算 bond 分，没有数据就不算；
+- 首选最后也要他的，加 ending 分：早晚要上，来了就不用再上打工的了。首选最后也要开的羁绊，每档至少算 LASTING 分。
+
+后三样分两段算：过渡的时候（EARLY）羁绊和搭配算得重；四阶段起（LATE）照最后的阵容摆，首选要的人算得重，别的羁绊和搭配算得轻。
 
 所以 1 星的一费换成三费，羁绊不少就该换；2 星的一费换成 1 星的三费不划算，除非还能多开羁绊。
 
-临时主 C、主坦身上带着装备，平时不换他们。首选的主 C、主坦来了，而且不比他们差，才说把装备交过去：
+临时主 C、主坦身上带着装备，平时不换他们；首选少不了的那几个（名字里的、主 C、主坦）上了场，也不换下。首选的主 C、主坦来了，而且不比他们差，才说把装备交过去：
 主 C、主坦的星级和费用算双份（装备是照他们的底子放大的），交过去更好才说。正在凑首选的解锁条件的人也不拆。
 
 分量是照录像里每回合的输赢定的，换赛季不用改；哪种羁绊帮谁照说明里的字认，没有说明的和光看字会认错的写在 FIXES，换赛季要看一遍。
@@ -41,11 +42,10 @@ from tft_helper.vod.now import Now
 from tft_helper.vod.unlock import wanted
 
 STAR, COST = 1.7, 0.6         # 升一星、贵一费各算几分
-HELPS, IDLE = 1.3, 0.7        # 多开一档羁绊：主 C、主坦吃得到的，吃不到的
 PAYING = 100.0                # 给钱的羁绊已经开着，少一档扣这么多：等于不许
 BODY = 0.7                    # 多上一个人，光是人就值这么多
-ENDING, SHARED = 0.5, 0.2     # 首选最后也要他；别的列着的路要他
-BOND = 1.2                    # 搭配：每个人和别人平均每好一名
+SHARED = 0.2                  # 首选不要、别的列着的路要他
+LASTING = 1.3                 # 多开一档羁绊，首选最后也要开到这一档的，至少算这么多
 UNBALANCED = 0.5              # 前排（后排）每少一个
 FRONT, BACK = 0.4, 0.3        # 场上至少这么大比例是前排、是后排
 EFFORT = 0.15                 # 每多换一个人要多出这么多分：分数差不多就少换几个
@@ -64,6 +64,21 @@ MONEY = re.compile("金币|珠光贵气")
 TEAM = re.compile("你的队伍|你的小队|友军")
 PHYSICAL, MAGIC = re.compile("物理加成"), re.compile("法术加成")
 ANYONE = re.compile("攻击速度|伤害增幅|暴击|法力|弹射|再额外发射|属性|强化|聚光灯")
+
+
+
+@dataclass(frozen=True)
+class Weights:
+    """前后不一样的几样各算几分。"""
+
+    helps: float                         # 多开一档羁绊，主 C、主坦吃得到的
+    idle: float                          # 他们吃不到的
+    bond: float                          # 搭配，每个人和别人平均每好一名
+    ending: float                        # 首选最后也要他
+
+
+EARLY, LATE = Weights(1.3, 1.0, 1.6, 0.5), Weights(0.6, 0.5, 0.5, 1.5)
+LATE_FROM = (4, 1)                                      # 从这回合起照后一套算
 
 Leads = tuple[str, str]                                 # (主 C, 主坦)，没有是空
 Ways = tuple[tuple[str, ...], tuple[str, ...]]          # (换下谁, 上谁)
@@ -148,9 +163,11 @@ class _Case:
     fixed: frozenset[str]                # 不能换下去的
     pick: frozenset[str]                 # 首选最后要谁
     others: frozenset[str]               # 别的列着的路要谁
+    ends: tuple[tuple[str, int], ...]    # 首选最后开的羁绊 → 第几档
     paying: tuple[tuple[str, int], ...]  # 开着的给钱的羁绊 → 第几档
     heirs: Heirs = ()                    # 首选的主 C、主坦已经在手里，可以接过装备
     up: bool = False                     # 照升一级以后算的
+    points: Weights = EARLY
 
     @cached_property
     def star(self) -> dict[str, int]:
@@ -159,6 +176,10 @@ class _Case:
     @cached_property
     def cost(self) -> dict[str, int]:
         return dict(self.price)
+
+    @cached_property
+    def last(self) -> dict[str, int]:
+        return dict(self.ends)
 
     @property
     def leaving(self) -> list[str]:
@@ -220,7 +241,8 @@ class Lineup:
                 price[u] = need * units[u].cost
         pick, listed = routes[0].comp if routes else None, frozenset(u for r in routes[1:] for u in r.comp.units)
         leads = self.leads(now.rounds, board, stars)
-        fixed = {u for u in leads if u} | set(last.board.doubtful())                 # 在不在场上都没把握的，别叫人换下
+        core = {*self.planner.main(pick), *itemplan.main_units(self.snap, pick, self.planner.generic)} if pick else set()
+        fixed = {u for u in (*leads, *core) if u} | set(last.board.doubtful())       # 在不在场上都没把握的，也别叫人换下
         for goal in self.planner.main(pick) if pick else ():
             if goal in now.hand.sealed:                                               # 正在凑条件的，别拆
                 fixed |= set(wanted(units[goal], board, self.snap))
@@ -228,7 +250,8 @@ class Lineup:
         everyone, emblems = {**spare, **stars}, tuple(last.board.emblems)
         paying = tuple(sorted((t, tier) for t, tier in self.tiers(board, stars, emblems).items() if self.perks[t].money))
         case = _Case(board, tuple(spare), tuple(sorted(everyone.items())), emblems, tuple(sorted(price.items())), gold, free, leads, frozenset(fixed),
-                     frozenset(pick.units) if pick else frozenset(), listed, paying, self._heirs(pick, leads, everyone, price), xp is not None)
+                     frozenset(pick.units) if pick else frozenset(), listed, tuple((t.id, t.level) for t in pick.traits) if pick else (),
+                     paying, self._heirs(pick, leads, everyone, price), xp is not None, LATE if now.hand.now >= LATE_FROM else EARLY)
         return replace(case, spare=tuple(sorted(spare, key=lambda u: (-self._alone(case, u), u))[:MOST_TRIED]))      # 单独换上去都不划算的先不试
 
     def _worth(self, unit: str, stars: Mapping[str, int]) -> float:
@@ -309,14 +332,17 @@ class Lineup:
         return max((self._gain(case, out, (unit,)) for out in ways), default=-math.inf)
 
     def _score(self, case: _Case, units: Sequence[str], leads: Leads) -> float:
-        info, star = self.snap.units, case.star
+        info, star, points = self.snap.units, case.star, case.points
         total = sum(self._worth(u, star) for u in (*units, *(u for u in leads if u in units)))
-        total += sum(BODY + (ENDING if u in case.pick else SHARED if u in case.others else 0.0) for u in units)
+        total += sum(BODY + (points.ending if u in case.pick else SHARED if u in case.others else 0.0) for u in units)
         tiers = self.tiers(units, star, case.emblems)
-        total += sum(tier * (HELPS if self.eaters(leads, trait) else IDLE) for trait, tier in tiers.items() if not self.perks[trait].money)
+        for trait, tier in tiers.items():
+            if not self.perks[trait].money:
+                each, lasting = points.helps if self.eaters(leads, trait) else points.idle, min(tier, case.last.get(trait, 0))
+                total += lasting * max(LASTING, each) + (tier - lasting) * each
         total -= sum(PAYING * max(0, tier - tiers.get(trait, 0)) for trait, tier in case.paying)
         if self.bonds:
-            total += BOND * self.bonds.total(units)
+            total += points.bond * self.bonds.total(units)
         front = sum(map(self._front, units))
         back = sum(not info[u].tank for u in units)
         return total - UNBALANCED * (max(0, math.ceil(FRONT * len(units)) - front) + max(0, math.ceil(BACK * len(units)) - back))
@@ -368,10 +394,10 @@ class Lineup:
             elif now.get(t, 0) < was.get(t, 0):
                 bad.append(f"{spell(t, was[t])} 降到 {snap.traits[t].breakpoints[now[t] - 1]}" if t in now else f"{spell(t, was[t])} 没了")
         good += [(f"给{'、'.join(map(snap.short_name, who))}" if who else "") + f"多开 {'、'.join(names)}" for who, names in opened.items()]
+        a, b = (sorted(map(snap.unit_cost, side)) for side in (out, into))
+        if len(a) == len(b) and sum(a) != sum(b):
+            (good if sum(b) > sum(a) else bad).append(f"{'、'.join(map(str, a))} 费换成 {'、'.join(map(str, b))} 费")
         if len(out) == len(into) == 1:
-            a, b = snap.unit_cost(out[0]), snap.unit_cost(into[0])
-            if a != b:
-                (good if b > a else bad).append(f"{a} 费换成 {b} 费")
             kept = [spell(t, now[t]) for t in told if t in self._traits[out[0]] and now.get(t, 0) >= was.get(t, 0) > 0]
             if kept and not bad:
                 good.append(f"{'、'.join(kept[:2])} 还在")
