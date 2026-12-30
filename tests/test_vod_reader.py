@@ -732,12 +732,12 @@ def test_whose_row_is_lit_up(en, reader, screen, table):
 
 @pytest.fixture(scope="module")
 def scouting(en, table):
-    """点着看了三个人，其中两个的小小英雄一样；下一回合玩家列表换了顺序，又看了一眼第一个人，他多上了一个。"""
+    """点着看了三个人，其中两个的小小英雄一样；下一回合玩家列表换了顺序，又看了一眼第一个人，他多上了一个，这次鼠标压在他头像上。"""
     panel = lambda names: trait_panel(units(names), en, table)  # noqa: E731
     g = Script(en, table, stage="3-2", level=6, xp=(2, 36), gold=30, health=(70, 3), twins=(2, 6), shop=units("Senna Draven Yone Taric Sett"))
     g.board("Olaf Taric Nasus", 3).wait(.3, away="other", who=2, theirs=g.now.panel)                      # 羁绊栏慢了一点才换成他的
     g.wait(.9, theirs=panel("Thresh Jhin Mel")).wait(.7, who=5, theirs=panel("Kennen Annie Lux Ziggs")).wait(.7, who=6, theirs=panel("Lucian KSante"))
-    g.wait(4, away="", who=0).wait(6, stage="3-3", order=(5, 1, 2, 3, 4, 6, 7)).wait(1.5, away="other", who=2, theirs=panel("Thresh Jhin Mel Galio"))
+    g.wait(4, away="", who=0).wait(6, stage="3-3", order=(5, 1, 2, 3, 4, 6, 7)).wait(1.5, away="other", who=2, theirs=panel("Thresh Jhin Mel Galio"), pointer=True)
     return g.wait(2, away="", who=0)
 
 

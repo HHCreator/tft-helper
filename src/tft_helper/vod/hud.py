@@ -61,7 +61,7 @@ TRAIT_ROWS, TRAIT_Y0, TRAIT_PITCH = 9, 276.0, 53.0
 TRAIT_ACTIVE_X = 137.0                           # 激活的羁绊名字从这里开始（左边留了人数）
 TRAIT_IDLE_X = 113.0                             # 没激活的从这里开始
 TRAIT_COUNT = Box(110, 270, 132, 296, "left")    # 第一行的人数；往下每行加 TRAIT_PITCH
-TRAIT_NEED = Box(109, 284, 152, 304, "left")     # 没激活的，名字下面那行小字“1/3”
+TRAIT_NEED = Box(108, 284, 158, 304, "left")     # 没激活的，名字下面那行小字“1/3”
 TRAIT_HIDDEN = Box(66, 744, 104, 774, "left")    # 羁绊多于 9 个时最下面的“3+”
 
 # ---- 右边：玩家列表 ----

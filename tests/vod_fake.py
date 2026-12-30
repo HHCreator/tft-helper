@@ -138,6 +138,7 @@ class Screen:
     theirs: TraitPanel = TraitPanel(())            # 他的羁绊栏
     order: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 7) # 玩家列表里别人从上到下是第几个人
     twins: tuple[int, ...] = ()                    # 这几个人的小小英雄一样
+    pointer: bool = False                          # 鼠标还压在点开的那个人的头像上
     cards: tuple[str, ...] = ()                    # 三选一的三张海克斯，或者面板上的几件装备（id）
     damage: tuple[int, ...] = ()                   # 每回合打完那几秒，右边换成伤害统计
     team: tuple[str, ...] = ()                     # 伤害统计里从上到下是哪些英雄
@@ -307,6 +308,9 @@ class Painter:
                 d.ellipse([x - 31, y - 31, x + 31, y + 31], fill=(20, 28, 32), outline=(226, 182, 78), width=6)
             face = Image.fromarray(pattern(f"tactician{s.twins[0] if who in s.twins else who}")[..., :3]).resize((40, 40), Image.LANCZOS)
             image.paste(face, (round(x - 20), round(y - 20)))
+            if s.pointer and s.away == "other" and who and who == s.who:
+                hand = [(-5, -9), (-5, 13), (0, 9), (6, 19), (12, 16), (7, 7), (15, 7)]
+                d.polygon([(x + dx, y + dy) for dx, dy in hand], fill=(232, 222, 196), outline=(40, 34, 28))
         if s.away == "other":
             d.rounded_rectangle([self._x(831, "center"), 939, self._x(1089, "center"), 1020], 8, fill=(26, 84, 140))
 
