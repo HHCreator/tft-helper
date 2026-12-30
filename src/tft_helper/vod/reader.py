@@ -726,7 +726,7 @@ class Scanner:
         if not self._over:
             self._foe(frame)
             self._choice(frame)
-        return AWAY if self._row is None else NORMAL       # 高手点着看别人，一家只停半秒多
+        return AWAY if self._row is None else NORMAL       # 连着点开几个人看时，一家只停半秒多
 
     def away_again(self, before: Mapping[str, Any]) -> Callable[[Frame], float]:
         """重看底部那一条看不见的一段（见 look_away_again）。before 是这一段开始时每样东西是什么。看过的人接着记。"""
