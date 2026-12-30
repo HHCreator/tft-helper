@@ -86,9 +86,23 @@ def test_watching_from_the_middle_we_cannot_tell_what_is_locked(zh, table):  # n
 
 
 def test_an_unsure_icon_counts_only_when_it_stays(zh, table):  # noqa: F811
-    log = Log(zh, table)(0, bar=True, stage="2-1", level=4).board(3, "Olaf Taric")(20, items=[*bench("BFSword"), f"?{item('ChainVest')}"])
+    """被压着、没把握的那件：连着看到两秒，其中有一眼看得清楚，才算。"""
+    sword, vest = bench("BFSword ChainVest")
+    log = Log(zh, table)(0, bar=True, stage="2-1", level=4).board(3, "Olaf Taric")(20, items=[sword, f"?{vest}"])(24, items=[sword, vest])
+    log(24.5, items=[sword, f"?{vest}"])
     parts = lambda t: dict(now(log.rows, zh, table, t).hand.parts)  # noqa: E731
-    assert parts(20.5) == {item("BFSword"): 1} and parts(23.0) == {item("BFSword"): 1, item("ChainVest"): 1}
+    assert parts(20.5) == parts(23.0) == {sword: 1} and parts(24.2) == parts(30.0) == {sword: 1, vest: 1}
+
+
+def test_an_empty_slot_that_looks_like_an_item_all_the_time(zh, table):  # noqa: F811
+    """真的对局里，空格子一连几分钟都像巨人腰带、像一件神器，只是一直没把握：不能叫人拿它们去合。"""
+    gloves, vest = bench("SparringGloves ChainVest")
+    ghosts = [f"?{item('GiantsBelt')}", "", "", "?DA_Deathblade"]
+    log = Log(zh, table)(0, bar=True, stage="2-1", level=4, items=[gloves, vest]).board(3, "Olaf Taric")(37, items=[gloves, vest, *ghosts])
+    log(60, items=[gloves, *ghosts])(90, items=[gloves, vest, *ghosts])(150, items=[gloves, vest])
+    for t in (50, 80, 120, 160):
+        seen = now(log.rows, zh, table, t)
+        assert set(seen.bench) <= {gloves, vest} and set(seen.hand.parts) <= {gloves, vest} and not seen.hand.built
 
 
 def test_parts_on_champions_are_not_on_the_bench(zh, table):  # noqa: F811
@@ -103,7 +117,8 @@ def test_parts_on_champions_are_not_on_the_bench(zh, table):  # noqa: F811
 def test_parts_just_used_are_not_on_the_bench(zh, table):  # noqa: F811
     """开着四选一的面板时，没把握的那格看不够久，整个装备栏要等面板关了才重新算数；刚用掉的不能等到那时候才去掉。"""
     unsure, start = f"?{item('ChainVest')}", Log(zh, table)(0, bar=True, stage="3-1", level=5).board(3, "Olaf Taric")
-    log = start(5, items=[unsure, *bench("BFSword SparringGloves")])(20, bar=False, choice={"kind": "item", "cards": ["DA_InfinityEdge"]})
+    log = start(5, items=bench("ChainVest BFSword SparringGloves"))(6, items=[unsure, *bench("BFSword SparringGloves")])
+    log(20, bar=False, choice={"kind": "item", "cards": ["DA_InfinityEdge"]})
     log(21, items=["", *bench("BFSword SparringGloves")])(22, items=[unsure, *bench("BFSword SparringGloves")])(24, items=[unsure, *bench("SparringGloves")])
     seen = lambda t: Counter(now(log.rows, zh, table, t).bench)  # noqa: E731
     assert seen(23) == Counter(bench("ChainVest BFSword SparringGloves")) and seen(25) == Counter(bench("ChainVest SparringGloves"))

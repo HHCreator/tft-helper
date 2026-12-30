@@ -18,7 +18,7 @@ from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.follow import emblem_traits
 from tft_helper.vod.board import BoardGuess, Clue, TraitCount, TraitPanel, TraitTable, solve_game
 from tft_helper.vod.hud import TEAM_ROWS, TRAIT_ROWS
-from tft_helper.vod.icons import UNSURE
+from tft_helper.vod.icons import ALIKE, UNSURE
 from tft_helper.vod.reader import Reading, clearness
 from tft_helper.vod.unlock import Errand, errands
 
@@ -630,7 +630,10 @@ def benches(readings: Sequence[Reading], end: float) -> list[Span]:
 
 
 def _sure(found: list[Span], seen: Callable[[float, float], float]) -> list[Span]:
-    """没把握的图标：前后连着看到 SURE_AFTER 秒以上的才算，不然当没认出来。鼠标压在空格子上，一眼就过去了。"""
+    """没把握的图标：前后连着看到 SURE_AFTER 秒以上，其中有一眼认得清清楚楚的才算，不然当没认出来。
+
+    鼠标压在空格子上，一眼就过去了。可是有的窗口里空格子自己就像某件装备，一像就是几分钟，只是从来没有把握；
+    真的装备没被压着时都有把握（图标太像的几种除外，见 ALIKE）。"""
     plain = [[i.removeprefix(UNSURE) for i in span.value] for span in found]
 
     def lasts(k: int, item: str) -> bool:
@@ -639,7 +642,8 @@ def _sure(found: list[Span], seen: Callable[[float, float], float]) -> list[Span
             first -= 1
         while last + 1 < len(found) and plain[last + 1].count(item) >= count:
             last += 1
-        return seen(found[first].t0, found[last].t1) >= SURE_AFTER
+        clear = ALIKE.search(item) or any(span.value.count(item) >= count for span in found[first:last + 1])
+        return bool(clear) and seen(found[first].t0, found[last].t1) >= SURE_AFTER
 
     return [Span(span.t0, span.t1, tuple(item if raw == item or lasts(k, item) else "" for raw, item in zip(span.value, plain[k])))
             for k, span in enumerate(found)]

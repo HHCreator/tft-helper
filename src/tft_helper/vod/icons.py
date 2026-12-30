@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -60,6 +61,8 @@ ITEM_SAME = 0.97                        # 两张图标像到这个程度就是�
 ITEM_ORDER = ("component", "craftable", "emblem", "artifact", "other", "radiant")
 UNKNOWN = ""                            # 格子里有东西，但没认出来
 UNSURE = "?"                            # 加在编号前面：像这件，可是没把握
+# 图标两两太像（相关系数 0.64 以上）的几种：摆得清清楚楚也常常没把握。别的成装、散件、纹章都没这么像的
+ALIKE = re.compile("Duplicator|Remover|Encore|Selector|Pentakill")
 
 AUGMENT_SIZES, AUGMENT_CORE = (42, 44), 34
 AUGMENT_REACH = 2
