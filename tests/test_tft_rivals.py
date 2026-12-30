@@ -138,6 +138,15 @@ def test_a_contested_route_steps_back(planner):  # noqa: F811
     assert "德莱文" in said and "有人抢" in said
 
 
+def test_late_routes_mind_contest_less(planner):  # noqa: F811
+    """追三星的照差几名全扣；打到后期的几条路还能换着走，只扣一点。"""
+    for comp, share in ((DRAVEN, 1.0), (ASHE, 1.0), (THRESH, F.LATE_CROWD)):
+        comp = planner.snap.comp(comp)
+        hand = Hand(rivals={k.unit: 2.0 for k in planner.keys(comp)}, now=(3, 5))
+        assert planner.contest(comp, hand) > 0
+        assert F.points(planner, hand, comp)["同行"] == pytest.approx(-F.ALWAYS["同行"] * share * planner.contest(comp, hand))
+
+
 def test_the_latest_look_at_each_player_counts(planner, table):  # noqa: F811
     panel = trait_panel(early(planner, DRAVEN, 5), planner.snap, table)
     value = {"rows": [[r.trait, r.count, r.active] for r in panel.rows], "hidden": 0, "missing": 0}
