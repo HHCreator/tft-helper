@@ -100,7 +100,8 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
     current = timeline[-1][-1]
     until = max(t, current.t0 + PLAYED)
     ahead = Reading(until, "stage", stage_at(position(current.value) + 1))
-    settled = _settled(seen, t)
+    # 刚跳回去好几回合、还没看够几秒的回合号不能当真。后面接上假回合，它就成了很久，会变成又开了一局：先去掉
+    settled = [r for r in _settled(seen, t) if r.kind != "stage" or r.t <= current.t0 or r.value == current.value]
     game = build(settled, snap, table, t)[-1] if quiet else None
     if game is None or not game.over:
         settled = [r for r in settled if r.kind != "health" or r.value[0] > 0]

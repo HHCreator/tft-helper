@@ -137,6 +137,13 @@ def test_only_the_game_being_played(zh, table):  # noqa: F811
 # ---- 首选 ----------------------------------------------------------------------
 
 
+def test_a_round_number_is_not_believed_at_once(zh, table):  # noqa: F811
+    """回合号一下子跳回好几回合：要看够几秒才算又开了一局。那几秒里还是原来那一局，不能出错。"""
+    log = Log(zh, table)(0, bar=True, stage="3-6", level=6).shop(1, "Nasus Olaf Taric Sett", 10)(30, stage="5-1").shop(31, "Olaf Taric Sett Nasus", 20)
+    log(60, stage="2-1").shop(61, "Sett Nasus Olaf Taric", 4)
+    assert [now(log.rows, zh, table, t).stage for t in (59, 60.5, 63, 65.5, 67)] == ["5-1", "5-1", "5-1", "5-1", "2-1"]
+
+
 def look(planner, log: Log, *times: float, **how):  # noqa: F811
     """一条条喂，每到一个时刻看一眼。"""
     coach, rows, out = Coach(planner, **how), sorted(log.rows, key=lambda r: r.t), []
