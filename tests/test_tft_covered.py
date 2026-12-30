@@ -162,7 +162,7 @@ def test_reads_the_cards_with_our_window_open_clicked_and_on_top(game):
 
         took["游戏在前台"] = cards(FIRST)
         assert took["游戏在前台"] is not None, controller.worker.view
-        assert controller.badges.isVisible()
+        assert wait(controller.badges.isVisible) is not None       # 后台线程先换 view 再通知界面，标签会晚一点出来
         assert cards(()) is not None
 
         corner = window.frameGeometry()
