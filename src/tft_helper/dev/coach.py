@@ -5,7 +5,7 @@
 
 - 首选不能喊来喊去：新的那条要比原来的高出 MARGIN 分才换，这一局每换过一次再多要 GROW 分；一回合最多换一次。
   刚拿到指路的纹章、原来那条已经来不及了的例外；
-- 只在新的一回合、来了四费五费、凑出两星、拿到指路的纹章时看要不要换。买了便宜牌、掉了散件、选完海克斯不看；
+- 只在新的一回合、来了四费五费、凑出两星、选完海克斯、拿到指路的纹章时看要不要换。买了便宜牌、掉了散件不看；
   场上换了谁，等这回合打完再看：搜牌的时候场上换来换去，还没定；
 - 已经列着的路，别的要高出 STAY 分才顶得掉；
 - 过了最晚的回合只列已经在走的。看到过一次在走就一直算，不会因为场上换了两个人又说来不及；
@@ -22,7 +22,7 @@ from typing import Collection, NamedTuple
 
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.follow import OPEN, Line, best, follow, going_on, held, in_time, lines, points, same_line, telling
+from tft_helper.dev.follow import LATE, OPEN, Line, best, follow, going_on, held, in_time, lean, lines, points, same_line, side, telling
 from tft_helper.dev.routes import Advice, Hand, Planner, Round, Route, round_text
 from tft_helper.dev.tips import DEAR, Scene, Tip, Weighing, closed, tips, weighing
 from tft_helper.vod.board import TraitTable
@@ -64,12 +64,13 @@ class Seen:
 
 
 class Cue(NamedTuple):
-    """值得再看一眼要不要换首选的局面：这些没变，就只是掉了散件、选了海克斯、买了便宜牌，或者场上还在换来换去。"""
+    """值得再看一眼要不要换首选的局面：这些没变，就只是掉了散件、买了便宜牌，或者场上还在换来换去。"""
 
     now: Round
     stars: frozenset[tuple[str, int]]            # 凑出两星、三星的
     dear: frozenset[str]                         # 手里的四费五费
     led: frozenset[str]                          # 指路的纹章、海克斯
+    augments: frozenset[str]                     # 选了的海克斯
 
 
 class Coach:
@@ -173,7 +174,7 @@ def _cue(snap: Snapshot, hand: Hand) -> Cue:
     copies = hand.copies or {}
     stars = frozenset((u, star_guess(n)) for u, n in copies.items() if n >= 3)
     dear = frozenset(u for u, n in copies.items() if n and snap.unit_cost(u) >= DEAR)
-    return Cue(hand.now, stars, dear, hand.led)
+    return Cue(hand.now, stars, dear, hand.led, hand.augments)
 
 
 def because(planner: Planner, before: Hand | None, hand: Hand, old: Comp | None, new: Route, going: Collection[str] = ()) -> str:
@@ -202,6 +203,10 @@ def because(planner: Planner, before: Hand | None, hand: Hand, old: Comp | None,
     if name == "海克斯和纹章":
         toward = [t for t in sorted(hand.toward - then.toward) if t in new.comp.name_ids or t in {x.id for x in new.comp.traits}] or sorted(hand.toward & set(new.comp.name_ids))
         return f"海克斯、纹章指着 {'、'.join(map(snap.name, toward))}" if toward else "海克斯指着它"
+    if name == "海克斯偏向":
+        picked = [snap.augments[a] for a in sorted(hand.augments - then.augments or hand.augments) if a in snap.augments and lean(snap.augments[a]).value * side(planner, new.comp) > 0]
+        gives = "、".join(dict.fromkeys(why for a in picked for why in lean(a).why))
+        return f"选了 {'、'.join(a.name for a in picked)}{f'（{gives}）' if gives else ''}，更合{'打到后期的' if side(planner, new.comp) == LATE else '低费追三星的'}"
     if name == "解锁了":
         locked = [u for u in planner.main(old) if u in hand.sealed] if old is not None else []
         opened = [u for u in planner.main(new.comp) if u in then.sealed - hand.sealed]

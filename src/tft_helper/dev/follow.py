@@ -7,6 +7,8 @@
    光看最后用不用得上看不出来。
 2. 手里的人：最后的阵容里用得上几个。
 3. 装备用得上几件，关键牌凑齐几成，海克斯和纹章指着它几样，主要英雄解锁了没有。
+4. 海克斯偏向：没点名羁绊、英雄的海克斯也挑路。给钱、给经验、给高费棋子的越往后越赚，更合打到后期的；给刷新、给低费棋子的，
+   更合低费追三星的（赌狗）；给装备、给战力的马上用得上，也算偏赌狗，只是算一半（见 lean）。
 
 强度只看一眼：太差的、两家网站数据对不上的不列；分数差不多的几条里，挑预计名次（只算同行，不算手里几张牌）好的先走。
 二阶段拿到的指路海克斯、纹章，多半一直跟到最后：它指的那条提到最前。
@@ -17,20 +19,23 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Collection, Iterable, Mapping, Sequence
 
-from tft_helper.data.models import Comp
+from tft_helper.data.augtags import ECON, GEAR, POWER
+from tft_helper.data.models import Augment, Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, Route, round_text
 
-FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了")
+FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了", "海克斯偏向")
 SHOWN = 3                     # 列几条路
 # 从哪一回合起 → 每多一件装备、每多用得上一个人……各加几分。2026-12-25 照当时的录像定死：
-# 以后的新录像只拿来给它打分，打过分的不能再拿来改它
+# 以后的新录像只拿来给它打分，打过分的不能再拿来改它。“海克斯偏向”是后来照玩家的经验加的，不是照录像定的
+TILT = 0.5
 WEIGHTS: tuple[tuple[Round, dict[str, float]], ...] = (
-    ((1, 1), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.3}),
-    ((3, 5), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.5, "关键牌": 3.0}),
-    ((4, 2), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 0.5, "解锁了": 2.0, "关键牌": 3.0}),
+    ((1, 1), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.3, "海克斯偏向": TILT}),
+    ((3, 5), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.5, "关键牌": 3.0, "海克斯偏向": TILT}),
+    ((4, 2), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 0.5, "解锁了": 2.0, "关键牌": 3.0, "海克斯偏向": TILT}),
 )
 # 在几级大搜 → 从哪一回合起就照它搭、最晚哪一回合
 OPEN: dict[int, tuple[Round, Round]] = {6: ((2, 1), (3, 1)), 7: ((3, 5), (4, 1)), 8: ((3, 5), (5, 1)), 9: ((5, 1), (9, 9))}
@@ -73,11 +78,11 @@ def lines(planner: Planner, hand: Hand, comps: Iterable[Comp] | None = None) -> 
             groups.append([c])
         else:
             group.append(c)
-    usual = _usual(planner, _level(hand))
-    return [Line(tuple(g), tuple(_scores(planner, hand, c, usual) for c in g)) for g in groups]
+    usual, tilt = _usual(planner, _level(hand)), leaning(planner.snap, hand.augments)
+    return [Line(tuple(g), tuple(_scores(planner, hand, c, usual, tilt) for c in g)) for g in groups]
 
 
-def _scores(planner: Planner, hand: Hand, comp: Comp, usual: dict[str, float]) -> tuple[float, ...]:
+def _scores(planner: Planner, hand: Hand, comp: Comp, usual: dict[str, float], tilt: float) -> tuple[float, ...]:
     """按 FACTORS 的顺序，越高越好。"""
     keys, mine, seen = planner.keys(comp), held(hand), _seen(planner, comp, _level(hand))
     return (
@@ -87,6 +92,7 @@ def _scores(planner: Planner, hand: Hand, comp: Comp, usual: dict[str, float]) -
         sum(math.log((seen.get(u, 0.0) + RARE) / (usual.get(u, 0.0) + RARE)) for u in sorted(mine)),
         float(len(hand.toward & _named(comp)) + len(hand.augments & {a.id for a in comp.augments})),
         float(not any(u in hand.sealed for u in planner.main(comp))),
+        tilt * side(planner, comp),
     )
 
 
@@ -98,7 +104,8 @@ def weights_at(now: Round) -> dict[str, float]:
 def points(planner: Planner, hand: Hand, comp: Comp) -> dict[str, float]:
     """这个阵容各样东西各加了几分：看得出为什么指着它。"""
     weights = weights_at(hand.now)
-    return {name: weights.get(name, 0.0) * x for name, x in zip(FACTORS, _scores(planner, hand, comp, _usual(planner, _level(hand))))}
+    scores = _scores(planner, hand, comp, _usual(planner, _level(hand)), leaning(planner.snap, hand.augments))
+    return {name: weights.get(name, 0.0) * x for name, x in zip(FACTORS, scores)}
 
 
 def held(hand: Hand) -> frozenset[str]:
@@ -276,3 +283,70 @@ def pointers(snap: Snapshot) -> dict[str, tuple[str, ...]]:
         if toward:
             out[a.id] = tuple(dict.fromkeys(toward))
     return out
+
+
+# ---- 海克斯偏哪种路 --------------------------------------------------------------
+
+LATE, REROLL = 1.0, -1.0      # 打到后期的（8 级以上搜四费五费）、低费追三星的（6、7 级搜，赌狗）
+PLENTY = 20                   # 一次给这么多金币以上的，不管还给什么，都算给钱
+DEAR = 4                      # 给四费以上的棋子算高费
+# 照说明里的字会看错的（S19，换赛季要看一遍）：海克斯 id（去掉 DA_）→ (偏哪边, 给什么)
+LEANS: dict[str, tuple[float, str]] = {
+    "EpicRolldown": (LATE, "到 8 级给 D"),                  # 8级D干的传说
+    "UpwardMobility": (LATE, "升级便宜"),                   # 上进心
+    "DuplicatorDeal": (LATE, "升不了 3 星"),                # 盗宗逆徒：给三个复制器，可是再也不能升 3 星
+    "CalculatedLoss": (LATE / 2, "连败攒钱"),               # 存心失利
+    "Expedition": (LATE / 2, "攒够了给大奖"),               # 远征
+    "PandorasBench": (REROLL, "换同费的，好凑低费"),        # 潘朵拉的备战席
+    "Hustler": (0.0, ""),                                   # 花到上头：没有利息，每回合多给的要马上花
+    "PatienceIsAVirtue": (0.0, ""),                         # 耐心是一种美德：不买牌的回合才给刷新
+    "PandorasBox": (0.0, ""),                               # 超级变形重组器：场上的都换成高一费的
+}
+_COSTS = re.compile(r"(\d)\s*费")
+_AT_ONCE = re.compile(r"获得\s*(\d+)\s*金币")
+_COPIES = re.compile("复制|3星")
+
+
+@dataclass(frozen=True)
+class Lean:
+    """一张海克斯偏哪种路：1 是打到后期的，-1 是低费追三星的，0 是都行。"""
+
+    value: float = 0.0
+    why: tuple[str, ...] = ()         # 给什么
+
+
+@lru_cache(maxsize=1024)
+def lean(augment: Augment) -> Lean:
+    """点名了羁绊、英雄的只看它点的是谁（pointers），这里不管。"""
+    if fixed := LEANS.get(augment.id.removeprefix("DA_")):
+        return Lean(fixed[0], (fixed[1],) if fixed[1] else ())
+    kinds, details = augment.kinds, set(augment.details)
+    if not kinds or details & {"绑羁绊", "绑英雄"}:
+        return Lean()
+    gives: dict[str, float] = {}
+    if "给经验" in details:
+        gives["给经验"] = LATE
+    if "给刷新" in details:
+        gives["给 D"] = REROLL
+    if "给棋子" in details:
+        costs = [int(x) for x in _COSTS.findall(augment.desc)]
+        if costs and max(costs) >= DEAR:
+            gives["给高费棋子"] = LATE
+        elif costs or _COPIES.search(augment.desc):
+            gives["给低费棋子"] = REROLL
+    if kinds[0] == ECON and (not gives and "给棋子" not in details and details != {"随机"} or max(map(int, _AT_ONCE.findall(augment.desc)), default=0) >= PLENTY):
+        gives["给钱"] = LATE
+    if kinds[0] in (GEAR, POWER) and not details & {"延迟装备", "延迟战力", "加人口"}:
+        gives["给装备" if kinds[0] == GEAR else "给战力"] = REROLL / 2
+    value = sum(gives.values()) / len(gives) if gives else 0.0
+    return Lean(value, tuple(what for what, way in gives.items() if way * value > 0))
+
+
+def leaning(snap: Snapshot, augments: Iterable[str]) -> float:
+    """选了的几张海克斯加起来偏哪边。"""
+    return sum(lean(snap.augments[a]).value for a in augments if a in snap.augments)
+
+
+def side(planner: Planner, comp: Comp) -> float:
+    """这个阵容是哪一种。"""
+    return LATE if planner.level(comp) >= 8 else REROLL
