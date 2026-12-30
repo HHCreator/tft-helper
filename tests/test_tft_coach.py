@@ -78,6 +78,8 @@ def test_health_does_not_drop_at_a_glance(zh, table):  # noqa: F811
     health = lambda t: now(log.rows, zh, table, t).health  # noqa: E731
     assert [health(t) for t in (21, 31, 33, 41, 43, 44)] == [80, 80, 80, 80, 80, 71]
     assert [health(t) for t in (61, 90, 129, 131, 185, 191)] == [71, 71, 71, 71, 71, 40]
+    back = Log(zh, table)(0, stage="3-2", bar=True, level=6, health=[80, 2])(40, stage="3-3")(105, health=[1, 8])(107, health=[80, 2])
+    assert [now(back.rows, zh, table, t).health for t in (106, 107.5, 109)] == [80] * 3                          # 刚变回来，1 停得更久，也不算
     low = Log(zh, table)(0, stage="5-2", bar=True, level=8, health=[14, 5])(20, health=[1, 6])
     assert [now(low.rows, zh, table, t).health for t in (30, 36)] == [14, 1]
 

@@ -295,7 +295,7 @@ class _Purse:
             return _Roll(False, 0, f"{then}先不搜：血 {self.s.now.health}，够稳，攒钱升 9 级", chase)
         roll = max(0, gold - keep) // ROLL * ROLL
         if keep and roll < (AGAIN if self._said(level, False) else ROLL):
-            return _Roll(False, 0, f"{then}先不搜：{self._why_keep(keep)}", chase)
+            return _Roll(False, 0, f"{then}先不搜：{self._why_keep(keep, gold)}", chase)
         if not keep:
             head = f"全搜，再输{'一次' if not self.lives else '两次'}就出局，利息没用了"
         else:
@@ -322,12 +322,11 @@ class _Purse:
         found = [Chase(u, self.planner.snap.unit_cost(u), max(self.s.have(u), int(u in self.s.now.board)), COPIES[2], self.planner.usual[u]) for u in units]
         return tuple(sorted(found, key=lambda x: (x.need - x.have, -x.cost, x.unit)))
 
-    def _why_keep(self, keep: int) -> str:
+    def _why_keep(self, keep: int, gold: int) -> str:
         if self.calm:
             return "这回合不掉血，钱留到下回合，多吃一次利息"
-        if keep == FULL:
-            return "留 50 块吃满利息，多出来的再搜"
-        return f"留 {keep} 块，大约还输得起 {self.lives} 次，多出来的再搜"
+        why = "吃满利息" if keep == FULL else f"，大约还输得起 {self.lives} 次"
+        return f"{'攒到' if gold < keep else '留'} {keep} 块{why}，多出来的再搜"
 
     def _costs(self) -> str:
         """这条路追的是几费。"""

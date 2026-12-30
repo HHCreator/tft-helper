@@ -158,8 +158,9 @@ def _settled(readings: Sequence[Reading], t: float) -> tuple[list[Reading], floa
 
 
 def _lasting(readings: Sequence[Reading], t: float) -> tuple[list[Reading], float]:
-    """LASTS 里的几样，最后变的那几下还没看够久的先不算，照前面看够了的。羁绊栏和场上几个人是一起变的，两样都不再变了才算。"""
-    late, soon = {}, math.inf                         # 从第几秒起的先不算
+    """LASTS 里的几样，最后变的那几下还没看够久的先不算，照前面看够了的。羁绊栏和场上几个人是一起变的，两样都不再变了才算。
+    血量中间没看够久的几段也去掉：刚变回来的时候，认错的那个反而停得久，healths() 会当成真的。"""
+    late, soon, wrong = {}, math.inf, []              # 从第几秒起的先不算；血量哪几段是认错了
     for kinds, least in LASTS.items():
         runs: list[tuple[float, dict[str, Any]]] = []                         # 从第几秒起，一直是什么
         for r in readings:
@@ -175,10 +176,12 @@ def _lasting(readings: Sequence[Reading], t: float) -> tuple[list[Reading], floa
             sure = since + (_doubt(known["health"], value["health"]) if "health" in value else least)
             if value == known or until >= sure:
                 good = k
+            elif "health" in value:
+                wrong.append((since, until))
         if good + 1 < len(runs):
             late.update(dict.fromkeys(kinds, runs[good + 1][0]))
             soon = min(soon, sure)
-    return [r for r in readings if r.t < late.get(r.kind, math.inf)], soon
+    return [r for r in readings if r.t < late.get(r.kind, math.inf) and not (r.kind == "health" and any(a <= r.t < b for a, b in wrong))], soon
 
 
 def _doubt(before: int, health: int) -> float:

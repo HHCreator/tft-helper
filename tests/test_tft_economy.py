@@ -105,6 +105,7 @@ def test_a_reroll_rolls_what_is_over_fifty(at):
     assert (s.roll, s.keep) == (16, 50) and s.units[0] == unit("Draven")
     assert s.roll_text.startswith("拿 50 以上的 16 块搜 8 次：找 德莱文（5/9）") and "平均来" in s.roll_text
     assert at("4-1", DRAVEN, 7, 50, 80, (8, 60)).roll_text == "先不搜：留 50 块吃满利息，多出来的再搜"
+    assert at("4-1", DRAVEN, 7, 49, 80, (8, 60)).roll_text == "先不搜：攒到 50 块吃满利息，多出来的再搜"
 
 
 @pytest.mark.parametrize("health, keep", [(45, 50), (36, 40), (25, 20), (13, 0), (3, 0)])
@@ -207,6 +208,7 @@ def test_done_rolling_means_done(at):
     assert going.rolling and roll(22, going).rolling
     stop = roll(21, going)
     assert not stop.rolling and stop.roll_text == "先不搜：留 20 块，大约还输得起 2 次，多出来的再搜"
+    assert roll(3, stop).roll_text == "先不搜：攒到 20 块，大约还输得起 2 次，多出来的再搜"
     assert not roll(24, stop).rolling and not roll(29, stop).rolling and roll(30, stop).rolling
     assert roll(24).rolling                                                                       # 新的一回合，没说过先不搜
 
