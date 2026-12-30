@@ -167,6 +167,8 @@ def test_reminded_to_look_around_before_settling(planner):  # noqa: F811
     assert "追三星" not in said(scene(planner, "4-2", routes=[THRESH]))[0].text
     half, enough = (replace(scene(planner, "3-2", **on), rivals=Rivals(fresh=n)) for n in (2, 4))
     assert "最近只看过 2 家" in said(half)[0].text and not said(enough)
+    long_ago = replace(scene(planner, "3-2", **on), rivals=Rivals(guesses=(None,) * 7))                       # 下面写着看过 7 家，别当成没看过
+    assert said(long_ago)[0].text.startswith("有几回合没看别人了，再点几个头像看看：艾希、安妮 有没有人在用。")
 
 
 def test_the_first_choice_moves_after_looking_around(zh, planner, table):  # noqa: F811

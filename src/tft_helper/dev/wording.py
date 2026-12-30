@@ -25,7 +25,7 @@ def money(view: View) -> tuple[Tip, ...]:
     if spend is None:
         return ()
     level = (Tip("升级", spend.level_text),) if spend.level_text else ()
-    return (*level, Tip("搜牌" if spend.roll else "攒钱", spend.roll_text, units=spend.units[:3] if spend.roll else ()))
+    return (*level, Tip("搜牌" if spend.rolling else "攒钱", spend.roll_text, units=spend.units[:3] if spend.rolling else ()))
 
 
 def field(planner: Planner, view: View) -> tuple[Tip, ...]:
@@ -68,6 +68,6 @@ def about(view: View) -> tuple:
     spend, swap = view.spend, view.stand.swap if view.stand else None
     return (
         view.pick.comp.id if view.pick else "", tuple(t.about for t in view.tips),
-        (spend.up, spend.roll > 0) if spend else (), (swap.into, swap.out) if swap else (),
+        (spend.up, spend.rolling) if spend else (), (swap.into, swap.out) if swap else (),
         view.choice.about if view.choice else (),
     )

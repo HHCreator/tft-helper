@@ -904,7 +904,8 @@ def final_comp(game: Game, snap: Snapshot) -> tuple[str, int, tuple[str, ...], i
     return "", 0, boards[-1][1] if boards else (), end
 
 
-def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: float) -> list[Game]:
+def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: float, live: float | None = None) -> list[Game]:
+    """live：正打到第几秒（now.py）。看完整局再算的不给。"""
     readings = sorted(readings, key=lambda r: r.t)
     covered = _covered(spans(readings, "traits", end))
     games = []
@@ -918,7 +919,7 @@ def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: f
             timeline = [s for s in timeline if s.t0 < over] or timeline[:1]
             stop = over
             part = [r for r in part if r.kind == "result" or r.t <= over + AFTERMATH]
-        games.append(_build_one(timeline, part, snap, table, stop, over is not None, covered))
+        games.append(_build_one(timeline, part, snap, table, stop, over is not None, covered, live))
     return games
 
 
@@ -992,7 +993,7 @@ def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]
     return out
 
 
-def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float, over: bool, covered: bool) -> Game:
+def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float, over: bool, covered: bool, live: float | None) -> Game:
     level = levels(readings, end)
     health, traits, bar = healths(readings, end), spans(readings, "traits", end), spans(readings, "bar", end)
     after_fight = teams(readings, timeline)
@@ -1061,8 +1062,11 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         r.size = max(count or (r.level + extra if r.level else 0), len(r.fought)) or None
         last_change = max((s.t0 for s in traits if t0 <= s.t0 < t1), default=t0)
         r.set_at = max(t0 + PLANNING, last_change + 1)
-        pending += Counter(e.unit for e in r.bought if e.t <= r.set_at)
-        maybe += [e for e in trades if e.kind == "maybe" and e.t <= r.set_at]
+        placed = r.set_at
+        if live is not None and t0 <= live < t0 + PLANNING:      # 这回合还在备战：羁绊栏、人数最后一次变了以后才买的，还没上场
+            placed = max([last_change, *(x.t for x in readings if x.kind == "units" and t0 <= x.t < t1)]) + 1
+        pending += Counter(e.unit for e in r.bought if e.t <= placed)
+        maybe += [e for e in trades if e.kind == "maybe" and e.t <= placed]
         if panels and r.size:
             clues.append(Clue(panels, r.size, dict(pending), tuple(worn.elements()),
                               tuple(u for e in maybe for u in e.options),
@@ -1070,8 +1074,8 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
             pending, maybe = Counter(), []
         else:
             clues.append(None)
-        pending += Counter(e.unit for e in r.bought if e.t > r.set_at)
-        maybe += [e for e in trades if e.kind == "maybe" and e.t > r.set_at]
+        pending += Counter(e.unit for e in r.bought if e.t > placed)
+        maybe += [e for e in trades if e.kind == "maybe" and e.t > placed]
         rounds.append(r)
 
     previous: BoardGuess | None = None

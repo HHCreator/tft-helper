@@ -11,6 +11,7 @@
 后三样分两段算：过渡的时候（EARLY）羁绊和搭配算得重；四阶段起（LATE）照最后的阵容摆，首选要的人算得重，别的羁绊和搭配算得轻。
 
 所以 1 星的一费换成三费，羁绊不少就该换；2 星（商店里正好凑得齐的也算）的一费换成 1 星的三费不划算，除非还能多开羁绊。
+说过换谁，好得差不多就还是他（STICK），不为多零点几分改口；搜牌时一闪而过的商店也不算（now.py 的 shelf）。
 
 临时主 C、主坦身上带着装备，平时不换他们；首选少不了的那几个（名字里的、主 C、主坦）上了场，也不换下。首选的主 C、主坦来了，而且不比他们差，才说把装备交过去：
 主 C、主坦的星级和费用算双份（装备是照他们的底子放大的），交过去更好才说。正在凑首选的解锁条件的人也不拆。
@@ -51,6 +52,8 @@ FRONT, BACK = 0.4, 0.3        # 场上至少这么大比例是前排、是后排
 EFFORT = 0.15                 # 每多换一个人要多出这么多分：分数差不多就少换几个
 SPEND, INTEREST = 0.05, 0.3   # 从商店买首选用不上的：每块钱扣这么多，买了利息会少的，每少一块再扣这么多
 LEAST = 0.4                   # 多出这么多分才说
+STICK, STILL = 0.5, 0.2       # 刚才说的换法，比现在最好的差不到这么多分、换了还能多出这么多分，就还是它
+SAME = 0.7                    # 刚才说的临时主坦，底子差不到这么多分（贵一费）就还是他
 MOST_OUT, MOST_FREE = 2, 2    # 一次最多换下几个、最多补几个空位
 AGAIN = 1                     # 换完还有更好的，再接着换几次：后期的牌来了好几张时，差不多是现组一个阵容
 MOST_TRIED = 8                # 手里、商店里最多试几个人
@@ -199,12 +202,19 @@ class Lineup:
         self.starred = table.starred
         self._traits = {u.id: tuple(t for t in u.traits if t in self.perks) for u in self.snap.units.values()}
         self._known: tuple[_Case, Stand] | None = None
+        self.forget()
+
+    def forget(self) -> None:
+        """新的一局：刚才说的都不算了。"""
+        self._leads: Leads = "", ""
+        self._told: tuple[tuple[str, ...], tuple[str, ...], Heirs] = (), (), ()          # 刚才说的换法：(换下谁, 上谁, 装备交给谁)
 
     def look(self, now: Now, routes: Sequence[Route], xp: int | None = None) -> Stand | None:
         """场上是谁还不知道时是 None。xp：这回合该升级的，照花了这么多块、多一个位置以后算。"""
         case = self._case(now, routes, xp)
         if case is None:
             return None
+        self._leads = case.leads
         if self._known is None or self._known[0] != case:
             self._known = case, self._best(case)
         return self._known[1]
@@ -227,8 +237,9 @@ class Lineup:
         if last is None or not board:
             return None
         gold, copies = max(0, (now.gold or 0) - (xp or 0)), now.hand.copies or {}
-        for_sale = {u: min(n, gold // units[u].cost) for u, n in Counter(now.shop).items() if u in units and units[u].traits and units[u].cost > 0}
-        stars = {u: max(star_guess(copies.get(u, 1) + for_sale.get(u, 0)), last.stars.get(u, 1)) for u in board}      # 商店里就凑得齐的，当作已经升了：tips.py 会叫他买
+        for_sale = {u: min(n, gold // units[u].cost) for u, n in Counter(now.shelf).items() if u in units and units[u].traits and units[u].cost > 0}
+        own = {u: max(star_guess(copies.get(u, 1)), last.stars.get(u, 1)) for u in board}
+        stars = {u: max(own[u], star_guess(copies.get(u, 1) + for_sale.get(u, 0))) for u in board}      # 商店里就凑得齐的，当作已经升了：tips.py 会叫他买
         spare, price = {}, {}
         for u in dict.fromkeys((*sorted(held(now.hand)), *for_sale)):
             have, more = copies.get(u, int(u in now.hand.on)), for_sale.get(u, 0)
@@ -239,7 +250,7 @@ class Lineup:
             if need:
                 price[u] = need * units[u].cost
         pick, listed = routes[0].comp if routes else None, frozenset(u for r in routes[1:] for u in r.comp.units)
-        leads = self.leads(now.rounds, board, stars)
+        leads = self.leads(now.rounds, board, own)
         core = {*self.planner.main(pick), *itemplan.main_units(self.snap, pick, self.planner.generic)} if pick else set()
         fixed = {u for u in (*leads, *core) if u} | set(last.board.doubtful())       # 在不在场上都没把握的，也别叫人换下
         for goal in self.planner.main(pick) if pick else ():
@@ -258,7 +269,7 @@ class Lineup:
         return COST * (self.snap.units[unit].cost - 1) + STAR * (stars.get(unit, 1) - 1)
 
     def leads(self, rounds: Sequence[Round], board: Sequence[str], stars: Mapping[str, int]) -> Leads:
-        """(临时主 C, 临时主坦)。主 C 是最近几次打的时候，伤害平均排得最前的输出；主坦是最硬的坦克。"""
+        """(临时主 C, 临时主坦)。主 C 是最近几次打的时候，伤害平均排得最前的输出；主坦是最硬的坦克。差不多的，还是刚才说的那个。"""
         fights = [list(r.fought) for r in rounds if r.fought][-FIGHTS:]
 
         def rank(unit: str) -> float:
@@ -267,8 +278,9 @@ class Lineup:
 
         carries = [u for u in board if not self.snap.units[u].tank]
         tanks = [u for u in board if self.snap.units[u].tank]
-        return (min(carries, key=lambda u: (rank(u), -self._worth(u, stars), u), default=""),
-                min(tanks, key=lambda u: (-self._worth(u, stars), rank(u), u), default=""))
+        worth = lambda u: self._worth(u, stars) + SAME * (u in self._leads)  # noqa: E731
+        return (min(carries, key=lambda u: (rank(u), -worth(u), u), default=""),
+                min(tanks, key=lambda u: (-worth(u), rank(u), u), default=""))
 
     def _heirs(self, pick, leads: Leads, stars: Mapping[str, int], price: Mapping[str, int]) -> Heirs:
         """首选的主 C、主坦已经在手里，而且不比现在带装备的差：装备可以交给他。装备不是一路的不算；现在带着的最后也要上的，卖不得。"""
@@ -285,9 +297,23 @@ class Lineup:
         """装备交不交、换哪几个最好。"""
         tried = [self._grow(case, chosen) for n in range(len(case.heirs) + 1) for chosen in combinations(case.heirs, n)]
         gain, out, into, leads, heirs = max(tried, key=lambda x: x[0])
+        again = self._again(case)
+        if again and again[0] >= max(STILL, gain - STICK):
+            gain, out, into, leads, heirs = again
+        self._told = out, into, heirs
         if not (out or into):
             return Stand(*case.leads, case.board, None, self._why_not(case), up=case.up)
         return Stand(*leads, case.moved(out, into).board, self._swap(case, out, into, gain, leads), self._why_not(case, into), heirs, case.up)
+
+    def _again(self, case: _Case) -> tuple[float, tuple[str, ...], tuple[str, ...], Leads, Heirs] | None:
+        """刚才说的那样换，现在好多少。已经换了、换不成了是 None。"""
+        out, into, heirs = self._told
+        old = {a for a, _ in heirs}
+        can = set(heirs) <= set(case.heirs) and set(out) <= {*case.leaving, *old} and set(into) <= set(case.spare) and len(into) - len(out) <= case.free
+        if not (out or into) or not can or sum(case.cost.get(u, 0) for u in into) > case.gold:
+            return None
+        leads = tuple(dict(heirs).get(u, u) for u in case.leads)
+        return self._gain(case, out, into, leads=leads), out, into, leads, heirs
 
     def _grow(self, case: _Case, heirs: Heirs) -> tuple[float, tuple[str, ...], tuple[str, ...], Leads, Heirs]:
         """装备照 heirs 交好以后，换哪几个最好。先找换一两个的；换完还有更好的，再接着换。"""

@@ -79,9 +79,12 @@ class Table:
         last.board = BoardGuess(on, {u: 1.0 for u in on}, tuple(emblems))
         last.fought = {u: 1 for u in best.split()}
         hand = Hand(copies=copies, on=frozenset(on), now=at, sealed=frozenset(sealed.split()))
-        return SimpleNamespace(rounds=(last,), hand=hand, shop=tuple(shop.split()), gold=gold, level=level or len(on), last={})
+        return SimpleNamespace(rounds=(last,), hand=hand, shelf=tuple(shop.split()), gold=gold, level=level or len(on), last={})
 
-    def look(self, *args, routes=(), **more):
+    def look(self, *args, routes=(), then=False, **more):
+        """then：接着上一次看的，刚才说过的还算数。"""
+        if not then:
+            self.lineup.forget()
         return self.lineup.look(self.now(*args, **more), routes)
 
     def said(self, *args, **more) -> str:
@@ -253,6 +256,28 @@ def test_the_ones_the_first_choice_is_about_stay(snap):
 def test_two_for_two_says_what_they_cost(table):
     found = table.said("芸阿娜 塔里克 凯南 佐伊 奇亚娜", "德莱文 巴德", best="芸阿娜", two="芸阿娜 塔里克 凯南")
     assert found == "巴德、德莱文 换下 佐伊、奇亚娜：给芸阿娜多开 迅击鼓手 2，1、2 费换成 3、3 费"
+
+
+def test_a_swap_already_said_stays(table):
+    """刚说了上奥拉夫，又来了好一点点的韦鲁斯：不改口。好得多的才换着说；换好了、人卖了就不再说。"""
+    where, how = "芸阿娜 吉格斯 塔里克 凯南", dict(level=5, best="芸阿娜")
+    into = lambda bench, then=True, board=where, **more: getattr(table.look(board, bench, then=then, **how | more).swap, "into", None)  # noqa: E731
+    assert into("奥拉夫 韦鲁斯", then=False) == ("韦鲁斯",)
+    assert into("奥拉夫", then=False) == into("奥拉夫 韦鲁斯") == ("奥拉夫",)
+    assert into("奥拉夫 韦鲁斯 巴德", two="巴德") == ("巴德",)                                          # 两星的巴德好得多
+    assert into("奥拉夫", then=False) == ("奥拉夫",) and into("韦鲁斯") == ("韦鲁斯",)                       # 奥拉夫卖了
+    assert into("", then=False, board=f"{where} 奥拉夫") is None and into("奥拉夫") == ("奥拉夫",) and into("", board=f"{where} 奥拉夫") is None
+    table.lineup.forget()
+    assert into("奥拉夫 韦鲁斯") == ("韦鲁斯",)                                                          # 新的一局
+
+
+def test_the_temporary_tank_does_not_change_for_a_little(table):
+    """主坦身上带着装备：来了贵一费的还是他，高一颗星的才换。商店里凑得齐两星的，买到手才算。"""
+    tank = lambda board, *cards, then=True, **more: table.look(board, *cards, best="芸阿娜", then=then, **more).tank  # noqa: E731
+    assert tank("芸阿娜 艾克 锤石", then=False) == "锤石" and tank("芸阿娜 艾克", then=False) == "艾克"
+    assert tank("芸阿娜 艾克 锤石") == "艾克" and tank("芸阿娜 艾克 锤石", two="锤石") == "锤石"
+    assert tank("芸阿娜 塔里克 凯南", then=False) == tank("芸阿娜 塔里克 凯南", "", "塔里克 塔里克") == "凯南"
+    assert tank("芸阿娜 塔里克 凯南", two="塔里克") == "塔里克"
 
 
 def test_what_a_trait_is_good_for(snap):

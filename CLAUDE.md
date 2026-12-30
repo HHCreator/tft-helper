@@ -84,5 +84,5 @@ GDI 截屏幕不带 CAPTUREBLT 也会截到盖在游戏上的小窗、标签（2
 去掉 `--summary` 会列出认出的每一次，加 `--shop` 改成跑购买框标记（`dev/shop.py`），加 `--advice` 改成跑“实时”页（`dev/watch.py`）。
 选装备的假面板用 `tests/pick_fake.py` 画，购买框用 `tests/shop_fake.py`，整个游戏窗口用 `tests/live_fake.py`。
 
-实时建议怎么换首选、什么时候提醒什么（`dev/coach.py`、`dev/tips.py`）改了以后，用 `python3 -m tft_helper.vod.asif 放读数的文件夹` 考一遍：
-把认过的录像当成正在打的，只给它当时已经有的读数。考出来的数和别的录像统计一样，只写进计划书。
+实时建议怎么换首选、什么时候提醒什么、升级搜牌和场上换谁怎么说（`dev/coach.py`、`tips.py`、`economy.py`、`lineup.py`）改了以后，
+用 `python3 -m tft_helper.vod.asif 放读数的文件夹` 考一遍：把认过的录像当成正在打的，只给它当时已经有的读数。一回合里改口几次也要看：改来改去的建议没法照着做。考出来的数和别的录像统计一样，只写进计划书。

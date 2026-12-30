@@ -6,6 +6,7 @@
 
 - 每个定阵点，他最后走的那条在不在前三条里、是不是首选；后面括号里是看完整局再回头算的，两个数差多少就是“只看到现在”亏了多少；
 - 首选一局换几次、在哪个阶段换、换的时候发生了什么、有几次是换回刚换掉的，前三条一局换几次：喊来喊去的话没法用；
+- 升不升级、搜不搜牌、场上换谁、临时主 C 主坦是谁，一局改口几次，其中几次又改回刚说过的、几次是几秒里就改回去的；
 - 说出来的话他照着做的有几成，和不说的时候、随便挑的时候比；
 - 明显的错：叫人合装备栏里合不出的装备，已经解锁了还说没解锁，没打完就当打完了；
 - 算一次要多久。
@@ -34,7 +35,7 @@ from tft_helper.dev.routes import Planner
 from tft_helper.dev.tips import DEAR
 from tft_helper.vod import cli
 from tft_helper.vod.game import STAGE_LAG, Game, benches, stage_key
-from tft_helper.vod.now import KEPT
+from tft_helper.vod.now import KEPT, LASTS, RELOOK
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.stock import Stock, stocks
 from tft_helper.vod.unlock import first_seen
@@ -45,6 +46,7 @@ AFTER_PICK = 2.0              # 秒：海克斯选完这么久，棋盘边上才
 JUST = 0.2                    # 秒：他合装备以前这么久，小窗上写着什么
 LATE = (4, 1)                 # 从这回合起钱多、牌刷得多，买牌和前面分开数
 ENDED = 5.0                   # 秒：比真的打完早这么多就说打完了，算看错
+QUICK = 5.0                   # 秒：说了还不到这么久又改回去的，人跟不上
 
 
 @dataclass
@@ -57,6 +59,9 @@ class Played:
     back: int = 0                        # 其中换回刚换掉的那条
     log: list[str] = field(default_factory=list)                 # 每次怎么换的
     shuffles: int = 0                    # 前三条换了几次，换先后不算
+    turns: Counter[str] = field(default_factory=Counter)         # 哪种话改口几次
+    returns: Counter[str] = field(default_factory=Counter)       # 其中又改回刚说过的
+    quick: Counter[str] = field(default_factory=Counter)         # 其中 QUICK 秒里就改回去的
     spent: list[float] = field(default_factory=list)
     said: Counter[str] = field(default_factory=Counter)          # 哪种提醒说了几件事
     done: Counter[str] = field(default_factory=Counter)          # 其中照着做的
@@ -68,17 +73,20 @@ class Played:
 
 
 def moments(readings: Sequence[Reading], every: float) -> Iterator[float]:
-    """小窗什么时候会重新算：读数变了，过 SETTLE 秒算一次；离上一次不到 every 秒的等一等。"""
+    """小窗什么时候会重新算：读数变了，过 SETTLE 秒算一次；离上一次不到 every 秒的等一等。
+    没有新的读数，也隔 RELOOK 秒再算，直到最后那几条都看够了：再往后算出来的都一样，考的时候不用算。"""
     due: float | None = None
-    last = -every
-    for r in readings:
-        if due is not None and r.t > due:
+    last = fresh = -math.inf              # 上一次几点算的，最后一条读数是几点的
+    for r in [*readings, None]:
+        if due is not None and (r is None or r.t > due):
             yield due
             last, due = due, None
-        if due is None:
-            due = max(r.t + SETTLE, last + every)
-    if due is not None:
-        yield due
+        while due is None and last < fresh + max(LASTS.values()) and (r is None or last + RELOOK < r.t):
+            last += RELOOK
+            yield last
+        if r is not None:
+            fresh = r.t
+            due = max(r.t + SETTLE, last + every) if due is None else due
 
 
 def rank(view: View, comp: Comp) -> int:
@@ -150,6 +158,7 @@ class _Paper:
         self._last: Comp | None = None                             # 刚换掉的那条
         self._three: tuple[Comp, ...] = ()
         self._cue: Cue | None = None
+        self._words: dict[str, list[tuple[float, object]]] = {}    # 哪种话 → 最近两次几点说了什么
 
     def look(self, t: float, seen: Seen, spent: float, comp: Comp, guided: dict[str, int | None]) -> None:
         began = time.perf_counter()
@@ -172,6 +181,7 @@ class _Paper:
             self.out.back += self._last is not None and same_line(self._last, pick)
             self._last = self._pick
         self.out.shuffles += bool(self._three) and any(not any(same_line(a, b) for b in self._three) for a in three)
+        self._listen(t, view)
         self._pick, self._three = pick, three
         for tip in view.tips:
             for about in tip.units[:1] if tip.kind == "买" else tip.items:
@@ -183,6 +193,19 @@ class _Paper:
             self.told.setdefault(("", view.now.stage, " ".join(tip.about)), t)
         items = {kind: tuple(i for tip in view.tips if tip.kind == kind for i in tip.items) for kind in ("合装备", "选秀")}
         self.looks.append(_Look(t, view.now.stage, items["合装备"], _choices(self.coach.planner, view.now.bench), items["选秀"]))
+
+    def _listen(self, t: float, view: View) -> None:
+        """和刚才说的不一样，就是改口。"""
+        spend, stand = view.spend, view.stand
+        for kind, now in (("升级", spend and spend.up), ("搜牌", spend and spend.rolling), ("场上换谁", stand and stand.swap and (stand.swap.into, stand.swap.out)),
+                          ("临时主 C 主坦", stand and (stand.carry, stand.tank))):
+            told = self._words.setdefault(kind, [(t, now)])
+            if told[-1][1] != now:
+                self.out.turns[kind] += 1
+                if len(told) > 1 and told[-2][1] == now:
+                    self.out.returns[kind] += 1
+                    self.out.quick[kind] += t - told[-1][0] <= QUICK
+                self._words[kind] = [told[-1], (t, now)]
 
 
 def _why(before: Cue | None, after: Cue | None, old: Comp, three: Sequence[Comp], coach: Coach, view: View) -> str:
@@ -300,6 +323,9 @@ def table(found: Sequence[Played], words: str, short: bool = False) -> list[str]
     if short:
         return out
     out[-1] += f"；一回合说 {sum(p.tips for p in found) / max(1, sum(p.rounds for p in found)):.1f} 句"
+    turns, returns, quick = (sum((getattr(p, name) for p in found), Counter()) for name in ("turns", "returns", "quick"))
+    out.append(f"  一局改口几次（又改回刚说过的，{QUICK:.0f} 秒里就改回去的）："
+               + "，".join(f"{kind} {n / len(found):.1f}（{returns[kind] / len(found):.1f}，{quick[kind] / len(found):.1f}）" for kind, n in turns.items()))
     said, done, luck, others = (sum((getattr(p, name) for p in found), Counter()) for name in ("said", "done", "luck", "others"))
     for when, words in (("早", "二、三阶段"), ("晚", "四阶段起")):
         out.append(f"  “买”（{words}）首选用得上的他买了 {share(done['首选' + when], said['首选' + when])}，别的路用得上的 {share(done['别的路' + when], said['别的路' + when])}；"

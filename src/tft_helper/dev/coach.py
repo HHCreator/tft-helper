@@ -2,7 +2,7 @@
 
 读数一条条喂进来（feed），要看的时候 look(t)：手里有什么照现在为止的读数算（vod/now.py），别人在用谁照看过的棋盘算（rivals.py），
 三条路照选路的算法排（follow.py）；升不升级、搜不搜在 economy.py，场上怎么摆在 lineup.py，海克斯选哪张在 picks.py，别的提醒在 tips.py。
-它们都不记得上一次的样子，这里只管“和上一次比”：
+升级、搜牌和场上换谁，一回合里照刚才说的，差一点不改口（economy.py、lineup.py 里写着差多少）。别的不记得上一次的样子，这里管“和上一次比”：
 
 - 首选不能喊来喊去：新的那条要比原来的高出 MARGIN 分才换，这一局每换过一次再多要 GROW 分；一回合最多换一次。
   刚拿到指路的纹章、原来那条已经来不及了的例外；
@@ -39,6 +39,7 @@ MARGIN = 1.5                  # 换首选：别的路要比原来的首选高出
 GROW = 0.5                    # 这一局每换过一次首选，再换就要多高出这么多分
 STAY = 1.0                    # 列着的三条：别的路要高出这么多分才换掉一条
 FROM = (2, 1)                 # 从这回合开始排路：第一阶段手里还没什么
+PAID = 4.0                    # 秒：回合开始这么久以后，工资、血量都换过来了，这时说的升级、搜牌才算数，后面照着它不改口
 KEEP = 4000                   # 攒了这么多条读数，就把前面几局的扔掉
 
 
@@ -106,6 +107,8 @@ class Coach:
         self.going: set[str] = set()             # 过了最晚的回合时看到已经在走的阵容
         self._hand: Hand | None = None           # 首选上一次真排第一时手里有什么：和它比，才说得出别的路凭什么追上来
         self.cue: Cue | None = None              # 上一次看要不要换首选时的局面
+        self._spent: tuple[tuple[Round, str], Spend] | None = None       # 这回合刚才说的升级、搜牌：((哪回合, 首选), 怎么花)
+        self.lineup.forget()
         self._why = self._since = ""
 
     def renew(self, planner: Planner) -> None:
@@ -155,7 +158,10 @@ class Coach:
         if not talk:
             return View(seen.now, routes, self._why, self._since, late=seen.late, rivals=seen.rivals)
         scene = Scene(self.planner, seen.now, routes, seen.rivals)
-        money = spend(scene, self.lineup.more(seen.now, routes))
+        of = hand.now, pick.comp.id if pick else ""
+        money = spend(scene, self.lineup.more(seen.now, routes), self._spent[1] if self._spent and self._spent[0] == of else None)
+        if money and seen.now.t - seen.now.since >= PAID:
+            self._spent = of, money
         stand = self.lineup.look(seen.now, routes, money.xp if money and money.up else None)             # 该升级的，照升完以后的位置摆
         nine = self.smeech.look(seen.now, routes, stand)
         if stand and nine and nine.ready:                                                                # 正等着解锁史密奇：先别换人

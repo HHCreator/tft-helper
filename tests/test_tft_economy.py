@@ -14,10 +14,10 @@ from vod_fake import unit, units
 @pytest.fixture
 def at(planner):  # noqa: F811
     """at("3-5", DRAVEN, 等级, 金币, 血量, (经验, 要多少), ……) → 这回合怎么花。"""
-    def make(stage: str, comp: str, level: int, gold: int | None, health: int | None, xp=None, more=None, **how) -> E.Spend | None:
+    def make(stage: str, comp: str, level: int, gold: int | None, health: int | None, xp=None, more=None, before=None, **how) -> E.Spend | None:
         how.setdefault("on", "Nasus KSante Galio")
         s = scene(planner, stage, level=level, gold=gold, health=health, routes=[comp], **({"xp": list(xp)} if xp else {}), **how)
-        return E.spend(s, more)
+        return E.spend(s, more, before)
 
     return make
 
@@ -140,6 +140,77 @@ def test_pairs_steady_a_dying_board(at):
     assert s.units == units("Braum") and s.roll == 10 and "找 布隆（2/3）" in s.roll_text
     assert at("4-1", THRESH, 7, 30, 25, (0, 60), on="Nasus Braum").roll == 0                    # 没有对子
     assert at("4-1", THRESH, 7, 30, 9, (0, 60), on="Nasus Braum").units == units("Braum Nasus")  # 再输就出局了：只有一张的也找
+
+
+def test_a_unit_on_the_board_is_at_least_one_card(at):
+    """野怪掉的、选秀拿的没见他买过，在场上就有一张；打的时候看到已经两星的不用再找。"""
+    dying = lambda **have: at("4-1", THRESH, 7, 30, 9, (0, 60), on="Nasus Braum", copies=have)  # noqa: E731
+    assert "找 布隆（1/3）、内瑟斯（1/3）" in dying(Braum=0, Nasus=0).roll_text
+    done = dying(Braum=3, Nasus=3)
+    assert not done.rolling and done.roll_text == "不搜：到 8 级再搜 4 费"                       # 快出局了，不说攒利息
+
+
+# ---- 两句话要说到一块去 ------------------------------------------------------------
+
+
+def test_saving_for_a_level_and_rolling_do_not_go_together(at):
+    """说了搜牌，就不再说攒到几块升级：8 级往下搜主 C 的，和 7 级快出局先稳血的。"""
+    down = at("5-5", THRESH, 8, 40, 60, (0, 68), copies={"Thresh": 2})
+    assert down.rolling and down.level_text == "先不升 9：先在 8 级把 烬 凑到 2 星"
+    dying = at("4-2", THRESH, 7, 30, 9, (0, 60), on="Nasus Braum")
+    assert dying.rolling and dying.level_text == "先不升 8：血不够了，先在 7 级搜稳"
+    assert "攒到" in at("4-2", THRESH, 7, 30, 80, (0, 60), on="Nasus Braum").level_text
+
+
+def test_no_rolling_right_before_the_level_to_roll_at(at):
+    """血不多了，可是下回合就升得起 8 级：先留着，到了 8 级再搜；升不起的，先把对子搜出来。"""
+    pair = dict(on="Nasus Braum", copies={"Braum": 2})
+    soon = at("4-1", THRESH, 7, 44, 25, (24, 60), **pair)
+    assert not soon.rolling and soon.roll == 0 and soon.roll_text == "先不搜：钱留着，下回合升 8 级再搜"
+    assert at("4-1", THRESH, 7, 36, 25, (24, 60), **pair).rolling
+    assert at("4-1", THRESH, 7, 44, 9, (24, 60), **pair).rolling                                # 再输就出局了，等不到下回合
+
+
+# ---- 一回合里不来回改口 --------------------------------------------------------------
+
+
+def test_what_was_said_holds_for_a_few_gold(at):
+    """说了升级，买了一两张牌、差几块，还是升；没说过的，差一块也先不升。"""
+    plan = dict(health=80, xp=(8, 20))
+    said = at("3-2", DRAVEN, 5, 33, **plan)
+    assert said.up and at("3-2", DRAVEN, 5, 26, before=said, **plan).up
+    assert not at("3-2", DRAVEN, 5, 26, **plan).up and not at("3-2", DRAVEN, 5, 23, before=said, **plan).up
+    bit = lambda gold, before=None: at("3-3", THRESH, 6, gold, 80, (32, 36), better(2.0), before)  # noqa: E731
+    first = bit(44)
+    assert first.up and not bit(42).up and bit(42, first).up and bit(4, first).up and not bit(3, first).up
+
+
+def test_done_rolling_means_done(at):
+    """搜到要留的那几块就停。卖了一张多两块，不又叫人搜；多出十块来才再说。"""
+    roll = lambda gold, before=None: at("4-2", DRAVEN, 7, gold, 25, (8, 60), copies={"Draven": 5}, before=before)  # noqa: E731
+    going = roll(26)
+    assert going.rolling and roll(22, going).rolling
+    stop = roll(21, going)
+    assert not stop.rolling and stop.roll_text == "先不搜：留 20 块，大约还输得起 2 次"
+    assert not roll(24, stop).rolling and not roll(29, stop).rolling and roll(30, stop).rolling
+    assert roll(24).rolling                                                                       # 新的一回合，没说过先不搜
+
+
+def test_out_of_gold_is_still_rolling(at):
+    """该全搜的时候钱花完了，不改口叫人攒钱：卖了牌、捡了钱再接着搜。"""
+    dying = lambda gold: at("4-3", DRAVEN, 7, gold, 13, (8, 60), copies={"Draven": 5})  # noqa: E731
+    for gold in (0, 1):
+        assert dying(gold).rolling and dying(gold).roll == 0
+        assert dying(gold).roll_text == "全搜，再输两次就出局，利息没用了：找 德莱文（5/9）。钱花完了，有了再接着搜"
+    assert dying(3).rolling and dying(3).roll == 2
+
+
+def test_waiting_for_the_next_round_is_not_taken_back(at):
+    """说了钱留着下回合升，花掉一两块还是留着；已经在搜的，多了两块也接着搜。"""
+    look = lambda gold, before=None: at("4-1", THRESH, 7, gold, 25, (24, 60), on="Nasus Braum", copies={"Braum": 2}, before=before)  # noqa: E731
+    least = next(g for g in range(30, 60) if not look(g).rolling)
+    wait, going = look(least), look(least - 2)
+    assert going.rolling and not look(least - 2, wait).rolling and look(least + 1, going).rolling
 
 
 def test_free_rounds_keep_the_interest(at):
