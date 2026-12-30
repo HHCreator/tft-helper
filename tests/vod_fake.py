@@ -299,8 +299,9 @@ class Painter:
                 x -= 19
                 d.ellipse([x - 24, y - 24, x + 24, y + 24], fill=(246, 236, 180))
                 tip, end = self._x(1898, "right"), self._x(1920, "right")
-                d.polygon([(tip, y), (end, y - 22), (end, y + 22)], fill=(226, 182, 78))
-                d.polygon([(tip + 9, y), (end, y - 13), (end, y + 13)], fill=(118, 94, 40))
+                d.polygon([(tip, y), (end, y - 22), (end, y + 22)], fill=(185, 157, 93))
+                d.polygon([(tip + 9, y), (end, y - 13), (end, y + 13)], fill=(123, 95, 38))
+                d.polygon([(tip, y), (tip + 4, y - 4), (tip + 4, y + 4)], fill=(213, 204, 176))
             elif not who:          # 自己的头像大一圈，外面是金圈；连胜时圈外还冒着火：都伸到三角那一条里，也是金色
                 d.polygon([(x + r * np.cos(a), y + r * np.sin(a)) for a, r in zip(np.linspace(0, 2 * np.pi, 41), [29, 39] * 21)], fill=(236, 170, 62))
                 d.ellipse([x - 31, y - 31, x + 31, y + 31], fill=(20, 28, 32), outline=(226, 182, 78), width=6)
@@ -389,6 +390,8 @@ class Painter:
         for r, row in enumerate(panel.rows):
             y = H.TRAIT_Y0 + r * H.TRAIT_PITCH
             d.rectangle([60 + aside, y - 22, 300 + aside, y + 26], fill=(22, 28, 34))
+            d.regular_polygon((87 + aside, y + 3, 21), 6, 30, fill=(96, 70, 40) if row.active else (52, 58, 62),
+                              outline=(150, 128, 92) if row.active else (112, 118, 120), width=2)        # 羁绊图标，边框亮一点
             x = aside + (H.TRAIT_ACTIVE_X if row.active else H.TRAIT_IDLE_X)
             self._text(d, x, y, self.snap.name(row.trait), 17, "left", "lm")
             points = self.snap.traits[row.trait].breakpoints

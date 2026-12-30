@@ -445,6 +445,15 @@ def test_characters_sharing_one_picture_are_not_a_tie():
     assert UnitIcons({}).match(Hud(), Frame(frame), 231, 131) is None
 
 
+def test_the_small_count_is_read_where_it_should_be(en, text, screen, table):
+    """没激活的羁绊下面那行“2/3”字太小，整栏一起找字时常常找不到：照位置裁出来再认一次。"""
+    shown = trait_panel(units("Olaf Swain Annie Ekko Evelynn Gragas"), en, table)
+    needs = [row.count for row in shown.rows if not row.active and en.traits[row.trait].breakpoints[0] > 2]
+    blind = SimpleNamespace(lines=lambda image: [line for line in text.lines(image) if "/" not in line.text], texts=text.texts, numbers=text.numbers)
+    seen = HudReader(Names(en), blind).traits(Frame(Painter(en)(replace(screen, panel=shown))))
+    assert {1, 2} == set(needs) and [tuple(row) for row in seen["rows"]] == [(row.trait, row.count, row.active) for row in shown.rows]
+
+
 def test_things_missing_from_metatft_do_not_hide_the_rest(en, zh, text, icons, screen):
     """一个羁绊的名字对不上、装备栏里和已选海克斯里各有一个没见过的图标：别的照样认，对不上的单独标出来。"""
     lost = screen.panel.rows[1].trait
@@ -713,6 +722,8 @@ def test_whose_row_is_lit_up(en, reader, screen, table):
     assert [reader.looking_at(Frame(paint(replace(look, who=who)))) for who in range(1, 8)] == pytest.approx(rows, abs=2)
     small = Image.fromarray(Painter(en, width=1728)(replace(look, who=5))).resize((1440, 900), Image.LANCZOS)      # 16:10 的小窗口
     assert reader.looking_at(Frame(np.asarray(small))) == pytest.approx(rows[4], abs=2)
+    for zoom, dx in ((.998, 0), (1.002, -1), (1, 2.4)):                    # 量画面的摆放时差了一点点，右边的东西就偏几个像素
+        assert HudReader(Names(en), reader.text, Hud(0, Place(zoom, dx))).looking_at(Frame(paint(replace(look, who=5)))) == pytest.approx(rows[4], abs=3)
     others = [screen, look, replace(screen, away="choice", cards=("DA_BeltSmith1", "DA_ClearMind", "DA_EpicRolldown")),
               replace(screen, away="choice", cards=("DA_InfinityEdge", "DA_GiantSlayer")), replace(screen, team=units("Thresh Jhin"), damage=(446, 270)),
               replace(screen, away="out", place=6), replace(screen, away="result", place=6, final=units("Thresh Jhin Mel")), replace(screen, away="lobby")]

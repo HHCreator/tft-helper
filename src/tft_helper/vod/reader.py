@@ -29,6 +29,7 @@ import math
 import re
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from itertools import product
 from typing import Any, Callable, Generator, Iterable, Iterator, Mapping, Sequence
 
 import numpy as np
@@ -41,7 +42,6 @@ from tft_helper.vod.align import Ruler
 from tft_helper.vod.board import TraitTable
 from tft_helper.vod.hud import (
     ARROW,
-    ARROW_TIP,
     CHOICE_HEADER,
     FACE,
     GOLD,
@@ -77,6 +77,7 @@ from tft_helper.vod.hud import (
     TRAIT_COUNT,
     TRAIT_HIDDEN,
     TRAIT_IDLE_X,
+    TRAIT_NEED,
     TRAIT_PITCH,
     TRAIT_ROWS,
     TRAIT_Y0,
@@ -116,9 +117,10 @@ PAGE_NEAR = 0.02                      # 页面滑进来的时候量的大小会�
 PAGE_LEAST = 3                        # 至少认出这么多个不同的英雄，才算找对了大小
 PAGE_RETRY = 0.5                      # 秒：试遍了也没找到（还在淡入、切到了别的页），过这么久再试，一次比一次久一倍。有人不到两秒就关掉
 PAGE_GONE, PAGE_CLOSED = 60.0, 5.0    # 秒：这么久没见过结算页，再见到的就是另一局的了；认出来以后这么久没再见到，就是关掉了
-ARROW_LIKE, ARROW_GOLD = 0.8, 30.0    # 点开别人时右边那个三角：形状有多像才算（自己头像的金圈、连胜的火圈不到），三角里平均要有多金
-ARROW_ROOM, ARROW_RIM = 30, 8         # 比形状时三角正中上下各看多高；里面那个暗的小三角离外面的边多远
-FACE_SIDE = 12                        # 头像缩成这么多格宽，每格、每种颜色只记比平均亮还是暗
+ARROW_LIKE, ARROW_GOLD = 0.85, 30.0   # 点开别人时右边那个三角：形状有多像才算（自己头像的金圈、连胜的火圈不到），三角里平均要有多金
+ARROW_DARK = 45.0                     # 三角外面是暗的底，中位的亮度不超过这么多（量到最高 42）；游戏大厅那团火光的外面最低 51
+ARROW_ROOM, ARROW_PAD, ARROW_LONG = 26, 2, 18      # 比形状时三角正中上下各看多高；从尖的左边几个像素比到右边几个像素
+FACE_SIDE, FACE_SLIP = 12, 1          # 头像缩成这么多格宽，每格、每种颜色只记比平均亮还是暗；同一个人每次看也会差一个像素，挪着比
 SAME_FACE = 0.85                      # 有这么多格一样，就是同一个头像
 SAME_ROW = 20                         # 三角的高度差不到这么多，还是同一行
 SAME_PANEL = 0.5                      # 两份羁绊栏里有这么多一样的羁绊，像是同一个人的
@@ -251,20 +253,27 @@ class HudReader:
         import cv2
 
         strip = self.hud.crop(frame, ARROW).astype(np.float32)
-        gold = np.maximum(strip[..., :2].min(axis=2) - strip[..., 2], 0)           # 金色：红和绿都比蓝亮得多
+        gold = np.maximum(strip[..., :2].min(axis=2) - strip[..., 2], 0)           # 金色：红和绿都比蓝亮得多。白的鼠标箭头压着也不碍事
         shape = _arrow()
-        like = cv2.matchTemplate(gold, shape, cv2.TM_CCOEFF_NORMED)[:, 0]
-        top = int(like.argmax())
-        if like[top] < ARROW_LIKE or gold[top:top + len(shape)][shape > 0].mean() < ARROW_GOLD:
+        like = cv2.matchTemplate(gold, shape, cv2.TM_CCOEFF_NORMED)
+        top, left = np.unravel_index(int(like.argmax()), like.shape)
+        spot = np.s_[top:top + shape.shape[0], left:left + shape.shape[1]]
+        around = strip[spot].max(axis=2)[shape == 0]
+        if like[top, left] < ARROW_LIKE or gold[spot][shape > 0].mean() < ARROW_GOLD or np.median(around) > ARROW_DARK:
             return None
-        return ARROW.y0 + top + len(shape) / 2
+        return float(ARROW.y0 + top + len(shape) / 2)
 
     def face(self, frame: Frame, y: float) -> np.ndarray:
-        """正在看的人的头像：缩成 FACE_SIDE 格宽，每格每种颜色比平均亮的是 True。只够分是不是同一个人，看不出画的是什么。"""
+        """正在看的人的头像：缩成 FACE_SIDE 格宽，每格每种颜色比平均亮的是 True。只够分是不是同一个人，看不出画的是什么。
+
+        第一张是正中的，后面几张往上下左右各挪了 FACE_SLIP 个像素。"""
         import cv2
 
-        small = cv2.resize(self.hud.crop(frame, FACE.moved(dy=y)), (FACE_SIDE, FACE_SIDE), interpolation=cv2.INTER_AREA)
-        return small > small.reshape(-1, 3).mean(axis=0)
+        around = FACE.moved(dy=y)
+        area = self.hud.crop(frame, Box(around.x0 - FACE_SLIP, around.y0 - FACE_SLIP, around.x1 + FACE_SLIP, around.y1 + FACE_SLIP, around.anchor))
+        (w, h), moves = around.size, sorted(product(range(2 * FACE_SLIP + 1), repeat=2), key=lambda at: at != (FACE_SLIP, FACE_SLIP))
+        small = np.stack([cv2.resize(area[top:top + h, left:left + w], (FACE_SIDE, FACE_SIDE), interpolation=cv2.INTER_AREA) for top, left in moves])
+        return small > small.mean(axis=(1, 2), keepdims=True)
 
     def again(self, kind: str, frame: Frame, before: Any) -> Any:
         """照着以前的读数重看一帧（见 ONLY）。取到的帧差了一点，看到的不是同一样东西时是 None。"""
@@ -377,12 +386,13 @@ class HudReader:
         active = [r for r in names if names[r][1]]
         counts = dict(zip(active, self.text.numbers(
             [self.hud.crop(frame, TRAIT_COUNT.moved(aside, r * TRAIT_PITCH)) for r in active])))
-        table = self.names.table
-        rows = []
-        for r in sorted(names):
-            trait, is_active, _ = names[r]
-            count = counts.get(r) if is_active else _idle_count(below.get(r, ""), table.first.get(trait, 1))
-            rows.append([trait, count, is_active])
+        first = {r: self.names.table.first.get(names[r][0], 1) for r in names if r not in counts}
+        idle = {r: _idle_count(below.get(r, ""), n) for r, n in first.items()}
+        lost = [r for r, count in idle.items() if count is None and first[r] > 1]          # 那行小字太小，有时候找不到：照位置裁出来再认一次
+        if lost:
+            again = self.text.texts([self.hud.crop(frame, TRAIT_NEED.moved(aside, r * TRAIT_PITCH)) for r in lost])
+            idle |= {r: _idle_count(text, first[r]) for r, (text, _) in zip(lost, again)}
+        rows = [[trait, counts[r] if is_active else idle[r], is_active] for r, (trait, is_active, _) in sorted(names.items())]
         hidden = 0
         if shown == TRAIT_ROWS:
             found = re.search(r"(\d{1,2})\s*\+", self._text(frame, TRAIT_HIDDEN.moved(aside)))
@@ -475,10 +485,10 @@ def frame_stars(edge: np.ndarray, below: np.ndarray) -> int:
 
 @lru_cache(maxsize=1)
 def _arrow() -> np.ndarray:
-    """朝左的金色三角长什么样：和 ARROW 一样宽，右边被屏幕切掉；外圈是 1，里面那个小的暗一半。"""
-    wide = round(ARROW.x1 - ARROW.x0)
-    inside = np.arange(wide) + 0.5 - (wide - ARROW_TIP) - np.abs(np.arange(-ARROW_ROOM, ARROW_ROOM + 1))[:, None]
-    return np.select([inside >= ARROW_RIM, inside >= 0], [0.5, 1.0], 0.0).astype(np.float32)
+    """朝左的金色三角的左半截长什么样：尖的左边留一点暗底，往右每走一个像素上下各宽一个；尖上偏白，走 10 个像素才全是金色。"""
+    along = np.arange(-ARROW_PAD, ARROW_LONG) + 0.5
+    inside = along - np.abs(np.arange(-ARROW_ROOM, ARROW_ROOM + 1))[:, None]
+    return (np.clip(inside + 0.5, 0, 1) * np.interp(along, (0, 10), (0.3, 1))).astype(np.float32)
 
 
 def stale(version: int) -> tuple[str, ...] | None:
@@ -762,10 +772,10 @@ class Scanner:
         """这一局里第几个看到的人。小小英雄撞了的两个人头像一样：这回合在别的行看到过、羁绊又不像的，不是他。"""
         stage, mine = self._last.get("stage"), {trait for trait, *_ in traits["rows"]}
         alike = lambda p: len(mine & set(p["traits"])) / max(1, len(mine | set(p["traits"])))  # noqa: E731
-        same = [k for k, p in enumerate(self._people) if np.mean(p["face"] == face) >= SAME_FACE
+        same = [k for k, p in enumerate(self._people) if (p["face"] == face).mean(axis=(1, 2, 3)).max() >= SAME_FACE
                 and (p["stage"] != stage or abs(p["row"] - row) <= SAME_ROW or alike(p) >= SAME_PANEL)]
         who = max(same, key=lambda k: alike(self._people[k])) if same else len(self._people)
-        now = {"face": self._people[who]["face"] if same else face, "stage": stage, "row": row, "traits": sorted(mine)}
+        now = {"face": self._people[who]["face"] if same else face[0], "stage": stage, "row": row, "traits": sorted(mine)}
         self._people[who:who + 1] = [now]
         return who
 
