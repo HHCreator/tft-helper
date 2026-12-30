@@ -7,8 +7,8 @@
    光看最后用不用得上看不出来。
 2. 手里的人：最后的阵容里用得上几个。
 3. 装备用得上几件，关键牌凑齐几成，海克斯和纹章指着它几样，主要英雄解锁了没有。
-4. 海克斯偏向：没点名羁绊、英雄的海克斯也挑路。给钱、给经验、给高费棋子的越往后越赚，更合打到后期的；给刷新、给低费棋子的，
-   更合低费追三星的（赌狗）；给装备、给战力的马上用得上，也算偏赌狗，只是算一半（见 lean）。
+4. 海克斯偏向：没点名羁绊、英雄的海克斯也挑路。给经验、给高费棋子的更合打到后期的，给钱、装备来得慢的也偏后期，只算一半；
+   给刷新、给低费棋子的偏低费追三星的（赌狗），也算一半。马上给装备、给战力的走哪种路都用得上，不算（见 lean）。
 5. 同行：主 C、主坦这些关键牌有人抢，差几名扣几分，没人抢加一点（Planner.contest）。追三星的多一家同行差得多，找四费的差得少，
    是 MetaTFT 实测的；不知道别人在用谁的时候按平时算，不加不扣。
 6. 神器：手里的神器、光明装备，这个阵容的人带着它比带别的神器平均好几名（Planner.suits）；没什么人这么带的扣一点。
@@ -25,7 +25,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Collection, Iterable, Mapping, Sequence
 
-from tft_helper.data.augtags import ECON, GEAR, POWER
+from tft_helper.data.augtags import ECON, GEAR
 from tft_helper.data.models import Augment, Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, Route, round_text
@@ -304,11 +304,13 @@ LEANS: dict[str, tuple[float, str]] = {
     "DuplicatorDeal": (LATE, "升不了 3 星"),                # 盗宗逆徒：给三个复制器，可是再也不能升 3 星
     "CalculatedLoss": (LATE / 2, "连败攒钱"),               # 存心失利
     "Expedition": (LATE / 2, "攒够了给大奖"),               # 远征
-    "PandorasBench": (REROLL, "换同费的，好凑低费"),        # 潘朵拉的备战席
+    "PandorasBench": (REROLL / 2, "换同费的，好凑低费"),    # 潘朵拉的备战席
     "Hustler": (0.0, ""),                                   # 花到上头：没有利息，每回合多给的要马上花
     "PatienceIsAVirtue": (0.0, ""),                         # 耐心是一种美德：不买牌的回合才给刷新
     "PandorasBox": (0.0, ""),                               # 超级变形重组器：场上的都换成高一费的
 }
+# 给什么 → 偏哪边、偏多少。马上给装备、给战力的不在里面：哪种路都用得上
+WAYS = {"给经验": LATE, "给高费棋子": LATE, "给钱": LATE / 2, "装备来得慢": LATE / 2, "给 D": REROLL / 2, "给低费棋子": REROLL / 2}
 _COSTS = re.compile(r"(\d)\s*费")
 _AT_ONCE = re.compile(r"获得\s*(\d+)\s*金币")
 _COPIES = re.compile("复制|3星")
@@ -330,23 +332,23 @@ def lean(augment: Augment) -> Lean:
     kinds, details = augment.kinds, set(augment.details)
     if not kinds or details & {"绑羁绊", "绑英雄"}:
         return Lean()
-    gives: dict[str, float] = {}
+    gives: list[str] = []
     if "给经验" in details:
-        gives["给经验"] = LATE
+        gives.append("给经验")
     if "给刷新" in details:
-        gives["给 D"] = REROLL
+        gives.append("给 D")
     if "给棋子" in details:
         costs = [int(x) for x in _COSTS.findall(augment.desc)]
         if costs and max(costs) >= DEAR:
-            gives["给高费棋子"] = LATE
+            gives.append("给高费棋子")
         elif costs or _COPIES.search(augment.desc):
-            gives["给低费棋子"] = REROLL
+            gives.append("给低费棋子")
     if kinds[0] == ECON and (not gives and "给棋子" not in details and details != {"随机"} or max(map(int, _AT_ONCE.findall(augment.desc)), default=0) >= PLENTY):
-        gives["给钱"] = LATE
-    if kinds[0] in (GEAR, POWER) and not details & {"延迟装备", "延迟战力", "加人口"}:
-        gives["给装备" if kinds[0] == GEAR else "给战力"] = REROLL / 2
-    value = sum(gives.values()) / len(gives) if gives else 0.0
-    return Lean(value, tuple(what for what, way in gives.items() if way * value > 0))
+        gives.append("给钱")
+    if kinds[0] == GEAR and not gives and "延迟装备" in details:
+        gives.append("装备来得慢")
+    value = sum(WAYS[what] for what in gives) / len(gives) if gives else 0.0
+    return Lean(value, tuple(what for what in gives if WAYS[what] * value > 0))
 
 
 def leaning(snap: Snapshot, augments: Iterable[str]) -> float:

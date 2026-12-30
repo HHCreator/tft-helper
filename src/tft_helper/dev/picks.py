@@ -4,7 +4,8 @@
 
 - 先看它本身的强度档（MetaTFT 的海克斯榜）；
 - 列着的几条路里，首选算足，别的比它低多少分就少算多少，最少算 OTHERS：MetaTFT 给那个阵容推荐过的、点名了那个阵容的羁绊和英雄的，加分；
-  没点名的看它偏哪种路（follow.py 的 lean）：给钱、给经验、给高费棋子的合打到后期的，给刷新、给低费棋子、给装备、给战力的合追三星的；
+  没点名的看它偏哪种路（follow.py 的 lean）：给经验、给高费棋子、给钱的合打到后期的，给刷新、给低费棋子的合追三星的；马上给装备、
+  给战力的哪种路都用得上，不加不扣：追三星的路里，排在给 D 的后面、给钱给经验的前面；
 - 点名的羁绊几条路都不玩，扣分。二阶段还没定，扣得少，说清楚选了要改走哪个阵容；
 - 看现在的局面：4-2 才拿、要攒好多回合的赚不到多少；血不多了，先要马上能打的；正在连赢，要输才给的用不上。
 
@@ -207,4 +208,4 @@ def wanted(planner: Planner, route: Route) -> tuple[str, tuple[str, ...]]:
     for name in (planner.snap.name(x.id) for x in route.comp.augments if x.id in planner.snap.augments):
         listed.setdefault(GRADE.sub("", name), []).append(name)
     names = tuple(same[0] if len(same) == 1 else stem for stem, same in listed.items())
-    return "给经验、给钱、给高费棋子的" if late else "给 D、给低费棋子的，再是给装备、给战力的", names[:MOST_NAMES]
+    return "给经验、给高费棋子的，再是给钱的" if late else "给 D、给低费棋子的，再是给装备、给战力的", names[:MOST_NAMES]
