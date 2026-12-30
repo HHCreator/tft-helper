@@ -17,6 +17,8 @@ HudReader 只管“把这一帧里的某样东西读出来”，Scanner 管“�
 - items     装备栏从上到下的装备 id，没认出来的格子是 ""，像但是没把握的前面加一个 "?"
 - augments  自己已选的海克斯，每个是一组可能的 id（共用图标的分不开），没认出来的是 []
 - choice    {"kind": "augment" / "item", "cards": 从左到右认出来的 id}；离开选择界面时是 None
+- foe       点开了别人的棋盘，他的羁绊栏：和 traits 一样，多一个 "who"：这一局里第几个看到的人。每点开一次记一次，变了再记。
+            只照头像分是不是同一个人，不认是谁、不认名字；头像只记成 12×12 的明暗，不存成图
 - result    {"place": 最后第几}；到了结算页还有 "units"：最后场上的英雄 id（没认出来的是 ""），"stars"、"items"：
             他们各是几星、带着哪些装备（没认出来的不算），和 "more"：还有几个没显示
 """
@@ -37,7 +39,9 @@ from tft_helper.vision.ocr import OcrLine
 from tft_helper.vod.align import Ruler
 from tft_helper.vod.board import TraitTable
 from tft_helper.vod.hud import (
+    ARROW,
     CHOICE_HEADER,
+    FACE,
     GOLD,
     HEALTH,
     HEALTH_PITCH,
@@ -88,12 +92,12 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 12                  # 认法变了就加一：以前认过的录像可以用 --again 重认
+VERSION = 13                  # 认法变了就加一：以前认过的录像可以用 --again 重认
 # 这一版只改了哪些的认法：旧读数只重看用得着的那几段，不用全部重认。
 # team 是伤害统计里几星，照存下来的时间重看那几帧；away 是底部那一条看不见时看的那些（AWAY_KINDS），重看那几段；
 # result 是结算页上的头像，重看每一局打完以后的那一段
-ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",), 11: ("result",), 12: ("result",)}
-AWAY_KINDS = ("choice", "items", "health", "result")
+ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",), 11: ("result",), 12: ("result",), 13: ("away",)}
+AWAY_KINDS = ("choice", "items", "health", "foe", "result")
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 RESULT_XS = tuple(RESULT_X0 + k * RESULT_PITCH for k in range(RESULT_SLOTS))      # 结算页上一行头像的中心
 PAGE_STATE = ("_size", "_paged", "_wait", "_try_at")          # HudReader 看过前面的结算页才知道的
@@ -110,6 +114,12 @@ PAGE_NEAR = 0.02                      # 页面滑进来的时候量的大小会�
 PAGE_LEAST = 3                        # 至少认出这么多个不同的英雄，才算找对了大小
 PAGE_RETRY = 0.5                      # 秒：试遍了也没找到（还在淡入、切到了别的页），过这么久再试，一次比一次久一倍。有人不到两秒就关掉
 PAGE_GONE, PAGE_CLOSED = 60.0, 5.0    # 秒：这么久没见过结算页，再见到的就是另一局的了；认出来以后这么久没再见到，就是关掉了
+ARROW_WIDE, ARROW_TALL = (8, 24), (14, 40)     # 点开别人时右边那个三角大约多宽、多高（像素）
+ARROW_FULL = (0.35, 0.7)              # 三角占它外框的几成
+FACE_SIDE = 12                        # 头像缩成这么多格宽，每格、每种颜色只记比平均亮还是暗
+SAME_FACE = 0.85                      # 有这么多格一样，就是同一个头像
+SAME_ROW = 20                         # 三角的高度差不到这么多，还是同一行
+SAME_PANEL = 0.5                      # 两份羁绊栏里有这么多一样的羁绊，像是同一个人的
 GOLD_FRAME = 125              # 边框偏红、又有这么亮的一定是金色（三星）
 GOLD_STARS = 35               # 头像下沿有这么多黄点的是三星。实测 696 个头像：三星都在 50 个以上，别的都不到 20 个
 
@@ -233,6 +243,26 @@ class HudReader:
             if rows:
                 return rows
         return []
+
+    def looking_at(self, frame: Frame) -> float | None:
+        """点开了别人的棋盘时，玩家列表里他那一行的正中有多高。没在看别人是 None。"""
+        import cv2
+
+        strip = self.hud.crop(frame, ARROW)
+        hue, full, light = cv2.split(cv2.cvtColor(strip, cv2.COLOR_RGB2HSV))
+        gold = ((hue >= 15) & (hue <= 35) & (full >= 80) & (light >= 130)).astype(np.uint8)
+        _, marks, stats, _ = cv2.connectedComponentsWithStats(gold)
+        found = [ARROW.y0 + y + h / 2 for k, (x, y, w, h, area) in enumerate(stats.tolist())
+                 if k and ARROW_WIDE[0] <= w <= ARROW_WIDE[1] and ARROW_TALL[0] <= h <= ARROW_TALL[1]
+                 and ARROW_FULL[0] <= area / (w * h) <= ARROW_FULL[1] and _points_left(marks[y:y + h, x:x + w] == k)]
+        return found[0] if len(found) == 1 else None
+
+    def face(self, frame: Frame, y: float) -> np.ndarray:
+        """正在看的人的头像：缩成 FACE_SIDE 格宽，每格每种颜色比平均亮的是 True。只够分是不是同一个人，看不出画的是什么。"""
+        import cv2
+
+        small = cv2.resize(self.hud.crop(frame, FACE.moved(dy=y)), (FACE_SIDE, FACE_SIDE), interpolation=cv2.INTER_AREA)
+        return small > small.reshape(-1, 3).mean(axis=0)
 
     def again(self, kind: str, frame: Frame, before: Any) -> Any:
         """照着以前的读数重看一帧（见 ONLY）。取到的帧差了一点，看到的不是同一样东西时是 None。"""
@@ -440,6 +470,13 @@ def frame_stars(edge: np.ndarray, below: np.ndarray) -> int:
     return 3 if yellow >= GOLD_STARS or (b < r and r >= GOLD_FRAME) else 2 if b >= r else 1
 
 
+def _points_left(shape: np.ndarray) -> bool:
+    """是不是朝左的三角：越往右越高，中间那几行最宽。"""
+    tall, wide = shape.sum(axis=0), shape.sum(axis=1)
+    side, end = max(1, len(tall) // 3), max(1, len(wide) // 4)
+    return tall[:side].mean() < 0.6 * tall[-side:].mean() and max(wide[:end].mean(), wide[-end:].mean()) < 0.7 * wide[end:-end].mean()
+
+
 def stale(version: int) -> tuple[str, ...] | None:
     """第 version 版的读数，后来哪几种的认法改过。None 是改得多，要全部重认。"""
     later = range(version + 1, VERSION + 1)
@@ -546,7 +583,7 @@ EVERY = {                                 # 每样东西至少隔多少秒再看
     "stage": 1.0, "level": 1.0, "units": 1.0, "items": 0.5, "traits": 1.0, "augments": 3.0, "health": 2.0,
     "choice": 0.6, "result": 0.8, "gold": 0.0, "team": 0.8,
 }
-REFRESH = {"gold": 2.0, "traits": 8.0}    # 看起来没变也隔这么久重认一次，免得一次认错一直错下去
+REFRESH = {"gold": 2.0, "traits": 8.0, "foe": 3.0}    # 看起来没变也隔这么久重认一次，免得一次认错一直错下去
 CALM_TRAITS = 4                           # 羁绊栏最费时间：连着几次都没变（打架时），就慢慢隔到几秒看一次
 UNKNOWN_TICKS = 3                         # 商店里有格子连着几帧都认不出来，就先记成没认出来
 
@@ -601,6 +638,9 @@ class Scanner:
         self._unknown = 0
         self._busy_until = -1.0
         self._calm = 0
+        self._row: float | None = None    # 正在看别人的话，他那一行有多高
+        self._people: list[dict[str, Any]] = []       # 看过的人：头像、上次是第几回合在哪一行看的、有哪些羁绊
+        self._panel: dict[str, Any] | None = None     # 羁绊栏上次写的是什么，不管是谁的
 
     def _put(self, t: float, kind: str, value: Any) -> bool:
         if kind in self._last and self._last[kind] == value:
@@ -647,6 +687,7 @@ class Scanner:
             self._put(t, "bar", False)
             return self._away(frame)
         self._put(t, "bar", True)
+        self._row = None
         if self._last.get("choice"):
             self._put(t, "choice", None)
         self._read_shop(frame)
@@ -666,6 +707,7 @@ class Scanner:
                 self._put(t, "units", list(units))
         if self._is_due("traits", t) and self._text_changed("traits", frame, TRAITS):
             traits = reader.traits(frame)
+            self._panel = traits or self._panel
             changed = bool(traits) and self._put(t, "traits", traits)
             self._calm = 0 if changed else min(self._calm + 1, CALM_TRAITS)
             self._due["traits"] = t + EVERY["traits"] * max(1, self._calm)
@@ -682,13 +724,46 @@ class Scanner:
         """底部那一条看不见：在选东西、看别人的棋盘，或者打完了。"""
         self._result(frame)
         if not self._over:
+            self._foe(frame)
             self._choice(frame)
-        return AWAY
+        return AWAY if self._row is None else NORMAL       # 高手点着看别人，一家只停半秒多
 
     def away_again(self, before: Mapping[str, Any]) -> Callable[[Frame], float]:
-        """重看底部那一条看不见的一段（见 look_away_again）。before 是这一段开始时每样东西是什么。"""
-        self._last = dict(before)
+        """重看底部那一条看不见的一段（见 look_away_again）。before 是这一段开始时每样东西是什么。看过的人接着记。"""
+        people = self._people
+        self._new_game()
+        self._last, self._people, self._panel = dict(before), people, before.get("traits")
         return self._away
+
+    def _foe(self, frame: Frame) -> None:
+        """点开了别人的棋盘：左边的羁绊栏是他的。"""
+        row = self.reader.looking_at(frame)
+        if row is None or self._row is None or abs(row - self._row) > SAME_ROW:
+            self._row = row                       # 不看了，或者刚点开、换了一个人：他那一行还在往左挪，羁绊栏也可能还没换，下一眼再认
+            self._last.pop("foe", None)
+            self._ink.pop("foe", None)
+            return
+        if not self._text_changed("foe", frame, TRAITS):
+            return
+        traits = self.reader.traits(frame)
+        if not traits:
+            return
+        if "foe" not in self._last and traits == self._panel:       # 三角换过去了，羁绊栏还是刚才那个人的：等下一眼
+            self._ink.pop("foe", None)
+            return
+        self._panel = traits
+        self._put(frame.t, "foe", {"who": self._who(self.reader.face(frame, row), row, traits), **traits})
+
+    def _who(self, face: np.ndarray, row: float, traits: Mapping[str, Any]) -> int:
+        """这一局里第几个看到的人。小小英雄撞了的两个人头像一样：这回合在别的行看到过、羁绊又不像的，不是他。"""
+        stage, mine = self._last.get("stage"), {trait for trait, *_ in traits["rows"]}
+        alike = lambda p: len(mine & set(p["traits"])) / max(1, len(mine | set(p["traits"])))  # noqa: E731
+        same = [k for k, p in enumerate(self._people) if np.mean(p["face"] == face) >= SAME_FACE
+                and (p["stage"] != stage or abs(p["row"] - row) <= SAME_ROW or alike(p) >= SAME_PANEL)]
+        who = max(same, key=lambda k: alike(self._people[k])) if same else len(self._people)
+        now = {"face": self._people[who]["face"] if same else face, "stage": stage, "row": row, "traits": sorted(mine)}
+        self._people[who:who + 1] = [now]
+        return who
 
     def _items(self, frame: Frame) -> None:
         if self.reader.items and self._is_due("items", frame.t):
@@ -817,12 +892,14 @@ def look_away_again(readings: Sequence[Reading], reader: HudReader, end: float,
     """选了什么、第几名这些的认法改过：只重看底部那一条看不见的那几段，别的读数不动。frames(从, 到) 给出那一段的画面。"""
     gaps = hidden(readings, end)
     out = [r for r in readings if r.kind != "choice" and not (r.kind in AWAY_KINDS and any(t0 <= r.t < t1 for t0, t1 in gaps))]
+    seen: list[Reading] = []
+    scanner = Scanner(reader, seen.append)
     for t0, t1 in gaps:
-        found: list[Reading] = []
-        before = {**{r.kind: r.value for r in readings if r.kind in AWAY_KINDS and r.t < t0}, "choice": None}
+        before = {**{r.kind: r.value for r in readings if r.kind in (*AWAY_KINDS, "stage", "traits") and r.t < t0}, "choice": None}
         before.pop("result", None)                # 这一局还没打完：以前有的是上一局的
-        _watch(frames(t0, t1), Scanner(reader, found.append).away_again(before))
-        found = [r for r in found if r.t < t1]
+        seen.clear()
+        _watch(frames(t0, t1), scanner.away_again(before))
+        found = [r for r in seen if r.t < t1]
         out += found
         now = {**before, **{r.kind: r.value for r in found}}
         if now["choice"]:

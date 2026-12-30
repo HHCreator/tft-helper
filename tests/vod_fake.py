@@ -133,7 +133,11 @@ class Screen:
     health: tuple[int, int] = (100, 1)
     items: tuple[str, ...] = ()                    # "" 是空格：刚拖走一件，下面的还没补上来
     augments: tuple[str, ...] = ()
-    away: str = ""                                 # "" 看自己；other 看别人；choice 三选一；out 出局画面；result 结算页；lobby 回到大厅
+    away: str = ""                                 # "" 看自己；other 看别人或者选秀；choice 三选一；out 出局画面；result 结算页；lobby 回到大厅
+    who: int = 0                                   # other 时点开的是第几个人（1~7），0 是没点开谁：选秀
+    theirs: TraitPanel = TraitPanel(())            # 他的羁绊栏
+    order: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 7) # 玩家列表里别人从上到下是第几个人
+    twins: tuple[int, ...] = ()                    # 这几个人的小小英雄一样
     cards: tuple[str, ...] = ()                    # 三选一的三张海克斯，或者面板上的几件装备（id）
     damage: tuple[int, ...] = ()                   # 每回合打完那几秒，右边换成伤害统计
     team: tuple[str, ...] = ()                     # 伤害统计里从上到下是哪些英雄
@@ -226,7 +230,8 @@ class Painter:
             self._text(d, 960, 288, "YOU FINISHED", 17, fill=(176, 171, 151))
             self._text(d, 960, 330, f"{ordinal(s.place)} PLACE", 50, fill=(237, 228, 210))
             return np.asarray(image.convert("L").convert("RGB"))
-        self._traits(d, s.panel if s.away != "other" else TraitPanel(()))
+        self._looking(image, d, s)
+        self._traits(d, s.panel if s.away != "other" else s.theirs)
         if s.away:
             if s.away == "choice":
                 if s.cards and s.cards[0] in self.snap.items:      # 选装备：从屏幕底部滑上来的面板，盖住商店，装备栏还看得见
@@ -275,6 +280,24 @@ class Painter:
             else:
                 self._text(d, 1780, y, f"player {'abcdefgh'[k]}lil", 13, "right")
                 self._digits(d, 1842, y, 77 - 6 * k, 10, "right")
+
+    def _looking(self, image: Image.Image, d: ImageDraw.ImageDraw, s: Screen) -> None:
+        """玩家列表里每个人的头像。点开了谁，他那一行往左挪一点、多一圈亮边，屏幕最右边多一个朝左的三角；购买框换成一个蓝色的大按钮。"""
+        if s.damage or s.team:
+            return
+        others = iter(s.order)
+        for k in range(H.PLAYERS):
+            who = 0 if k == s.health[1] - 1 else next(others, 0)
+            x, y = self._x(1880, "right"), (H.HEALTH.y0 + H.HEALTH.y1) / 2 + k * H.HEALTH_PITCH
+            if s.away == "other" and who and who == s.who:
+                x -= 19
+                d.ellipse([x - 24, y - 24, x + 24, y + 24], fill=(246, 236, 180))
+                tip = self._x(1903, "right")
+                d.polygon([(tip, y), (tip + 14, y - 13), (tip + 14, y + 13)], fill=(226, 182, 78))
+            face = Image.fromarray(pattern(f"tactician{s.twins[0] if who in s.twins else who}")[..., :3]).resize((40, 40), Image.LANCZOS)
+            image.paste(face, (round(x - 20), round(y - 20)))
+        if s.away == "other":
+            d.rounded_rectangle([self._x(831, "center"), 939, self._x(1089, "center"), 1020], 8, fill=(26, 84, 140))
 
     def _damage(self, image: Image.Image, d: ImageDraw.ImageDraw, s: Screen) -> None:
         """伤害统计：每个英雄一行，头像（边框的颜色说明几星，下沿压着星星）和伤害。"""

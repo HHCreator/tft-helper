@@ -13,7 +13,7 @@ from tft_helper.vision.ocr import OcrUnavailable, create_engine
 from tft_helper.vision.screen import CLIENT_LEAGUE, GameWindow, Rect
 from tft_helper.vision.watcher import NOTE_BACKGROUND, NOTE_BLANK, NOTE_NO_WINDOW, RELEASE_S
 from tft_helper.vod.store import load_readings
-from vod_fake import FakeVideo, Script, font, item, table, unit, units, zh  # noqa: F401
+from vod_fake import FakeVideo, Script, font, item, table, trait_panel, unit, units, zh  # noqa: F401
 
 
 @pytest.fixture(scope="module")
@@ -33,10 +33,12 @@ def engine():
 
 @pytest.fixture(scope="module")
 def video(planner, table):  # noqa: F811
-    """大半分钟的假对局：买牌、三选一、升级、换阵、合装备，最后血量掉了。"""
-    g = Script(painter(planner).snap, table, stage="2-1", level=4, xp=(2, 6), gold=10, health=(100, 1), shop=units("Sett Nasus Varus Kennen Elise"))
-    g.board("Olaf Taric", 4).buy(1).board("Olaf Taric Nasus", 6, items=(item("BFSword"), item("ChainVest"))).wait(3, away="other")
-    g.board("Olaf Taric Nasus", 9, away="", stage="2-2", gold=20, shop=units("Illaoi Lucian KSante Ziggs Sett"), health=(92, 3))
+    """大半分钟的假对局：买牌、点开一个人看看、三选一、升级、换阵、合装备，最后血量掉了。"""
+    snap = painter(planner).snap
+    g = Script(snap, table, stage="2-1", level=4, xp=(2, 6), gold=10, health=(100, 1), shop=units("Sett Nasus Varus Kennen Elise"))
+    g.board("Olaf Taric", 4).buy(1).board("Olaf Taric Nasus", 6, items=(item("BFSword"), item("ChainVest")))
+    g.wait(3, away="other", who=4, theirs=trait_panel(units("Draven Braum Olaf Illaoi"), snap, table))
+    g.board("Olaf Taric Nasus", 9, away="", who=0, stage="2-2", gold=20, shop=units("Illaoi Lucian KSante Ziggs Sett"), health=(92, 3))
     g.wait(3, away="choice", cards=("DA_BeltSmith1", "DA_EpicRolldown", "DA_ClearMind"), stage="2-3", level=6, xp=(4, 20), gold=30)
     g.board("Olaf Taric Nasus", 3, away="", augments=("DA_ClearMind",), shop=units("Thresh Mel Jhin Sett Olaf")).buy(0).buy(1).buy(2)
     g.board("Nasus Thresh Mel Jhin", 9, items=())
@@ -68,6 +70,15 @@ def test_it_reads_the_game_from_the_screen(watched, planner):
     assert now.hand.copies[unit("Thresh")] == 1 and dict(now.hand.built) == {"DA_EdgeOfNight": 1} and now.hand.augments == {"DA_ClearMind"}
     assert last.view.pick.comp.id == "431004" and 1 <= len(last.view.routes) <= 3          # 古典乐 锤石
     assert last.lost == () and last.planner is planner
+
+
+def test_it_notes_whose_board_was_looked_at(watched):
+    """点开一个人看了三秒：他场上是谁记住了，选路时算同行。"""
+    _, seen, _ = watched
+    view = seen[-1][1].view
+    (foe,), (guess,) = view.now.foes, view.rivals.guesses
+    assert (foe.who, foe.stage) == (0, "2-1") and {u for u, p in guess.on.items() if p > .5} == set(units("Draven Braum Olaf Illaoi"))
+    assert view.now.hand.rivals["DA_Draven19"] > 1
 
 
 def test_it_answers_within_two_seconds(watched, video):

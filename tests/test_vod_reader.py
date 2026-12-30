@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from vod_fake import (  # noqa: F401 — zh / en / table 是 fixture
     FakeVideo,
@@ -34,6 +35,7 @@ from tft_helper.vod import store
 from tft_helper.vod.align import Ruler
 from tft_helper.vod.board import TraitPanel
 from tft_helper.vod.debug import GREEN, annotate, describe, values
+from tft_helper.vod.foes import foes
 from tft_helper.vod.game import build
 from tft_helper.vod.hud import STRAIGHT, Frame, Hud, Place, find_bar, settle_bar
 from tft_helper.vod.icons import RESULT_FACE, TEAM_FACE, WORN_ITEM, AugmentIcons, IconFiles, ItemIcons, UnitIcons, bench_name, item_order
@@ -541,6 +543,8 @@ def test_check_picture_marks_every_box(en, zh, reader, screen):
     assert "2:05" in said and "回合 4-2" in said and "金币 53" in said and zh.name(unit("Senna")) in said and "空" in said
     frame = Frame(Painter(en)(replace(screen, team=units("Thresh Jhin"), stars=(2, 1))), 125.0)
     assert "伤害统计里有 锤石 2 星，烬 1 星" in describe(frame, values(frame, reader), zh)
+    frame = Frame(Painter(en)(replace(screen, away="other", who=1, theirs=screen.panel)))
+    assert re.search("点开了玩家列表里高 20[34] 的那一行", describe(frame, values(frame, reader), zh))
 
 
 # ---- 一段录像 ----------------------------------------------------------------
@@ -687,6 +691,47 @@ def test_the_bench_is_read_while_the_item_panel_is_open(en, zh, table, text, ico
     video = FakeVideo(g.steps, Painter(en))
     (game,) = build(scan(video, HudReader(Names(en), text, Hud(), *icons)), zh, table, video.duration)
     assert [(p.kind, p.last, p.picked) for p in game.picks] == [("item", cards, item("ChainVest"))]
+
+
+# ---- 看别人的棋盘 ------------------------------------------------------------
+
+
+def test_whose_row_is_lit_up(en, reader, screen, table):
+    """点开了谁，照屏幕最右边的三角认，和他那一行一样高。自己的棋盘、选秀、选东西、伤害统计、打完了的画面上都没有。"""
+    paint, look = Painter(en), replace(screen, away="other", theirs=trait_panel(units("Olaf Taric Nasus"), en, table))
+    rows = [203 + 80 * k for k in range(8) if k != 2]                     # 自己排第 3
+    assert [reader.looking_at(Frame(paint(replace(look, who=who)))) for who in range(1, 8)] == pytest.approx(rows, abs=2)
+    small = Image.fromarray(Painter(en, width=1728)(replace(look, who=5))).resize((1440, 900), Image.LANCZOS)      # 16:10 的小窗口
+    assert reader.looking_at(Frame(np.asarray(small))) == pytest.approx(rows[4], abs=2)
+    others = [screen, look, replace(screen, away="choice", cards=("DA_BeltSmith1", "DA_ClearMind", "DA_EpicRolldown")),
+              replace(screen, away="choice", cards=("DA_InfinityEdge", "DA_GiantSlayer")), replace(screen, team=units("Thresh Jhin"), damage=(446, 270)),
+              replace(screen, away="out", place=6), replace(screen, away="result", place=6, final=units("Thresh Jhin Mel")), replace(screen, away="lobby")]
+    assert [reader.looking_at(Frame(paint(s))) for s in others] == [None] * len(others)
+
+
+@pytest.fixture(scope="module")
+def scouting(en, table):
+    """点着看了三个人，其中两个的小小英雄一样；下一回合玩家列表换了顺序，又看了一眼第一个人，他多上了一个。"""
+    panel = lambda names: trait_panel(units(names), en, table)  # noqa: E731
+    g = Script(en, table, stage="3-2", level=6, xp=(2, 36), gold=30, health=(70, 3), twins=(2, 6), shop=units("Senna Draven Yone Taric Sett"))
+    g.board("Olaf Taric Nasus", 3).wait(.3, away="other", who=2, theirs=g.now.panel)                      # 羁绊栏慢了一点才换成他的
+    g.wait(.9, theirs=panel("Thresh Jhin Mel")).wait(.7, who=5, theirs=panel("Kennen Annie Lux Ziggs")).wait(.7, who=6, theirs=panel("Lucian KSante"))
+    g.wait(4, away="", who=0).wait(6, stage="3-3", order=(5, 1, 2, 3, 4, 6, 7)).wait(1.5, away="other", who=2, theirs=panel("Thresh Jhin Mel Galio"))
+    return g.wait(2, away="", who=0)
+
+
+def test_what_others_play_is_written_down(en, text, icons, scouting, table, tmp_path):
+    """每看一个人记一次他的羁绊栏。照头像分是不是同一个人：换了一行还是他，小小英雄一样的两个人也不会当成一个。"""
+    video, fresh = FakeVideo(scouting.steps, Painter(en)), lambda: HudReader(Names(en), text, Hud(), *icons)
+    readings = scan(video, fresh())
+    seen = [r.value for r in readings if r.kind == "foe"]
+    assert [v["who"] for v in seen] == [0, 1, 2, 0] and all(v["missing"] == 0 for v in seen)
+    first, *rest = foes(readings)
+    board = lambda names: trait_panel(units(names), en, table)  # noqa: E731
+    assert (first.who, first.stage, first.panel) == (0, "3-3", board("Thresh Jhin Mel Galio"))
+    assert [(f.stage, f.panel) for f in rest] == [("3-2", board("Lucian KSante")), ("3-2", board("Kennen Annie Lux Ziggs"))]
+    assert len({str(r.value) for r in readings if r.kind == "traits"}) == 1                              # 别人的不会当成自己的
+    assert in_pieces(video, fresh, tmp_path / "对局.readings.part", 5)[0] == readings
 
 
 # ---- 视频文件和命令行 --------------------------------------------------------
@@ -864,7 +909,7 @@ def test_only_the_frames_that_changed_are_read_again(offline, en, screen, tmp_pa
     assert cli.main([str(path)]) == 0 and "用存下来的读数\n" in capsys.readouterr().err       # 已经是新的了
 
     # 再旧的什么都改了；录像不在了的也没法重看
-    assert stale(VERSION) == () and stale(9) == ("result",) and stale(8) == stale(7) == ("away", "result")
+    assert stale(VERSION) == () and stale(12) == ("away",) and stale(9) == ("result", "away") and stale(8) == stale(7) == ("away", "result")
     assert stale(6) == ("team", "away", "result") and stale(5) is None
     cli.save_readings(saved, wrong, {**meta, "version": 5})
     assert cli.main([str(path)]) == 0 and "要重认加 --again" in capsys.readouterr().err
@@ -900,6 +945,24 @@ def test_what_is_seen_while_the_bar_is_gone_is_looked_at_again(offline, en, scre
 
     rows = [Reading(t, "bar", on) for t, on in ((0, True), (10, False), (20, True), (30, False), (50, True), (60, False), (62, False))]
     assert hidden([*rows[:4], Reading(35, "result", {"place": 6}), *rows[4:]], 70) == [(10, 20), (30, 35), (60, 70)]      # 出局以后不用看
+
+
+def test_old_readings_are_looked_at_again_for_what_others_play(offline, en, screen, table, tmp_path, capsys):
+    """旧版不看别人的羁绊栏：重看购买框看不见的那几段就补得上，两段里的同一个人还是同一个人。"""
+    panel = lambda names: trait_panel(units(names), en, table)  # noqa: E731
+    look = lambda who, names: replace(screen, away="other", who=who, theirs=panel(names))  # noqa: E731
+    path = film(tmp_path / "看别人.avi", Painter(en, 67),
+                [screen, look(2, "Thresh Jhin Mel"), look(5, "Kennen Annie Lux"), replace(screen, gold=12), look(2, "Thresh Jhin Mel Galio"), screen], 15)
+    assert cli.main([str(path)]) == 0
+    saved = tmp_path / "看别人.readings.jsonl"
+    readings, meta = cli.load_readings(saved)
+    assert [r.value["who"] for r in readings if r.kind == "foe"] == [0, 1, 0]
+    cli.save_readings(saved, [r for r in readings if r.kind != "foe"], {**meta, "version": 12})
+    capsys.readouterr()
+    assert cli.main([str(path)]) == 0 and "只重看用得着的那几段" in capsys.readouterr().err
+    again, meta = cli.load_readings(saved)
+    assert meta["version"] == VERSION and [r.value for r in again if r.kind == "foe"] == [r.value for r in readings if r.kind == "foe"]
+    assert [r for r in again if r.kind != "foe"] == [r for r in readings if r.kind != "foe"]
 
 
 def test_faces_on_the_last_page_are_looked_for_again(offline, en, screen, tmp_path, capsys):
@@ -958,7 +1021,7 @@ def test_what_was_true_after_the_gap_is_still_true():
             while t0 < t1:
                 t0 += yield Frame(np.zeros((9, 16, 3), np.uint8), t0)
 
-        fake = SimpleNamespace(hud=None, stage=lambda f: "3-1", health=lambda f: health, result=lambda f: None, choosing=lambda f: "item",
+        fake = SimpleNamespace(hud=None, stage=lambda f: "3-1", health=lambda f: health, result=lambda f: None, choosing=lambda f: "item", looking_at=lambda f: None,
                                choice=lambda f, kind: Choice(kind, ("X", "Y")), items=SimpleNamespace(read=lambda hud, f: items))
         seen = [(r.kind, r.t >= 20, r.value) for r in look_away_again(rows, fake, 60, frames) if r.t > 0 and r.kind != "bar"]
         return [row for row in seen if row[0] != "choice"], [row for row in seen if row[0] == "choice"]
