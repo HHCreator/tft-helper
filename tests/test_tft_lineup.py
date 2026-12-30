@@ -71,9 +71,10 @@ class Table:
         self.lineup = Lineup(self.planner, TraitTable.from_snapshot(snap, quick=True), pairs)
         self.name = snap.short_name
 
-    def now(self, board: str, bench: str = "", shop: str = "", *, at=(2, 5), level: int = 0, gold: int = 30, best: str = "", two: str = "", sealed: str = "", emblems=()):
+    def now(self, board: str, bench: str = "", shop: str = "", *, at=(2, 5), level: int = 0, gold: int = 30, best: str = "", two: str = "", pair: str = "",
+            sealed: str = "", emblems=()):
         on = tuple(board.split())
-        copies = Counter({u: 1 for u in (*on, *bench.split())}) + Counter({u: 2 for u in two.split()})
+        copies = Counter((*on, *bench.split(), *two.split(), *two.split(), *pair.split()))                    # 一人一张；two 三张，pair 两张
         last = Round("%d-%d" % at, 0, 30, level=level or len(on), size=len(on))
         last.board = BoardGuess(on, {u: 1.0 for u in on}, tuple(emblems))
         last.fought = {u: 1 for u in best.split()}
@@ -106,6 +107,10 @@ def test_a_two_star_stays_unless_the_new_one_opens_more(table):
     two = "吉格斯 塔里克 凯南"
     stay = table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜 吉格斯", two=two)
     assert stay.swap is None and stay.no == "巴德 先不上：换下 吉格斯，少一个 2 星，不划算"
+    about = dict(best="芸阿娜 吉格斯", two="塔里克 凯南", pair="吉格斯")
+    assert table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", **about).swap.out == ("吉格斯",)                                   # 两张还是 1 星
+    assert table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", "吉格斯", **about).swap is None                                    # 第三张就在商店里
+    assert table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", "吉格斯", gold=0, **about).swap.out == ("吉格斯",)                 # 买不起
     more = table.look("芸阿娜 吉格斯 塔里克 凯南 卢锡安 佐伊", "巴德", best="芸阿娜 吉格斯", two=two + " 卢锡安")
     assert more.swap.into == ("巴德",) and more.swap.out == ("佐伊",) and any("爵士乐 2" in x for x in more.swap.good)
 

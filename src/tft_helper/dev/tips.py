@@ -4,6 +4,7 @@
 不联网、不碰界面。规矩和为什么这样定，写在模型计划书里（只有自己看得到）；这里只有规矩本身：
 
 - 商店里来了前三条用得上的四费五费、首选的关键牌，马上说；四阶段起多半定下来了，只说首选用得上的；
+- 场上的人（换下去的不算）商店里正好凑得齐升一星的，也说：临时主 C、主坦升星最快见效；
 - 选秀前一回合（几-3）和选秀时，列最想要的散件和英雄，各给哪条路；
 - 首选的主要英雄还没解锁的，写条件、凑到多少、谁凑得上，赶在打野怪的几-7；别的路要的，手里的人已经够凑齐条件时才说。
   解锁了，只为凑条件上的可以换下来；
@@ -28,7 +29,7 @@ from tft_helper.dev import gear
 from tft_helper.dev.follow import OPEN, REROLL, fillers, held, side
 from tft_helper.dev.lineup import Stand
 from tft_helper.dev.rivals import Rivals
-from tft_helper.dev.routes import LOCK, Hand, Planner, Round, Route, round_text
+from tft_helper.dev.routes import COPIES, LOCK, Hand, Planner, Round, Route, round_text
 from tft_helper.vod.game import position, star_guess
 from tft_helper.vod.now import Now
 from tft_helper.vod.unlock import wanted
@@ -146,15 +147,28 @@ def closed(planner: Planner, unit: str, now: Round) -> bool:
 
 
 def buying(s: Scene) -> Iterator[Tip]:
-    """商店里来了用得上的四费五费，或者首选的关键牌。"""
+    """商店里来了用得上的四费五费、首选的关键牌，或者场上的人升一星还差的那几张。"""
     keys = {k.key.unit: k.key for r in s.routes[:1] for k in r.keys}
-    for unit in sorted(dict.fromkeys(u for u in s.now.shop if u), key=lambda u: s.routes[0] not in s.using(u)):
-        routes, have, key = s.using(unit), s.have(unit), keys.get(unit)
-        cost = s.planner.snap.unit_cost(unit)
-        if not routes or have >= max(PAIR if cost >= DEAR else 0, key.need if key else 0) or (s.at >= SETTLED and s.routes[0] not in routes):
+    on, sale = s.stand.units if s.stand else s.now.board, Counter(u for u in s.now.shop if u)
+    for unit in sorted(sale, key=lambda u: s.routes[0] not in s.using(u)):
+        routes, have, key, cost = s.using(unit), s.have(unit), keys.get(unit), s.planner.snap.unit_cost(unit)
+        useful = routes and have < max(PAIR if cost >= DEAR else 0, key.need if key else 0) and (s.at < SETTLED or s.routes[0] in routes)
+        star = star_guess(have + sale[unit])
+        lack = COPIES[star] - have if unit in on and have and star > star_guess(have) else 0
+        if lack and s.now.gold is not None and s.now.gold < lack * cost:
+            lack = 0
+        if not useful and not lack:
             continue
-        short = "" if s.now.gold is None or s.now.gold >= cost else f"，还差 {cost - s.now.gold} 块"
-        yield Tip("买", f"{s.name(unit)}（{cost} 费）：{s.called(routes)}用得上" + (f"，手里 {have} 张" if have else "") + short, units=(unit,))
+        said = [f"{s.called(routes)}用得上" if useful else _role(s, unit), f"手里 {have} 张" if have and useful else "",
+                f"买{'了' if lack == 1 else f' {lack} 张'}就 {star} 星" if lack else "",
+                "" if s.now.gold is None or s.now.gold >= cost else f"还差 {cost - s.now.gold} 块"]
+        yield Tip("买", f"{s.name(unit)}（{cost} 费）：{'，'.join(filter(None, said))}", units=(unit,))
+
+
+def _role(s: Scene, unit: str) -> str:
+    """他现在在场上做什么。"""
+    leads = {s.stand.carry: "场上的临时主 C", s.stand.tank: "场上的临时主坦"} if s.stand else {}
+    return leads.get(unit, "场上有他")
 
 
 def wishes(s: Scene) -> Iterator[Tip]:

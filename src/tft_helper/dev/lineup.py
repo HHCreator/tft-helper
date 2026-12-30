@@ -10,7 +10,7 @@
 
 后三样分两段算：过渡的时候（EARLY）羁绊和搭配算得重；四阶段起（LATE）照最后的阵容摆，首选要的人算得重，别的羁绊和搭配算得轻。
 
-所以 1 星的一费换成三费，羁绊不少就该换；2 星的一费换成 1 星的三费不划算，除非还能多开羁绊。
+所以 1 星的一费换成三费，羁绊不少就该换；2 星（商店里正好凑得齐的也算）的一费换成 1 星的三费不划算，除非还能多开羁绊。
 
 临时主 C、主坦身上带着装备，平时不换他们；首选少不了的那几个（名字里的、主 C、主坦）上了场，也不换下。首选的主 C、主坦来了，而且不比他们差，才说把装备交过去：
 主 C、主坦的星级和费用算双份（装备是照他们的底子放大的），交过去更好才说。正在凑首选的解锁条件的人也不拆。
@@ -228,7 +228,7 @@ class Lineup:
             return None
         gold, copies = max(0, (now.gold or 0) - (xp or 0)), now.hand.copies or {}
         for_sale = {u: min(n, gold // units[u].cost) for u, n in Counter(now.shop).items() if u in units and units[u].traits and units[u].cost > 0}
-        stars = {u: max(star_guess(copies.get(u, 1)), last.stars.get(u, 1)) for u in board}
+        stars = {u: max(star_guess(copies.get(u, 1) + for_sale.get(u, 0)), last.stars.get(u, 1)) for u in board}      # 商店里就凑得齐的，当作已经升了：tips.py 会叫他买
         spare, price = {}, {}
         for u in dict.fromkeys((*sorted(held(now.hand)), *for_sale)):
             have, more = copies.get(u, int(u in now.hand.on)), for_sale.get(u, 0)

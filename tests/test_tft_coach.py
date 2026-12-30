@@ -18,6 +18,7 @@ from tft_helper.dev import tips as T
 from tft_helper.dev.coach import Coach, Seen, because
 from tft_helper.dev.follow import OPEN, follow, in_time, lines
 from tft_helper.dev.journal import Journal
+from tft_helper.dev.lineup import Stand
 from tft_helper.dev.routes import Hand, Planner
 from tft_helper.vod import asif
 from tft_helper.vod.board import BoardGuess
@@ -348,6 +349,20 @@ def test_dear_cards_in_the_shop_are_called_out(planner):  # noqa: F811
     assert said(T.buying, scene(planner, "3-5", on="Nasus", copies={"Thresh": 3, "Jhin": 2}, shop="Thresh Jhin", gold=30, routes=[THRESH])) == [
         "烬（4 费）：首选用得上，手里 2 张"]                                                                # 锤石两星了
     assert said(T.buying, scene(planner, "3-5", on="Nasus", shop="Jhin", gold=30, routes=[DRAVEN, THRESH])) == ["烬（4 费）：锤石那条用得上"]
+
+
+def test_a_star_within_reach_is_called_out(planner):  # noqa: F811
+    """场上的人再来一两张就升星的，几条路都用不上也说；钱不够凑齐、不在场上、要换下去的不说。"""
+    def shop(names: str, gold: int = 30, on: str = "Ziggs Nasus", carry: str = "Ziggs", **have) -> list[str]:
+        s = scene(planner, "3-2", on=on, copies=have or {"Ziggs": 2}, shop=names, gold=gold, routes=[THRESH])
+        return said(T.buying, replace(s, stand=Stand(unit(carry), unit("KSante"), units(on))))
+
+    assert shop("Ziggs Olaf") == ["吉格斯（1 费）：场上的临时主 C，买了就 2 星"]
+    assert shop("Ziggs Ziggs", Ziggs=1) == ["吉格斯（1 费）：场上的临时主 C，买 2 张就 2 星"] and shop("Ziggs Ziggs", gold=1, Ziggs=1) == []
+    assert shop("Ziggs", Ziggs=1) == shop("Ziggs", Ziggs=3) == shop("Ziggs", on="Nasus", carry="Nasus") == []
+    assert shop("Ziggs", carry="Nasus") == ["吉格斯（1 费）：场上有他，买了就 2 星"]
+    assert shop("Jhin", on="Jhin Nasus", carry="Jhin", Jhin=2) == ["烬（4 费）：首选用得上，手里 2 张，买了就 2 星"]
+    assert shop("Jhin", gold=3, on="Jhin Nasus", carry="Jhin", Jhin=2) == ["烬（4 费）：首选用得上，手里 2 张，还差 1 块"]
 
 
 def test_the_wish_list_comes_right_before_and_during_the_carousel(planner):  # noqa: F811
