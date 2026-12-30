@@ -169,6 +169,16 @@ def test_who_goes_on_at_the_next_level(table):
     assert table.lineup.more(table.now("芸阿娜 吉格斯 塔里克 凯南", "", "巴德"), ()) is None            # 只在商店里的，还不是手里的
 
 
+def test_a_level_up_is_planned_with_its_place_and_its_price(table):
+    """这回合该升级的，照升完以后多一个位置、少花掉的那几块钱摆。"""
+    now = table.now("芸阿娜 吉格斯 塔里克 凯南", "奥拉夫", "巴德", best="芸阿娜", gold=12)
+    before, after = table.lineup.look(now, ()), table.lineup.look(now, (), xp=4)
+    assert not before.up and len(before.units) == 4 and after.up and len(after.units) == 5
+    assert swap_text(after.swap, table.name, after.up).startswith("升完上 巴德（买）：")
+    poor = table.lineup.look(now, (), xp=10)                                                    # 升完只剩 2 块，买不起巴德
+    assert "巴德" not in poor.units and swap_text(poor.swap, table.name, poor.up).startswith("升完上 奥拉夫")
+
+
 def test_nothing_is_said_before_the_board_is_known(table):
     now = table.now("芸阿娜 吉格斯")
     now.rounds[0].board = None

@@ -9,6 +9,8 @@
 3. 装备用得上几件，关键牌凑齐几成，海克斯和纹章指着它几样，主要英雄解锁了没有。
 4. 海克斯偏向：没点名羁绊、英雄的海克斯也挑路。给钱、给经验、给高费棋子的越往后越赚，更合打到后期的；给刷新、给低费棋子的，
    更合低费追三星的（赌狗）；给装备、给战力的马上用得上，也算偏赌狗，只是算一半（见 lean）。
+5. 同行：主 C、主坦这些关键牌有人抢，差几名扣几分，没人抢加一点（Planner.contest）。追三星的多一家同行差得多，找四费的差得少，
+   是 MetaTFT 实测的；不知道别人在用谁的时候按平时算，不加不扣。
 
 强度只看一眼：太差的、两家网站数据对不上的不列；分数差不多的几条里，挑预计名次（只算同行，不算手里几张牌）好的先走。
 二阶段拿到的指路海克斯、纹章，多半一直跟到最后：它指的那条提到最前。
@@ -27,15 +29,15 @@ from tft_helper.data.models import Augment, Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, Route, round_text
 
-FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了", "海克斯偏向")
+FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了", "海克斯偏向", "同行")
 SHOWN = 3                     # 列几条路
 # 从哪一回合起 → 每多一件装备、每多用得上一个人……各加几分。2026-12-25 照当时的录像定死：
-# 以后的新录像只拿来给它打分，打过分的不能再拿来改它。“海克斯偏向”是后来照玩家的经验加的，不是照录像定的
-TILT = 0.5
+# 以后的新录像只拿来给它打分，打过分的不能再拿来改它。“海克斯偏向”“同行”是后来照玩家的经验加的，不是照录像定的
+ALWAYS = {"海克斯偏向": 0.5, "同行": 2.5}
 WEIGHTS: tuple[tuple[Round, dict[str, float]], ...] = (
-    ((1, 1), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.3, "海克斯偏向": TILT}),
-    ((3, 5), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.5, "关键牌": 3.0, "海克斯偏向": TILT}),
-    ((4, 2), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 0.5, "解锁了": 2.0, "关键牌": 3.0, "海克斯偏向": TILT}),
+    ((1, 1), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.3, **ALWAYS}),
+    ((3, 5), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.5, "关键牌": 3.0, **ALWAYS}),
+    ((4, 2), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 0.5, "解锁了": 2.0, "关键牌": 3.0, **ALWAYS}),
 )
 # 在几级大搜 → 从哪一回合起就照它搭、最晚哪一回合
 OPEN: dict[int, tuple[Round, Round]] = {6: ((2, 1), (3, 1)), 7: ((3, 5), (4, 1)), 8: ((3, 5), (5, 1)), 9: ((5, 1), (9, 9))}
@@ -93,6 +95,7 @@ def _scores(planner: Planner, hand: Hand, comp: Comp, usual: dict[str, float], t
         float(len(hand.toward & _named(comp)) + len(hand.augments & {a.id for a in comp.augments})),
         float(not any(u in hand.sealed for u in planner.main(comp))),
         tilt * side(planner, comp),
+        -planner.contest(comp, hand),
     )
 
 
@@ -197,7 +200,8 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None, st
         items = planner.items(comp, hand)
         route = planner.route(comp, hand, items, planner.fit(comp, items), ready=hand.now >= OPEN[planner.level(comp)][0])
         # 手里几张不算进预计名次：大搜以前本来就没几张
-        routes.append(replace(route, place=route.place - route.cards, cards=0.0, score=score, clues=clues))
+        crowd = planner.contest(comp, hand)
+        routes.append(replace(route, place=comp.avg + crowd, cards=0.0, crowd=crowd, score=score, clues=clues))
     pick = (best(routes) if led is None else routes[0]) if routes else None
     least = min((r.score for r in routes), default=-math.inf)
     return Advice(tuple(routes), pick, tuple(c for score, c in doubted if score >= least))

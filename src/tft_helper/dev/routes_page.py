@@ -21,6 +21,7 @@ from tft_helper.advisor import unlock_text
 from tft_helper.data.metatft import MetaTftClient, MetaTftError
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev import follow
+from tft_helper.dev.picks import LAST, wanted
 from tft_helper.dev.routes import DOUBT, Advice, Hand, Planner, Round, Route, round_text
 from tft_helper.dev.routes_load import load_planner
 from tft_helper.kit.cache import CachingClient
@@ -227,9 +228,12 @@ class RouteCard(ClickableRow):
         team.addWidget(portraits, 0, Qt.AlignmentFlag.AlignVCenter)
         team.addStretch(1)
         self.box.addLayout(team)
-        self.keys = rich_label(card_keys_html(planner, route, unlocked))
+        self.keys = rich_label(card_keys_html(planner, hand, route, unlocked))
         self.box.addWidget(self.keys)
-        for label in (self.why, self.keys):
+        self.augments = rich_label(card_augments_html(planner, hand, route))
+        self.augments.setVisible(bool(self.augments.text()))
+        self.box.addWidget(self.augments)
+        for label in (self.why, self.keys, self.augments):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
 
@@ -253,13 +257,22 @@ def card_why_html(planner: Planner, mine: frozenset[str], route: Route) -> str:
     return "，".join([*parts, dim(f"平时第 {route.comp.avg:.2f}")]) + crowd
 
 
-def card_keys_html(planner: Planner, route: Route, unlocked: frozenset[str] = frozenset()) -> str:
-    """unlocked：知道已经解锁了的，不用再提醒。"""
-    parts = [f"{unit_html(planner.snap, k.key.unit)} {k.chance:.0%}" for k in route.keys]
+def card_keys_html(planner: Planner, hand: Hand, route: Route, unlocked: frozenset[str] = frozenset()) -> str:
+    """每张关键牌追到的概率，有人抢的写大约几家。unlocked：知道已经解锁了的，不用再提醒。"""
+    taken = {u: span(f"（约 {hand.rivals[u]:.0f} 家在抢）", WARN, size=11) for u in planner.crowded(hand)}
+    parts = [f"{unit_html(planner.snap, k.key.unit)} {k.chance:.0%}{taken.get(k.key.unit, '')}" for k in route.keys]
     text = dim("追到的概率：") + "　".join(parts)
     for unit in (u for u in planner.locked(route.comp) if u not in unlocked):
         text += "<br>" + dim(f"{planner.snap.short_name(unit)} 要先解锁{'，得攒几回合' if planner.slow(unit) else ''}：{unlock_text(planner.snap, unit)}")
     return text
+
+
+def card_augments_html(planner: Planner, hand: Hand, route: Route) -> str:
+    """这条路要什么样的海克斯。最后一次选完就不写了。"""
+    if hand.now > LAST:
+        return ""
+    kinds, names = wanted(planner, route)
+    return dim(f"海克斯要{kinds}" + (f"；推荐 {'、'.join(planner.snap.name(a) for a in names)}" if names else ""))
 
 
 class RoutesPage(QWidget):
@@ -469,8 +482,8 @@ class RoutesPage(QWidget):
         self.status.setVisible(bool(notes))
         self.result.setText(f"<b>{follow.headline(advice)}</b>")
         old, self.crowds = self.crowds, []
-        for key in advice.units:
-            button = RivalButton(snap.short_name(key.unit), key.unit, self.rivals.get(key.unit), planner.users(key.unit))
+        for unit in dict.fromkeys((*(k.unit for k in advice.units), *self.rivals)):           # 抢的人多了，那条路可能就不列了：点过的留着，好改回来
+            button = RivalButton(snap.short_name(unit), unit, self.rivals.get(unit), planner.users(unit))
             button.stepped.connect(self._step_rivals)
             self.crowds.append(button)
         fill(self.crowd_box, self.crowd_flow, old, self.crowds)
@@ -501,5 +514,5 @@ class RoutesPage(QWidget):
 
     def text(self) -> str:
         """这一页现在显示的文字（测试用）。"""
-        labels = [self.status, self.result] + [x for c in self.cards for x in (c.label, c.why, c.team, c.keys)]
+        labels = [self.status, self.result] + [x for c in self.cards for x in (c.label, c.why, c.team, c.keys, c.augments)]
         return "\n".join(label.text() for label in labels if not label.isHidden())

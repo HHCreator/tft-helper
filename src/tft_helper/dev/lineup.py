@@ -126,6 +126,7 @@ class Stand:
     swap: Swap | None = None
     no: str = ""                         # 手里有张贵的，可是不值得换：为什么
     heirs: Heirs = ()                    # 装备该交给谁
+    up: bool = False                     # 照升一级以后的位置和钱算的
 
 
 @dataclass(frozen=True)
@@ -145,6 +146,7 @@ class _Case:
     others: frozenset[str]               # 别的列着的路要谁
     paying: tuple[tuple[str, int], ...]  # 开着的给钱的羁绊 → 第几档
     heirs: Heirs = ()                    # 首选的主 C、主坦已经在手里，可以接过装备
+    up: bool = False                     # 照升一级以后算的
 
     @cached_property
     def star(self) -> dict[str, int]:
@@ -174,9 +176,9 @@ class Lineup:
         self._traits = {u.id: tuple(t for t in u.traits if t in self.perks) for u in self.snap.units.values()}
         self._known: tuple[_Case, Stand] | None = None
 
-    def look(self, now: Now, routes: Sequence[Route]) -> Stand | None:
-        """场上是谁还不知道时是 None。"""
-        case = self._case(now, routes)
+    def look(self, now: Now, routes: Sequence[Route], xp: int | None = None) -> Stand | None:
+        """场上是谁还不知道时是 None。xp：这回合该升级的，照花了这么多块、多一个位置以后算。"""
+        case = self._case(now, routes, xp)
         if case is None:
             return None
         if self._known is None or self._known[0] != case:
@@ -194,13 +196,13 @@ class Lineup:
 
     # ---- 局面 ----
 
-    def _case(self, now: Now, routes: Sequence[Route]) -> _Case | None:
+    def _case(self, now: Now, routes: Sequence[Route], xp: int | None = None) -> _Case | None:
         units = self.snap.units
         last = next((r for r in reversed(now.rounds) if r.board), None)
         board = tuple(u for u in (last.board.units if last else ()) if u in units)
         if last is None or not board:
             return None
-        gold, copies = now.gold or 0, now.hand.copies or {}
+        gold, copies = max(0, (now.gold or 0) - (xp or 0)), now.hand.copies or {}
         for_sale = {u: min(n, gold // units[u].cost) for u, n in Counter(now.shop).items() if u in units and units[u].traits and units[u].cost > 0}
         stars = {u: max(star_guess(copies.get(u, 1)), last.stars.get(u, 1)) for u in board}
         spare, price = {}, {}
@@ -218,11 +220,11 @@ class Lineup:
         for goal in self.planner.main(pick) if pick else ():
             if goal in now.hand.sealed:                                               # 正在凑条件的，别拆
                 fixed |= set(wanted(units[goal], board, self.snap))
-        free = min(MOST_FREE, max(0, (now.level or 0) - max(last.size or 0, len(board))))
+        free = min(MOST_FREE, max(0, (now.level or 0) + (xp is not None) - max(last.size or 0, len(board))))
         everyone, emblems = {**spare, **stars}, tuple(last.board.emblems)
         paying = tuple(sorted((t, tier) for t, tier in self.tiers(board, stars, emblems).items() if self.perks[t].money))
         case = _Case(board, tuple(spare), tuple(sorted(everyone.items())), emblems, tuple(sorted(price.items())), gold, free, leads, frozenset(fixed),
-                     frozenset(pick.units) if pick else frozenset(), listed, paying, self._heirs(pick, leads, everyone, price))
+                     frozenset(pick.units) if pick else frozenset(), listed, paying, self._heirs(pick, leads, everyone, price), xp is not None)
         return replace(case, spare=tuple(sorted(spare, key=lambda u: (-self._alone(case, u), u))[:MOST_TRIED]))      # 单独换上去都不划算的先不试
 
     def _worth(self, unit: str, stars: Mapping[str, int]) -> float:
@@ -258,8 +260,8 @@ class Lineup:
         tried = [self._grow(case, chosen) for n in range(len(case.heirs) + 1) for chosen in combinations(case.heirs, n)]
         gain, out, into, leads, heirs = max(tried, key=lambda x: x[0])
         if not (out or into):
-            return Stand(*case.leads, case.board, None, self._why_not(case))
-        return Stand(*leads, case.moved(out, into).board, self._swap(case, out, into, gain, leads), self._why_not(case, into), heirs)
+            return Stand(*case.leads, case.board, None, self._why_not(case), up=case.up)
+        return Stand(*leads, case.moved(out, into).board, self._swap(case, out, into, gain, leads), self._why_not(case, into), heirs, case.up)
 
     def _grow(self, case: _Case, heirs: Heirs) -> tuple[float, tuple[str, ...], tuple[str, ...], Leads, Heirs]:
         """装备照 heirs 交好以后，换哪几个最好。先找换一两个的；换完还有更好的，再接着换。"""
@@ -383,12 +385,12 @@ class Lineup:
         return f"{snap.short_name(unit)} 先不上：换下 {snap.short_name(worst)}，{'、'.join(bad)}，不划算" if gain < LEAST and bad else ""
 
 
-def swap_text(swap: Swap, name: Callable[[str], str]) -> str:
-    """一句话：上谁换下谁，好在哪、代价是什么。"""
+def swap_text(swap: Swap, name: Callable[[str], str], up: bool = False) -> str:
+    """一句话：上谁换下谁，好在哪、代价是什么。up：照升一级以后的位置算的。"""
     into = "、".join(f"{name(u)}{'（买）' if u in swap.buy else ''}" for u in swap.into)
     out = "、".join(map(name, swap.out))
-    head = f"还有空位，上 {into}" if not swap.out else f"换下 {out}" if not swap.into else \
-        f"{into} 换下 {out}" if len(swap.out) == len(swap.into) else f"上 {into}，换下 {out}"
+    head = f"换下 {out}" if not swap.into else f"{into} 换下 {out}" if len(swap.out) == len(swap.into) else \
+        ("升完" if up else "" if swap.out else "还有空位，") + f"上 {into}" + (f"，换下 {out}" if out else "")
     return head + (f"：{'，'.join(swap.good)}" if swap.good else "") + (f"。代价是 {'、'.join(swap.bad)}" if swap.bad else "")
 
 

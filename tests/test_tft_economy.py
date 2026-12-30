@@ -54,10 +54,6 @@ def test_level_when_the_route_usually_does(at):
     assert at("3-2", DRAVEN, 5, 8, 80, (8, 20)).level_text.startswith("先不升：还差 4 块")
 
 
-def test_the_unit_that_goes_in_is_named(at):
-    assert at("3-2", DRAVEN, 5, 40, 80, (8, 20), better(2.0)).level_text.endswith("。升了能上 古拉加斯，多开 斗士 4")
-
-
 def test_plenty_of_gold_levels_early(at):
     """升完还有 40 块以上，早几回合升也不少利息。二阶段不算：那时候攒的是后面用的。"""
     assert at("4-1", THRESH, 7, 95, 80, (8, 60)).up and not at("4-1", THRESH, 7, 90, 80, (8, 60)).up

@@ -20,7 +20,8 @@ from tft_helper.dev.follow import OPEN, follow, in_time, lines
 from tft_helper.dev.journal import Journal
 from tft_helper.dev.routes import Hand, Planner
 from tft_helper.vod import asif
-from tft_helper.vod.game import build, position
+from tft_helper.vod.board import BoardGuess
+from tft_helper.vod.game import Round, build, position
 from tft_helper.vod.now import Now, now, this_game
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.stock import stocks
@@ -147,7 +148,8 @@ def look(planner, log: Log, *times: float, **how):  # noqa: F811
 
 def seen(planner, hand: Hand) -> Seen:  # noqa: F811
     """手里是这些时看到的局面。"""
-    rnd = SimpleNamespace(t0=0.0, board=SimpleNamespace(units=tuple(sorted(hand.on))), health=100, level=6)
+    on = tuple(sorted(hand.on))
+    rnd = Round("{}-{}".format(*hand.now), 0.0, 60.0, board=BoardGuess(on, dict.fromkeys(on, 1.0)) if on else None, health=100, level=6)
     return Seen(Now("{}-{}".format(*hand.now), 0.0, hand, None, (rnd,), (), {}), tuple(lines(planner, hand)))
 
 
@@ -453,6 +455,22 @@ def test_what_was_said_is_written_down(planner, zh, table, tmp_path):  # noqa: F
     assert all(1 <= len(x["routes"]) <= 3 and x["why"] for x in note["said"])
     saved, meta = load_readings(tmp_path / "对局 2026-12-29 20-15.readings.jsonl")
     assert [(r.kind, r.value) for r in saved] == [(r.kind, r.value) for r in rows] and saved[0].t == 0.0 and meta["end"] == saved[-1].t
+
+
+def test_every_round_and_every_choice_is_written_down(planner, zh, table, tmp_path):  # noqa: F811
+    """每回合说了怎么打记一次；三选一时每张怎么说、选了哪张也记。"""
+    log = Log(zh, table)(0, bar=True, stage="2-1", level=4, health=[100, 1]).shop(1, "Nasus KSante Jhin Ashe Olaf", 20).board(3, "Nasus KSante Galio")
+    log(10, bar=False, choice={"kind": "augment", "cards": ["DA_ClearMind", "DA_RollingForDays", "DA_CalculatedLoss"]})
+    log(20, choice={"kind": "augment", "cards": ["DA_ClearMind", "DA_Cloning", "DA_CalculatedLoss"]})(28, choice=None)(29, bar=True)(30, augments=["DA_ClearMind"])
+    log(60, stage="2-2", gold=24).board(64, "Nasus KSante Galio")(100, stage="2-3", gold=28)
+    journal = Journal(tmp_path, today=lambda: datetime(2026, 12, 29, 20, 15))
+    write(journal, planner, log.rows, 130)
+    journal.save()
+    rounds = json.loads((tmp_path / "对局 2026-12-29 20-15.json").read_text("utf-8"))["rounds"]
+    assert list(rounds) == ["2-1", "2-2", "2-3"] and all(any(p.startswith(("攒钱：", "搜牌：")) for p in r["plans"]) for r in rounds.values())
+    choice = rounds["2-1"]["choice"]
+    assert list(choice["cards"]) == ["清晰头脑", "克隆", zh.name("DA_CalculatedLoss")] and choice["best"] in choice["cards"] and choice["picked"] == "清晰头脑"
+    assert (rounds["2-2"]["gold"], rounds["2-3"]["gold"]) == (24, 28)
 
 
 def test_two_games_in_a_row_are_two_files(planner, zh, table, tmp_path):  # noqa: F811

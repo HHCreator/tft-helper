@@ -187,9 +187,9 @@ class _Purse:
             return False, 0, f"该升 {to} 级了：{usual}" if due else f"先不升：{round_text(when)} 再升 {to} 级"
         left, streak = self.gold - cost, self.s.now.streak
         early = bool(self.more and self.more.gain >= WORTH)                         # 升了马上有人可上
-        head, tail = f"升 {to} 级（{cost} 块）", self._who()
+        head = f"升 {to} 级（{cost} 块）"
         if left >= 0 and early and cost <= XP and (self.desperate or interest(left) == interest(self.gold)):
-            return True, cost, f"{head}：{'血不多了，早点多上一个人' if self.desperate else '不少利息'}{tail}"
+            return True, cost, f"{head}：{'血不多了，早点多上一个人' if self.desperate else '不少利息，早点多上一个人'}"
         if self.lack <= FREE_XP:
             return False, 0, f"不用花钱：下回合自己升 {to} 级"
         if self.level >= DOWN_AT and self.missing and self.weak:
@@ -198,33 +198,26 @@ class _Purse:
         done, steady = self.cheap and self.settled, self.steady(self.level)        # 三星都追到了、血多的 8 级：不用等平时那回合
         why = "关键牌齐了，往上升，多上一个人" if done else usual if due else f"血 {self.s.now.health}，够稳，早点去找五费" if steady else ""
         if left >= RICH and self.s.at[0] > 2:
-            return True, cost, f"{head}：{why or f'钱够，升完还剩 {left} 块'}{tail}"
+            return True, cost, f"{head}：{why or f'钱够，升完还剩 {left} 块'}"
         if self.s.at[0] == 2 and streak <= -COLD:
             return False, 0, f"先不升：连输 {-streak} 回合，钱留着吃利息，三阶段再升"
         spare = RICH if done and not due else SPARE.get(to, 10)
         if why:
             if left >= (min(spare, 10) if self.weak else spare):
-                return True, cost, f"{head}：{why}{tail}"
+                return True, cost, f"{head}：{why}"
             return False, 0, f"先不升：{f'还差 {-left} 块' if left < 0 else f'升完只剩 {left} 块'}，攒到 {cost + spare} 块再升 {to} 级"
         if streak >= HOT and early and cost <= CHEAP and left >= 10:
-            return True, cost, f"提前{head}：连赢 {streak} 回合{tail}"
+            return True, cost, f"提前{head}：连赢 {streak} 回合，早点多上一个人"
         return False, 0, f"先不升：{round_text(when)} 再升 {to} 级"
 
     def _stay(self, to: int, due: bool, cost: int | None) -> tuple[bool, int, str]:
         """低费的路到了搜牌的等级，关键牌还没齐。"""
         carry = next((k.key.unit for k in self.route.keys if k.key.weight > 1), "")
         if due and not self.weak and cost is not None and self.gold - cost >= SPARE.get(to, 10) and all(x.unit != carry for x in self.missing):
-            return True, cost, f"升 {to} 级（{cost} 块）：主 C 齐了，走这条路的人平时这时候也升了{self._who()}"
+            return True, cost, f"升 {to} 级（{cost} 块）：主 C 齐了，走这条路的人平时这时候也升了"
         here, there = ODDS.get(self.level, {}), ODDS.get(to, {})
         best = "、".join(f"{c} 费" for c in sorted({x.cost for x in self.missing}) if here.get(c, 0) >= there.get(c, 0))
         return False, 0, f"先不升，留在 {self.level} 级" + (f"：{best}在这一级最好找" if best else "") + "，主 C、主坦齐了再升"
-
-    def _who(self) -> str:
-        """升了能上谁。"""
-        if self.more is None:
-            return ""
-        good = next((x for x in self.more.good if "多开" in x), "")
-        return f"。升了能上 {self.s.names(self.more.into)}" + (f"，{good}" if good else "")
 
     # ---- 搜牌 ----
 

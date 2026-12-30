@@ -191,7 +191,7 @@ def _why(before: Cue | None, after: Cue | None, old: Comp, three: Sequence[Comp]
         return "别的"
     if not any(same_line(old, c) for c in three):
         return "原来那条挤下去了" if old.id in coach.going or in_time(coach.planner, view.now.hand, old) else "原来那条来不及了"
-    changed = [name for name, a, b in zip(("新的一回合", "凑出两星", "四费五费", "纹章"), before, after) if a != b]
+    changed = [name for name, a, b in zip(("新的一回合", "凑出两星", "四费五费", "纹章", "选完海克斯", "有人抢"), before, after) if a != b]
     return changed[-1] if changed else "别的"
 
 

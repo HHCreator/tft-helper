@@ -56,6 +56,7 @@ STILL_COMING = 0.6       # 你大搜的时候，别人已经拿到最后张数�
 START = {2: 5, 3: 4, 4: 1}            # 平时开始大搜时手里几张（按费用）
 PACE: dict[int, Round] = {4: (2, 2), 5: (2, 5), 6: (3, 2), 7: (3, 5), 8: (4, 2), 9: (5, 2), 10: (6, 6)}     # 没有统计的等级，当平时这回合升到
 RIVAL_HOLDS = {2: 6.0, 3: 6.0, 4: 2.5}    # 一家同行这时大约拿着几张
+CROWDED, MORE = 0.8, 0.5 # 一张牌另外大约有这么多家以上在用，而且比平时多这么多，算有人抢
 TIE = 0.25               # 差这么多名以内当一样强（MetaTFT 一档的宽度）
 MIN_FIT = 0.65           # 手里的装备至少顶得上这个阵容最想要的同样几件的这么多，才算接得上
 NEAR_FIT = 0.2           # 装备多了接得上的阵容也多，比最合适的差这么多以上的不列
@@ -273,6 +274,7 @@ class Planner:
             if stats is not None:
                 self.stats[comp.id] = stats
         self.all = [c for c in snap.visible_comps() if c.id in self.stats]
+        self._mains = {c.id: itemplan.main_units(snap, c, self.generic) for c in self.all}      # (主 C, 主坦)
         self._keys = {c.id: self._find_keys(c) for c in self.all}
         self.comps = [c for c in self.all if c.share >= MIN_SHARE and self._keys[c.id]]
         # 平时你大搜的时候，同桌另外 7 家一共拿走几张
@@ -284,12 +286,20 @@ class Planner:
 
     # ---- 一个阵容的情况 ----
 
+    def name(self, ident: str) -> str:
+        """提醒里怎么叫：英雄用短名字，装备、羁绊用本名。"""
+        return self.snap.short_name(ident) if ident in self.snap.units else self.snap.name(ident)
+
     def keys(self, comp: Comp) -> tuple[KeyUnit, ...]:
         return self._keys.get(comp.id, ())
 
     def carry(self, comp: Comp) -> KeyUnit | None:
         """主 C 那张关键牌；主 C 不用追（比如五费）时是 None。"""
         return next((k for k in self.keys(comp) if k.weight > 1), None)
+
+    def tank(self, comp: Comp) -> str:
+        """主坦；看不出是空。"""
+        return self._mains.get(comp.id, ("", ""))[1]
 
     def main(self, comp: Comp) -> tuple[str, ...]:
         """少了就不是这个阵容的英雄：名字里的和主 C。"""
@@ -336,7 +346,7 @@ class Planner:
 
     def _find_keys(self, comp: Comp) -> tuple[KeyUnit, ...]:
         stats, level = self.stats[comp.id], self.level(comp)
-        carry, _ = itemplan.main_units(self.snap, comp, self.generic)
+        carry, _ = self._mains[comp.id]
         out = []
         for unit, rate in stats.rates.items():
             cost = self.snap.unit_cost(unit)
@@ -463,12 +473,38 @@ class Planner:
                     copies[k.unit] = hand.copies.get(k.unit, START[k.cost])   # 8 级才找得到，没写就按平时
                 else:
                     copies[k.unit] = hand.copies.get(k.unit, 0) + (not ready)   # 到大搜前多半还会来 1 张
-        gone = {k.unit: hand.rivals[k.unit] * RIVAL_HOLDS[k.cost] if k.unit in hand.rivals else self.usual[k.unit] for k in keys}
+        gone = self._gone(comp, hand)
         usual, mine = self._model(comp)[0], self._model(comp, copies)[0]
         now, states = self._model(comp, copies, gone)
         level = self.level(comp)
         cards, crowd = mine - usual, (now - mine) * self.scale[level]
         return Route(comp, level, comp.avg + cards + crowd, cards, crowd, items, fit, states, ready)
+
+    def usually(self, unit: str) -> float:
+        """平时同桌另外有几家在用他。"""
+        return self.usual[unit] / RIVAL_HOLDS[self.snap.unit_cost(unit)]
+
+    def crowded(self, hand: Hand) -> frozenset[str]:
+        """有人抢的牌：在用的比平时多。谁都用的主坦，平时就有一家左右，不算。"""
+        return frozenset(u for u, n in hand.rivals.items() if n >= max(CROWDED, self.usually(u) + MORE))
+
+    def _gone(self, comp: Comp, hand: Hand) -> dict[str, float]:
+        """关键牌各被别人拿走几张。"""
+        return {k.unit: hand.rivals[k.unit] * RIVAL_HOLDS[k.cost] if k.unit in hand.rivals else self.usual[k.unit] for k in self.keys(comp)}
+
+    def contest(self, comp: Comp, hand: Hand) -> float:
+        """同行让这个阵容差几名，和平时比：没人抢是负的。主 C、主坦这些关键牌都算。
+
+        手里还没几张时按平时起步的张数算：不然没牌的时候反正都追不到，看不出抢不抢；已经有很多张了，才不怕抢：
+        一张牌一共就那么多份，自己拿得多，别人就拿得少。"""
+        keys = self.keys(comp)
+        if not any(k.unit in hand.rivals for k in keys):
+            return 0.0
+        copies = {k.unit: max(START[k.cost], (hand.copies or {}).get(k.unit, 0)) for k in keys}
+        rest = {k.unit: max(0.0, POOL[k.cost] - copies[k.unit]) / (POOL[k.cost] - START[k.cost]) for k in keys}
+        taken, usual = self._gone(comp, hand), {k.unit: self.usual[k.unit] for k in keys}
+        now, before = (self._model(comp, copies, {u: n * rest[u] for u, n in gone.items()})[0] for gone in (taken, usual))
+        return (now - before) * self.scale[self.level(comp)]
 
     def fallbacks(self, advice: Advice, count: int = 2) -> list[Comp]:
         """首选走不成时换谁：先从接得上手里装备的路里挑关键牌不重、定阵不更早的，没有再看 switch_to（还没解锁、来不及的不算）。"""

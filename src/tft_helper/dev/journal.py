@@ -5,7 +5,7 @@
 - “对局 2026-12-29 20-15.readings.jsonl”：读数，和认录像存下来的一样，python tools/vod.py 这个文件夹 就能看变阵时间线，
   python -m tft_helper.vod.asif 这个文件夹 能照着再考一遍；
 - “对局 2026-12-29 20-15.json”：那几个回合开始打以前，认出来的手里有什么、列了哪三条路、各样东西加了几分、提醒了什么；
-  打完以后再写上最后走了哪条、第几名。
+  每回合说升不升级、搜不搜牌、场上换谁，三选一时每张怎么说、选了哪张；打完以后再写上最后走了哪条、第几名。
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from tft_helper.data.models import Comp
+from tft_helper.dev import wording
 from tft_helper.dev.coach import View
 from tft_helper.dev.follow import points, same_line
 from tft_helper.dev.routes import Planner
@@ -61,6 +62,7 @@ class Journal:
     def _anew(self) -> None:
         self.name = ""
         self.said: list[Said] = []
+        self.rounds: dict[str, dict[str, Any]] = {}              # 每回合说了怎么打，三选一时说了什么
         self.lines: tuple[str, ...] = ()         # 打完以后的几句
         self.end: dict[str, Any] = {}            # 最后走了哪条、第几名
         self._began: float | None = None         # 这一局从第几秒开始的
@@ -95,6 +97,7 @@ class Journal:
         else:
             if view.pick is not None and self._settled(t, now):
                 self.said.append(Said(now.stage, tuple(r.comp for r in view.routes), written(view, planner)))
+            self._each(t, view, planner)
             if t - self._saved >= SAVE_S:
                 self.save(t)
         return self.lines
@@ -106,6 +109,17 @@ class Journal:
             return False
         picked = [p.t1 + AFTER_PICK_S for p in now.picks if p.stage == now.stage]
         return not now.last.get("choice") and t >= max([now.since + SETTLED_S, *picked])
+
+    def _each(self, t: float, view: View, planner: Planner) -> None:
+        """每回合开始打以前说了怎么打，记一次；三选一的每换一张都重记，选完了补上选的哪张。"""
+        now, row = view.now, self.rounds.setdefault(view.now.stage, {})
+        if view.choice is not None:
+            row["choice"] = {"cards": {planner.name(c.augment): [c.score, c.text] for c in view.choice.cards}, "best": planner.name(view.choice.best)}
+        elif "plans" not in row and view.pick is not None and t >= now.since + SETTLED_S:
+            row |= {"level": now.level, "gold": now.gold, "health": now.health, "plans": [f"{tip.kind}：{tip.text}" for tip in wording.plans(planner, view)]}
+        for pick in now.picks:
+            if pick.picked and "choice" in (said := self.rounds.get(pick.stage, {})):
+                said["choice"]["picked"] = planner.name(pick.picked)
 
     def _finish(self, t: float, planner: Planner) -> None:
         """打完了：最后走的是哪条，那几个回合列没列中。"""
@@ -137,7 +151,7 @@ class Journal:
         start = self.readings[0].t
         rows = [replace(r, t=round(r.t - start, 2)) for r in self.readings]
         meta = {"video": self.name, "start": 0.0, "end": rows[-1].t, "asked": [0.0, None], "place": [1.0, 0.0, 0.0], "version": VERSION, **self.meta}
-        said = {"end": self.end, "said": [s.seen for s in self.said]}
+        said = {"end": self.end, "said": [s.seen for s in self.said], "rounds": {stage: row for stage, row in self.rounds.items() if row}}
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             save_readings(self.folder / f"{self.name}{READINGS}", rows, meta)
@@ -154,5 +168,6 @@ def written(view: View, planner: Planner) -> dict[str, Any]:
         "copies": dict(hand.copies or {}), "built": dict(hand.built), "parts": dict(hand.parts), "augments": sorted(hand.augments),
         "routes": [{"comp": r.comp.id, "name": r.comp.name, "score": round(r.score, 2),
                     "points": {k: round(v, 2) for k, v in points(planner, hand, r.comp).items() if v}} for r in view.routes],
-        "why": view.why, "tips": [t.text for t in view.tips],
+        "why": view.why, "tips": [t.text for t in view.tips], "crowd": wording.crowd(planner, view),
+        "rivals": [{"stage": g.foe.stage, "on": g.on, "comps": {c.name: p for c, p in g.comps}} for g in view.rivals.guesses],
     }

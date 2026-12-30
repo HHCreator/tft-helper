@@ -14,6 +14,7 @@ from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import Hand
 from tft_helper.vod.board import TraitTable
 from tft_helper.vod.course import beats_of
+from tft_helper.vod.foes import Foe, foes
 from tft_helper.vod.game import (
     STAGE_LAG,
     SURE_AFTER,
@@ -55,6 +56,7 @@ class Now:
     over: bool = False                              # 打完了
     unlocked: frozenset[str] = frozenset()          # 见过的要解锁的英雄：在商店里、场上出现过，就是解锁了
     opened: tuple[str, ...] = ()                    # 其中这回合、上回合才第一次见到的：刚解锁
+    foes: tuple[Foe, ...] = ()                      # 点开看过谁的棋盘，最近看的在前
 
     @property
     def board(self) -> tuple[str, ...]:
@@ -115,7 +117,7 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
     # 有格子看不清时（正开着四选一的面板），benches() 要等看清楚了才把用掉的去掉，这时叫人合就晚了：最后那一眼里还有的才算
     glance = Counter(i.removeprefix(UNSURE) for i in last.get("items", ()))
     bench = tuple((Counter(next((span.value for span in reversed(benches(settled, until))), ())) & glance).elements())
-    out = Now(current.value, current.t0, hand, held[-1], rounds, tuple(game.picks), last, beats_of(game)[-2].streak, bench, whole, unlocked=frozenset(met), opened=fresh)
+    out = Now(current.value, current.t0, hand, held[-1], rounds, tuple(game.picks), last, beats_of(game)[-2].streak, bench, whole, unlocked=frozenset(met), opened=fresh, foes=foes(seen))
     return replace(out, hand=replace(hand, now=stage_key(current.value), on=frozenset(out.board), sealed=hand.sealed if whole else frozenset()))
 
 

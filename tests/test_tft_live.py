@@ -15,7 +15,8 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets", reason="没有可用的 Qt"
 
 from test_vod_digest import played  # noqa: E402
 from test_vod_game import Log, bench  # noqa: E402
-from tft_fake import THRESH, FakeMetaTft, details, planner, snap  # noqa: E402,F401
+from tft_fake import DRAVEN, THRESH, FakeMetaTft, details, planner, snap  # noqa: E402,F401
+from tft_helper.dev import wording  # noqa: E402
 from tft_helper.dev.coach import Coach  # noqa: E402
 from tft_helper.dev.features import DevFeatures  # noqa: E402
 from tft_helper.dev.live_page import SETTING, LiveFeature, LivePage, LiveWorker  # noqa: E402
@@ -27,7 +28,7 @@ from tft_helper.ui.icons import IconCache  # noqa: E402
 from tft_helper.ui.overlay import Overlay  # noqa: E402
 from tft_helper.ui.store import DataStore  # noqa: E402
 from tft_helper.vod.store import save_readings  # noqa: E402
-from vod_fake import table, unit, zh  # noqa: E402,F401
+from vod_fake import table, trait_panel, unit, units, zh  # noqa: E402,F401
 
 
 @pytest.fixture(scope="module")
@@ -76,6 +77,44 @@ def test_after_creeps_the_routes_are_compared_side_by_side(qapp, planner, game):
     text = page.weighing.text()
     assert all(word in text for word in ("装备", "留得下", "主 C", "最晚转")) and "&lt;" not in text
     assert text.count("<tr>") >= 5 and "/4" in text                       # 场上四个，留得下几个
+
+
+def test_what_to_do_this_round(qapp, planner, game):  # noqa: F811
+    """升不升级、搜不搜牌、场上换谁，排在别的提醒前面；场上的临时主 C、主坦写在局面下面。"""
+    page = LivePage(IconCache())
+    page.set_view(at(planner, game, 330))
+    kinds = [row.tip.kind for row in page.plans]
+    assert "升级" in kinds and ({"搜牌", "攒钱"} & set(kinds)) and page.text().index("升级") < page.text().index(page.tips[0].tip.text[:4])
+    assert "场上临时主坦 内瑟斯" in page.now.text() and "主 C" not in page.now.text()                  # 这一局场上全是前排
+    assert "海克斯要给经验" in page.cards[0].augments.text() and page.choice.isHidden() and page.crowd.isHidden()
+
+
+def test_which_augment_to_take(qapp, planner, game):  # noqa: F811
+    """正在三选一：每张一行，说合哪条路；选哪张打星。选完就收起来。"""
+    log = Log(game.snap, game.table)
+    log.rows = [r for r in game.rows if r.t < 280]
+    log(285, bar=False, choice={"kind": "augment", "cards": ["DA_ClearMind", "DA_RollingForDays", "DA_CalculatedLoss"]})(300, choice=None)(301, bar=True)
+    page = LivePage(IconCache())
+    page.set_view(at(planner, log, 290))
+    text = page.text()
+    assert text.count("★") == 1 and "清晰头脑" in text and "给经验，合打到后期的" in text and "还能换的先换一张看看" in text
+    assert wording.about(page.live.view) != wording.about(at(planner, log, 305).view)
+    page.set_view(at(planner, log, 305))
+    assert page.choice.isHidden() and "★" not in page.text()
+
+
+def test_who_else_is_on_the_same_cards(qapp, planner, game, zh, table):  # noqa: F811
+    """看过别人的棋盘：写首选的主 C、主坦几家在用，卡片上被抢的牌也写。这一局手里还没几张，锤石有人用了，首选就让给德莱文。"""
+    log = Log(zh, table)
+    log.rows, page = list(game.rows), LivePage(IconCache())
+    page.set_view(at(planner, log, 330))
+    assert "家在抢）" not in page.text()                                                               # 没看过别人：不猜
+    panel = trait_panel(units("Thresh Jhin Mel Nasus KSante Galio Samira"), zh, table)
+    log(331, foe={"who": 0, "rows": [[r.trait, r.count, r.active] for r in panel.rows], "hidden": panel.hidden, "missing": 0})
+    page.set_view(at(planner, log, 335))
+    first, second = page.cards[:2]
+    assert [r.comp.id for r in page.live.view.routes[:2]] == [DRAVEN, THRESH] and "看过 1 家，德莱文 没人用" in page.crowd.text()
+    assert second.keys.text().count("家在抢）") >= 2 and "家在抢）" not in first.keys.text()
 
 
 def test_unlocked_heroes_are_not_nagged_about(qapp, planner, details, zh, table):  # noqa: F811

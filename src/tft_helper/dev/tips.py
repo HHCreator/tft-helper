@@ -8,22 +8,25 @@
 - 首选的主要英雄还没解锁的，写条件、凑到多少、谁凑得上，赶在打野怪的几-7；别的路要的，手里的人已经够凑齐条件时才说。
   解锁了，只为凑条件上的可以换下来；
 - 装备栏里合得出、列出来的路要的装备才说，有几件就列几件，挑哪件自己定；二阶段连着输的时候不说，连赢三回合以上时说能多拿几块；
-- 掉了散件、选完海克斯，只说合什么，不催换路。
+- 掉了散件、选完海克斯，只说合什么，不催换路；
+- 快到定阵的回合，最近没怎么看过别人的，提醒看一圈有没有人在用首选的主 C、主坦：抢的人多了要换路，定了再看就晚了。
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Iterable, Iterator, Sequence
 
 from tft_helper import itemplan
 from tft_helper.advisor import unlock_text
-from tft_helper.dev.follow import OPEN, fillers, held
-from tft_helper.dev.routes import Hand, Planner, Round, Route, round_text
-from tft_helper.vod.game import star_guess
+from tft_helper.dev.follow import OPEN, REROLL, fillers, held, side
+from tft_helper.dev.lineup import Stand
+from tft_helper.dev.rivals import Rivals
+from tft_helper.dev.routes import LOCK, Hand, Planner, Round, Route, round_text
+from tft_helper.vod.game import position, star_guess
 from tft_helper.vod.now import Now
 from tft_helper.vod.unlock import wanted
 
@@ -39,6 +42,7 @@ LOCKED = 2                    # 没解锁的最多说几个
 LEVEL_SOON = 1                # 解锁条件要几级起才算的，差这么多级以内才说
 BEFORE_CAROUSEL = re.compile(r"第\s*(\d)\s*阶段选秀前")       # 过了就再也解锁不了
 COUNTED = re.compile(r"(\d+)(个不同的|独特星级总数的)((?:【.+?】或?)+)")      # 要几个不同的人、几颗星加起来
+AROUND, ENOUGH = 1, 4         # 开始定阵的前后这么多回合提醒看一圈别人；最近看过这么多家就不用再说
 MOST = 5                      # 一次最多说几句
 
 
@@ -46,7 +50,7 @@ MOST = 5                      # 一次最多说几句
 class Tip:
     """一句提醒。"""
 
-    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 先拿着
+    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 同行 / 先拿着
     text: str
     units: tuple[str, ...] = ()          # 说的是哪几个英雄、装备：画图标用，也看得出是不是同一件事
     items: tuple[str, ...] = ()
@@ -63,6 +67,8 @@ class Scene:
     planner: Planner
     now: Now
     routes: tuple[Route, ...]
+    rivals: Rivals = field(default_factory=Rivals)       # 同桌别人多半在用谁
+    stand: Stand | None = None                           # 场上的临时主 C、主坦，和该换成谁
 
     @property
     def hand(self) -> Hand:
@@ -77,7 +83,7 @@ class Scene:
         return (self.hand.copies or {}).get(unit, 0)
 
     def name(self, ident: str) -> str:
-        return self.planner.snap.short_name(ident) if ident in self.planner.snap.units else self.planner.snap.name(ident)
+        return self.planner.name(ident)
 
     def names(self, idents: Iterable[str]) -> str:
         return "、".join(self.name(i) for i in idents)
@@ -250,15 +256,22 @@ def crafting(s: Scene) -> Iterator[Tip]:
         return
     worth: Counter[str] = Counter()
     users: dict[str, list[Route]] = {}
+    final: dict[str, str] = {}
     for route, plan in zip(s.routes, s.ready):
         for need in {n.item: n for n in plan.craft}.values():
             worth[need.item] += need.value
             users.setdefault(need.item, []).append(route)
+            final.setdefault(need.item, need.unit)
     if not worth:
         return
     items = sorted(worth, key=lambda i: (users[i][0] is s.routes[0], len(users[i]), worth[i], i), reverse=True)[:CRAFTS]
-    who = [bearer(s, i) for i in items]
-    text = "能合 " + "、".join(f"{s.name(i)}（{s.called(tuple(users[i]))}要{f'，先给 {s.name(w)} 带' if w else ''}）" for i, w in zip(items, who))
+
+    def one(item: str) -> str:
+        who = bearer(s, item, final[item])
+        give = f"，{'' if who == final[item] else '先'}给 {s.name(who)} 带" if who else ""
+        return f"{s.name(item)}（{s.called(tuple(users[item]))}要{give}）"
+
+    text = "能合 " + "、".join(map(one, items))
     if streak >= HOT:
         text = f"连赢 {streak} 回合，" + text
         if s.at[1] not in (CAROUSEL, CREEPS):            # 选秀不打，打野怪不算连胜
@@ -266,12 +279,17 @@ def crafting(s: Scene) -> Iterator[Tip]:
     yield Tip("合装备", text, items=tuple(items))
 
 
-def bearer(s: Scene, item: str) -> str:
-    """场上谁先带这件：平时最常带它的在前。都不常带是空。"""
-    snap = s.planner.snap
+def bearer(s: Scene, item: str, final: str = "") -> str:
+    """场上谁先带这件：最后就归他带的（final）在场上就给他，不在就给临时主 C、主坦里平时也带它的，再是平时最常带它的。
+    该换下去的不算；都不常带是空。"""
+    snap, on = s.planner.snap, s.stand.units if s.stand else s.now.board
+    if final in on:
+        return final
+    often = {u: snap.unit_stats[u].items.index(item) for u in on if u in snap.unit_stats and item in snap.unit_stats[u].items}
+    if leads := [u for u in (s.stand.carry, s.stand.tank) if u in often] if s.stand else []:
+        return min(leads, key=often.__getitem__)
     usual = snap.item_stats[item].units if item in snap.item_stats else ()
-    on = [u for u in s.now.board if item in (snap.unit_stats[u].items if u in snap.unit_stats else ())]
-    return next((u for u in usual if u in s.now.board), on[0] if on else "")
+    return next((u for u in usual if u in on), min(often, key=often.__getitem__, default=""))
 
 
 def holding(s: Scene) -> Iterator[Tip]:
@@ -283,7 +301,25 @@ def holding(s: Scene) -> Iterator[Tip]:
         yield Tip("先拿着", f"{s.names(many)}：两条路以上用得上，先别卖", units=tuple(many))
 
 
-RULES = (buying, swapping, unlocking, wishes, crafting, holding)      # 急的在前
+def scouting(s: Scene) -> Iterator[Tip]:
+    """快定阵了，最近没怎么看过别人的：看一圈首选的主 C、主坦有没有人在用。"""
+    if not s.routes or s.rivals.fresh >= ENOUGH:
+        return
+    pick = s.routes[0]
+    leads, since = contested_units(s.planner, pick), LOCK[pick.level][0]
+    if not leads or abs(position(round_text(s.at)) - position(round_text(since))) > AROUND:
+        return
+    text = f"最近只看过 {s.rivals.fresh} 家，再点几个头像看看" if s.rivals.fresh else f"点右边的头像看一圈别人：{s.names(leads)} 有没有人在用，看过的会自己记下来"
+    yield Tip("同行", text + ("。追三星的最怕有人抢" if side(s.planner, pick.comp) == REROLL else ""), units=leads)
+
+
+def contested_units(planner: Planner, route: Route) -> tuple[str, ...]:
+    """这条路最怕被抢的：关键牌里的主 C、主坦。"""
+    tank, keys = planner.tank(route.comp), [k.key for k in route.keys]
+    return tuple(k.unit for k in keys if k.weight > 1 or k.unit == tank)
+
+
+RULES = (buying, swapping, unlocking, wishes, crafting, scouting, holding)      # 急的在前
 
 
 def tips(scene: Scene) -> tuple[Tip, ...]:
