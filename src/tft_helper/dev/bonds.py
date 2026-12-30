@@ -1,28 +1,21 @@
-"""谁和谁一起上更好（开发者功能）：lineup.py 比谁上场的时候，照搭配数据给合得来的加一点分。
+"""谁和谁一起上更好（开发者功能）：lineup.py 比谁上场的时候，也看这几个人搭不搭。
 
-数据在 data/pairs.py（tactics.tools 和 MetaTFT 的 Explorer）：两个英雄一起上、一个英雄配某档羁绊，平均名次比各自该有的还好多少。
-只看临时主 C、主坦和谁合得来，输出和站场靠的是这两个人。都是打完时的棋盘，过渡的时候只当参考，所以收着用：
-
-- 一样东西最多算好（差）MOST 名，局数少的往 0 收，少到 SMALL 局时只算一半；
-- 7 级以前用低人口的那份（最后停在 5 到 7 级的），LATE_LEVEL 级起用全部的。
+数据是 tactics.tools 的 Explorer（data/pairs.py）：两个英雄一起在场时，平均名次比各自该有的还好多少，不管最后几级。
+场上每个人和别人平均好几名，加起来就是这一套搭得怎么样；它值几分写在 lineup.py。
+一对最多算好（差）MOST 名，局数少的往 0 收，少到 SMALL 局时只算一半。
 
 不联网、不碰界面。
 """
 
 from __future__ import annotations
 
-from typing import Mapping, Sequence
+from itertools import combinations
+from typing import Sequence
 
-from tft_helper.data.pairs import Link, Pairs
+from tft_helper.data.pairs import Pairs
 
 MOST, SMALL = 0.8, 500
-LATE_LEVEL = 8                # 从几级起看全部的那份
-GOOD = 0.35                   # 好（差）这么多名，才值得说一句
-
-
-def shrunk(link: Link | None) -> float:
-    """平均好几名，正数是更好。没有数据是 0。"""
-    return 0.0 if link is None else max(-MOST, min(MOST, -link.beyond)) * link.count / (link.count + SMALL)
+GOOD = 0.35                   # 一对好这么多名，才值得说一句
 
 
 class Bonds:
@@ -30,26 +23,25 @@ class Bonds:
 
     def __init__(self, pairs: Pairs | None = None) -> None:
         self.pairs = pairs or Pairs()
-        self._known: dict[tuple, float] = {}
+        self._known: dict[tuple[str, str], float] = {}
 
     def __bool__(self) -> bool:
-        return bool(self.pairs)
+        return bool(self.pairs.final)
 
-    def mate(self, lead: str, unit: str, late: bool) -> float:
-        """lead（临时主 C、主坦）和 unit 一起上，平均好几名。"""
-        key = lead, unit, late
-        if key not in self._known:
-            self._known[key] = shrunk(self.pairs.mate(lead, unit, not late))
-        return self._known[key]
+    def pair(self, a: str, b: str) -> float:
+        """这两个一起上，平均好几名，负数是不搭。没有数据是 0。"""
+        found = self._known.get((a, b))
+        if found is None:
+            link = self.pairs.mate(a, b) or self.pairs.mate(b, a)
+            found = 0.0 if link is None else max(-MOST, min(MOST, -link.beyond)) * link.count / (link.count + SMALL)
+            self._known[a, b] = self._known[b, a] = found
+        return found
 
-    def trait(self, lead: str, trait: str, tier: int, star: int, late: bool) -> float:
-        """开着这档羁绊时，lead 平均好几名。"""
-        key = lead, trait, tier, min(star, 2), late
-        if key not in self._known:
-            self._known[key] = shrunk(self.pairs.trait(lead, trait, tier, min(star, 2), not late))
-        return self._known[key]
+    def total(self, units: Sequence[str]) -> float:
+        """这几个人一起上，每个人和别人平均好几名，加起来。"""
+        return 2 * sum(self.pair(a, b) for a, b in combinations(units, 2)) / max(1, len(units) - 1)
 
-    def total(self, leads: Sequence[str], units: Sequence[str], tiers: Mapping[str, int], stars: Mapping[str, int], late: bool) -> float:
-        """这样上场，临时主 C、主坦一共好几名：和场上每个人，和开着的每档羁绊。"""
-        return sum(self.mate(lead, u, late) for lead in leads if lead for u in units if u != lead) + \
-            sum(self.trait(lead, t, tier, stars.get(lead, 1), late) for lead in leads if lead for t, tier in tiers.items())
+    def friends(self, unit: str, units: Sequence[str]) -> list[str]:
+        """units 里和他最搭的，最多两个；和大家平均下来不见得好时是空的。"""
+        with_ = sorted(((self.pair(unit, u), u) for u in units if u != unit), reverse=True)
+        return [u for worth, u in with_[:2] if worth >= GOOD] if sum(w for w, _ in with_) > 0 else []

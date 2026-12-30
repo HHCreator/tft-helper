@@ -198,31 +198,26 @@ def test_the_same_position_is_not_worked_out_twice(table):
     assert table.lineup.look(now, ()) is table.lineup.look(now, ())
 
 
-def together(count: int = 20000, traits: dict | None = None, **places: float) -> Pairs:
-    """编一份搭配数据，芸阿娜的：和谁一起上（开着哪档羁绊）时平均第几名。不管谁，平时都是第 5 名。"""
-    traits = traits or {}
-    totals = Totals((10**6, 5.0), {u: (10**5, 5.0) for u in UNITS}, {t: (10**5, 5.0) for t in traits})
-    around = Around((10**5, 5.0), {u: (count, avg) for u, avg in places.items()}, {t: (count, avg) for t, avg in traits.items()})
-    return Pairs(early=PairSet("编的", totals=totals, units={"芸阿娜": around}))
+def together(count: int = 20000, **places: float) -> Pairs:
+    """编一份搭配数据：谁和芸阿娜一起上时平均第几名。不管谁，平时都是第 5 名。"""
+    totals = Totals((10**6, 5.0), {u: (10**5, 5.0) for u in UNITS})
+    return Pairs(PairSet("编的", totals=totals, units={"芸阿娜": Around((10**5, 5.0), {u: (count, avg) for u, avg in places.items()})}))
 
 
-def test_who_goes_well_with_the_carry_breaks_a_tie(snap):
-    """上韦鲁斯给芸阿娜多开一档，上奥拉夫给塔里克多开一档，都是一费：这时看谁和临时主 C 合得来。局数太少的不当真。"""
+def test_who_goes_well_with_the_rest_breaks_a_tie(snap):
+    """上韦鲁斯给芸阿娜多开一档，上奥拉夫给塔里克多开一档，都是一费：这时看谁和场上的人搭。局数太少的不当真。"""
     where = "芸阿娜 吉格斯 塔里克 凯南", "韦鲁斯 奥拉夫"
     likes = lambda pairs: Table(snap, pairs=pairs).look(*where, level=5, best="芸阿娜 塔里克", two="塔里克 凯南 吉格斯").swap  # noqa: E731
     one, other = likes(together(韦鲁斯=4.4, 奥拉夫=5.5)), likes(together(韦鲁斯=5.5, 奥拉夫=4.4))
-    assert one.into == ("韦鲁斯",) and "韦鲁斯 和芸阿娜搭得好" in one.good and other.into == ("奥拉夫",) and "奥拉夫 和芸阿娜搭得好" in other.good
+    assert one.into == ("韦鲁斯",) and one.good == ("给芸阿娜多开 迅击鼓手 3", "韦鲁斯 和 芸阿娜 搭得好") and other.into == ("奥拉夫",) and "奥拉夫 和 芸阿娜 搭得好" in other.good
     assert not any("搭" in x for swap in (likes(None), likes(together(120, 韦鲁斯=4.4, 奥拉夫=5.5))) for x in (*swap.good, *swap.bad))
-    # 开着哪档羁绊时他打得好，也算
-    drums = snap.units["韦鲁斯"].traits[0]
-    assert likes(together(traits={(drums, 2): 5.6, (drums, 1): 4.4})).into == ("奥拉夫",)
 
 
 def test_a_good_match_does_not_outweigh_a_star(snap):
-    """搭配只是小分：2 星的吉格斯还是不换 1 星的巴德。"""
-    fond = Table(snap, pairs=together(巴德=4.0, 吉格斯=5.2))
+    """搭配没有星级要紧：2 星的吉格斯还是不换 1 星的巴德。"""
+    fond = Table(snap, pairs=together(巴德=4.4, 吉格斯=5.2))
     assert fond.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜 吉格斯", two="吉格斯 塔里克 凯南").swap is None
-    assert fond.said("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜 吉格斯") == "巴德 换下 吉格斯：1 费换成 3 费，迅击鼓手 2 还在，巴德 和芸阿娜搭得好"
+    assert fond.said("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜 吉格斯") == "巴德 换下 吉格斯：1 费换成 3 费，迅击鼓手 2 还在，巴德 和 芸阿娜 搭得好"
 
 
 def test_what_a_trait_is_good_for(snap):

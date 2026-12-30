@@ -7,7 +7,7 @@
 - 星级：每升一星 STAR 分；
 - 费用：每贵一费 COST 分；
 - 首选最后也要他的，加 ENDING 分：早晚要上，来了就不用再上打工的了；
-- 搭配：和临时主 C、主坦合得来的加一点，合不来的扣一点（bonds.py）。每好一名算 BOND 分，没有数据就不算。
+- 搭配：两两之间搭得好的加分，不搭的扣分（bonds.py）。每个人和别人平均每好一名算 BOND 分，没有数据就不算。
 
 所以 1 星的一费换成三费，羁绊不少就该换；2 星的一费换成 1 星的三费不划算，除非还能多开羁绊。
 
@@ -32,7 +32,7 @@ from typing import Callable, Iterable, Iterator, Mapping, Sequence
 from tft_helper import itemplan
 from tft_helper.data.models import Trait, Unit
 from tft_helper.data.pairs import Pairs
-from tft_helper.dev.bonds import GOOD, LATE_LEVEL, Bonds
+from tft_helper.dev.bonds import Bonds
 from tft_helper.dev.follow import held
 from tft_helper.dev.routes import Planner, Route
 from tft_helper.vod.board import TraitTable
@@ -45,7 +45,7 @@ HELPS, IDLE = 1.3, 0.7        # 多开一档羁绊：主 C、主坦吃得到的�
 PAYING = 100.0                # 给钱的羁绊已经开着，少一档扣这么多：等于不许
 BODY = 0.7                    # 多上一个人，光是人就值这么多
 ENDING, SHARED = 0.5, 0.2     # 首选最后也要他；别的列着的路要他
-BOND = 0.3                    # 和临时主 C、主坦搭配起来平均每好一名：分不出高下时才看它
+BOND = 1.2                    # 搭配：每个人和别人平均每好一名
 UNBALANCED = 0.5              # 前排（后排）每少一个
 FRONT, BACK = 0.4, 0.3        # 场上至少这么大比例是前排、是后排
 EFFORT = 0.15                 # 每多换一个人要多出这么多分：分数差不多就少换几个
@@ -151,7 +151,6 @@ class _Case:
     paying: tuple[tuple[str, int], ...]  # 开着的给钱的羁绊 → 第几档
     heirs: Heirs = ()                    # 首选的主 C、主坦已经在手里，可以接过装备
     up: bool = False                     # 照升一级以后算的
-    late: bool = False                   # 等级高了：搭配看打到后期的那份数据
 
     @cached_property
     def star(self) -> dict[str, int]:
@@ -229,8 +228,7 @@ class Lineup:
         everyone, emblems = {**spare, **stars}, tuple(last.board.emblems)
         paying = tuple(sorted((t, tier) for t, tier in self.tiers(board, stars, emblems).items() if self.perks[t].money))
         case = _Case(board, tuple(spare), tuple(sorted(everyone.items())), emblems, tuple(sorted(price.items())), gold, free, leads, frozenset(fixed),
-                     frozenset(pick.units) if pick else frozenset(), listed, paying, self._heirs(pick, leads, everyone, price), xp is not None,
-                     (now.level or len(board)) >= LATE_LEVEL)
+                     frozenset(pick.units) if pick else frozenset(), listed, paying, self._heirs(pick, leads, everyone, price), xp is not None)
         return replace(case, spare=tuple(sorted(spare, key=lambda u: (-self._alone(case, u), u))[:MOST_TRIED]))      # 单独换上去都不划算的先不试
 
     def _worth(self, unit: str, stars: Mapping[str, int]) -> float:
@@ -318,7 +316,7 @@ class Lineup:
         total += sum(tier * (HELPS if self.eaters(leads, trait) else IDLE) for trait, tier in tiers.items() if not self.perks[trait].money)
         total -= sum(PAYING * max(0, tier - tiers.get(trait, 0)) for trait, tier in case.paying)
         if self.bonds:
-            total += BOND * self.bonds.total(leads, units, tiers, star, case.late)
+            total += BOND * self.bonds.total(units)
         front = sum(map(self._front, units))
         back = sum(not info[u].tank for u in units)
         return total - UNBALANCED * (max(0, math.ceil(FRONT * len(units)) - front) + max(0, math.ceil(BACK * len(units)) - back))
@@ -357,7 +355,8 @@ class Lineup:
     def _reasons(self, case: _Case, out: Sequence[str], into: Sequence[str], leads: Leads) -> Ways:
         """(好在哪, 代价是什么)。"""
         snap, star = self.snap, case.star
-        was, now = (self.tiers(units, star, case.emblems) for units in (case.board, case.moved(out, into).board))
+        there = case.moved(out, into).board
+        was, now = (self.tiers(units, star, case.emblems) for units in (case.board, there))
         # 一个人就能开的那一档，谁上谁有，不值得说
         told = sorted((t for t in {*was, *now} if max(was.get(t, 0), now.get(t, 0)) > (snap.traits[t].breakpoints[0] == 1)), key=lambda t: (not self.eaters(leads, t), snap.name(t)))
         spell = lambda t, tier: f"{snap.name(t)} {snap.traits[t].breakpoints[tier - 1]}"  # noqa: E731
@@ -379,8 +378,9 @@ class Lineup:
         ends = [snap.short_name(u) for u in into if u in case.pick]
         if ends:
             good.append(("" if len(ends) == len(into) else f"{'、'.join(ends)} ") + "首选最后也要上")
-        good += [f"{snap.short_name(u)} 和{snap.short_name(lead)}搭得好" for lead in leads if lead for u in into
-                 if u != lead and self.bonds.mate(lead, u, case.late) >= GOOD][:1]
+        friends = next(((u, found) for u in into if (found := self.bonds.friends(u, there))), None)
+        if friends:
+            good.append(f"{snap.short_name(friends[0])} 和 {'、'.join(map(snap.short_name, friends[1]))} 搭得好")
         best, was_best = (max((star.get(u, 1) for u in side), default=1) for side in (into, out))
         if best > was_best:
             good.append(f"{'、'.join(snap.short_name(u) for u in into if star.get(u, 1) == best)} 已经 {best} 星")

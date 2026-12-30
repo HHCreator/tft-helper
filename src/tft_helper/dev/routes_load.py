@@ -1,7 +1,7 @@
 """取“选路”要用的数据：每个阵容的详情（MetaTFT）、和 tactics.tools 的平均名次差多少、谁和谁一起上更好。
 
 阵容详情一共五六十个请求，第一次约 10 秒，之后走命令行工具的硬盘缓存（kit/cache.py，30 分钟）。
-搭配数据（data/pairs.py）要两三百个小请求：先用本机存好的，没有、旧了再由 renew_pairs 去取。
+搭配数据（data/pairs.py，只用 tactics.tools 的那份）要一百来个小请求：先用本机存好的，没有、旧了再由 renew_pairs 去取。
 """
 
 from __future__ import annotations
@@ -36,10 +36,10 @@ def load_planner(
 
 
 def renew_pairs(planner: Planner) -> Planner | None:
-    """本机的搭配数据没有、旧了，就取一份新的（约半分钟，别在界面线程里跑），返回换好的 Planner；不用换、没取到是 None。"""
-    if not pairs_due(planner.pairs):
+    """本机的搭配数据没有、旧了，就取一份新的（十几秒，别在界面线程里跑），返回换好的 Planner；不用换、没取到是 None。"""
+    if not pairs_due(planner.pairs, early=False):
         return None
-    pairs, problems = fetch_pairs(planner.snap)
+    pairs, problems = fetch_pairs(planner.snap, early=False)
     if problems:
-        logger.warning("搭配数据没取全：%s", "；".join(problems))
-    return planner.paired(pairs) if pairs else None
+        logger.warning("搭配数据没取到：%s", "；".join(problems))
+    return planner.paired(pairs) if pairs.final else None

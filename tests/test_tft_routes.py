@@ -21,11 +21,12 @@ import pytest  # noqa: E402
 
 from tft_fake import ASHE, DRAVEN, QIYANA, THRESH, details, fake, planner, snap  # noqa: E402,F401  （fixture）
 from tft_helper.data.metatft import MetaTftError  # noqa: E402
+from tft_helper.data.pairs import Around, Pairs, PairSet  # noqa: E402
+from tft_helper.data.tactics import SiteError  # noqa: E402
 from tft_helper.dev import routes, routes_load  # noqa: E402
 from tft_helper.dev.routes import KINDS, Advice, Hand, Planner, hit_chance  # noqa: E402
 from tft_helper.kit import cli  # noqa: E402
 from tft_helper.kit.cache import CachingClient  # noqa: E402
-from tft_helper.data.tactics import SiteError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -305,6 +306,17 @@ def test_other_site_being_down_is_only_a_note(run, monkeypatch):
     assert code == 0 and "没和 tactics.tools 核对" in err and "→ " in out
 
 
+def test_pair_data_is_renewed_when_it_is_old(planner, monkeypatch):
+    """谁和谁搭：两天内取过的接着用；旧了、没有就去取一份，别的都不动；没取到还用原来的。"""
+    asked, ready = [], Pairs(PairSet("编的", made=time.time(), units={"谁": Around((1000, 4.5))}))
+    monkeypatch.setattr(routes_load, "fetch_pairs", lambda snap, early: asked.append(early) or (ready, []))
+    renewed = routes_load.renew_pairs(planner)
+    assert asked == [False] and renewed.pairs is ready and renewed is not planner and not planner.pairs and renewed.comps is planner.comps
+    assert routes_load.renew_pairs(renewed) is None and len(asked) == 1
+    monkeypatch.setattr(routes_load, "fetch_pairs", lambda snap, early: (Pairs(), ["连不上 tactics.tools"]))
+    assert routes_load.renew_pairs(planner) is None
+
+
 def test_command_line_needs_no_gui_and_the_public_part_no_dev_code():
     code = (
         "import sys; sys.modules['PySide6'] = None\n"
@@ -335,7 +347,7 @@ def window(qapp, snap, planner):
     window = Overlay(DataStore(), on_quit=lambda: None)
     window.dev = DevFeatures(window)
     page = window.dev.routes
-    page._load = lambda client, snap, progress=None: (planner, "")
+    page._load, page._renew = lambda client, snap, progress=None: (planner, ""), lambda planner: None
     yield window
     window.dev.close()
     window.close()
