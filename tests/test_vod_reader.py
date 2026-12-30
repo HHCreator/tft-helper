@@ -53,6 +53,7 @@ from tft_helper.vod.reader import (
     look_at_results_again,
     look_away_again,
     place_of,
+    same_name,
     scan,
     stale,
 )
@@ -730,27 +731,47 @@ def test_whose_row_is_lit_up(en, reader, screen, table):
     assert [reader.looking_at(Frame(paint(s))) for s in others] == [None] * len(others)
 
 
+def test_a_name_is_told_by_its_shape(en, reader, screen, table):
+    """名字只量多宽、墨怎么分，不去认写的是什么：同一个人换了行还是一样，和别人的都不一样。"""
+    paint, look = Painter(en), replace(screen, away="other", theirs=trait_panel(units("Olaf Taric Nasus"), en, table))
+    shape = lambda s: reader.name_shape(Frame(paint(s)), reader.looking_at(Frame(paint(s))))  # noqa: E731
+    first = {who: shape(replace(look, who=who)) for who in range(1, 8)}
+    assert all(len(name) == 11 and sum(name[1:]) == pytest.approx(1, abs=.001) for name in first.values())
+    for who in range(1, 8):
+        moved = shape(replace(look, who=who, order=(4, 7, 1, 6, 2, 5, 3), pointer=True))
+        assert [other for other in first if same_name(first[other], moved)] == [who]
+    bright = paint(replace(look, who=2)).copy()
+    y, plain = reader.looking_at(Frame(bright)), first[2]
+    bright[round(y) - 13:round(y) + 13, 1660:1684] = 200                    # 名字短的，左边露出底板外面的亮背景
+    assert same_name(plain, reader.name_shape(Frame(bright), y))
+    assert reader.name_shape(Frame(np.zeros_like(bright)), y) is None and not same_name(None, plain) and not same_name(None, None)
+
+
 @pytest.fixture(scope="module")
 def scouting(en, table):
-    """点着看了三个人，其中两个的小小英雄一样；下一回合玩家列表换了顺序，又看了一眼第一个人，他多上了一个，这次鼠标压在他头像上。"""
+    """点着看了四个人，其中两个的小小英雄一样；下一回合玩家列表换了顺序，又看了一眼第一个人，他多上了一个，这次鼠标压在他头像上。
+
+    接着看和他小小英雄一样的那个，场上变得像他了；再看另一个，看着看着掉了血、换到别的行，场上也全换了。"""
     panel = lambda names: trait_panel(units(names), en, table)  # noqa: E731
     g = Script(en, table, stage="3-2", level=6, xp=(2, 36), gold=30, health=(70, 3), twins=(2, 6), shop=units("Senna Draven Yone Taric Sett"))
     g.board("Olaf Taric Nasus", 3).wait(.3, away="other", who=2, theirs=g.now.panel)                      # 羁绊栏慢了一点才换成他的
     g.wait(.9, theirs=panel("Thresh Jhin Mel")).wait(.7, who=5, theirs=panel("Kennen Annie Lux Ziggs")).wait(.7, who=6, theirs=panel("Lucian KSante"))
+    g.wait(.7, who=7, theirs=panel("Zac Sett"))
     g.wait(4, away="", who=0).wait(6, stage="3-3", order=(5, 1, 2, 3, 4, 6, 7)).wait(1.5, away="other", who=2, theirs=panel("Thresh Jhin Mel Galio"), pointer=True)
+    g.wait(.9, who=6, theirs=panel("Thresh Jhin Mel"), pointer=False).wait(.9, who=5, theirs=panel("Kennen Annie Lux"))
+    g.wait(.9, order=(1, 2, 3, 4, 6, 7, 5), theirs=panel("Nasus Yone"))
     return g.wait(2, away="", who=0)
 
 
 def test_what_others_play_is_written_down(en, text, icons, scouting, table, tmp_path):
-    """每看一个人记一次他的羁绊栏。照头像分是不是同一个人：换了一行还是他，小小英雄一样的两个人也不会当成一个。"""
+    """每看一个人记一次他的羁绊栏。照头像和名字的样子分是不是同一个人：换了一行还是他，小小英雄一样的两个人也不会当成一个。"""
     video, fresh = FakeVideo(scouting.steps, Painter(en)), lambda: HudReader(Names(en), text, Hud(), *icons)
     readings = scan(video, fresh())
     seen = [r.value for r in readings if r.kind == "foe"]
-    assert [v["who"] for v in seen] == [0, 1, 2, 0] and all(v["missing"] == 0 for v in seen)
-    first, *rest = foes(readings)
+    assert [v["who"] for v in seen] == [0, 1, 2, 3, 0, 2, 1, 1] and all(v["missing"] == 0 for v in seen)
     board = lambda names: trait_panel(units(names), en, table)  # noqa: E731
-    assert (first.who, first.stage, first.panel) == (0, "3-3", board("Thresh Jhin Mel Galio"))
-    assert [(f.stage, f.panel) for f in rest] == [("3-2", board("Lucian KSante")), ("3-2", board("Kennen Annie Lux Ziggs"))]
+    assert [(f.who, f.stage, f.panel) for f in foes(readings)] == [
+        (1, "3-3", board("Nasus Yone")), (2, "3-3", board("Thresh Jhin Mel")), (0, "3-3", board("Thresh Jhin Mel Galio")), (3, "3-2", board("Zac Sett"))]
     assert len({str(r.value) for r in readings if r.kind == "traits"}) == 1                              # 别人的不会当成自己的
     assert in_pieces(video, fresh, tmp_path / "对局.readings.part", 5)[0] == readings
 

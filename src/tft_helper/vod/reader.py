@@ -49,6 +49,7 @@ from tft_helper.vod.hud import (
     HEALTH_PITCH,
     ITEMS_HEADER,
     LEVEL,
+    NAME,
     PLACE,
     PLAYERS,
     RESULT_ITEM_DY,
@@ -124,6 +125,9 @@ FACE_SIDE, FACE_SLIP = 12, 2          # 头像缩成这么多格宽，每格、�
 SAME_FACE = 0.73                      # 有这么多格一样，就是同一个头像。刚点开时鼠标常常还压在头像上，同一个人也只有八成一样；两个人的头像多半不到七成
 SAME_ROW = 20                         # 三角的高度差不到这么多，还是同一行
 SAME_PANEL = 0.5                      # 两份羁绊栏里有这么多一样的羁绊，像是同一个人的
+NAME_PARTS, NAME_GAP = 10, 14         # 名字只记有多宽、墨在从左到右这么多段里各占几成；字里空着的不超过这么多列，再往左就是底板外面的亮背景了
+NAME_WIDE, NAME_INK = 3, 0.15         # 宽差几个像素、各段的差加起来，都不超过这么多就是同一个名字
+NAMED_FACE = 0.65                     # 名字一样的，头像有这么像就是同一个人：鼠标压着头像时到不了 SAME_FACE
 GOLD_FRAME = 125              # 边框偏红、又有这么亮的一定是金色（三星）
 GOLD_STARS = 35               # 头像下沿有这么多黄点的是三星。实测 696 个头像：三星都在 50 个以上，别的都不到 20 个
 
@@ -274,6 +278,17 @@ class HudReader:
         (w, h), moves = around.size, sorted(product(range(2 * FACE_SLIP + 1), repeat=2), key=lambda at: at != (FACE_SLIP, FACE_SLIP))
         small = np.stack([cv2.resize(area[top:top + h, left:left + w], (FACE_SIDE, FACE_SIDE), interpolation=cv2.INTER_AREA) for top, left in moves])
         return small > small.mean(axis=(1, 2), keepdims=True)
+
+    def name_shape(self, frame: Frame, y: float) -> list[float] | None:
+        """正在看的人的名字：[有多宽, 墨在第一段占几成, 第二段, …]。够分是不是同一个名字，看不出写的是什么。没看到字是 None。"""
+        line = ink(self.hud.crop(frame, NAME.moved(dy=y))).sum(axis=0)
+        on = np.flatnonzero(line >= 2)
+        breaks = np.flatnonzero(np.diff(on) > NAME_GAP)
+        on = on[breaks[-1] + 1:] if len(breaks) else on          # 名字靠右写
+        if len(on) < 8:
+            return None
+        parts = np.array([part.sum() for part in np.array_split(line[on[0]:on[-1] + 1], NAME_PARTS)])
+        return [int(on[-1] - on[0] + 1), *(parts / parts.sum()).round(4).tolist()]
 
     def again(self, kind: str, frame: Frame, before: Any) -> Any:
         """照着以前的读数重看一帧（见 ONLY）。取到的帧差了一点，看到的不是同一样东西时是 None。"""
@@ -618,6 +633,11 @@ def differs(a: np.ndarray | None, b: np.ndarray, share: float = 0.08) -> bool:
     return int(np.count_nonzero(a ^ b)) > share * max(40, int(np.count_nonzero(a | b)))
 
 
+def same_name(a: Sequence[float] | None, b: Sequence[float] | None) -> bool:
+    """两次看到的是不是同一个名字（见 HudReader.name_shape）。鼠标盖住一点就对不上，所以对不上不说明是两个人。"""
+    return bool(a and b) and abs(a[0] - b[0]) <= NAME_WIDE and sum(abs(x - y) for x, y in zip(a[1:], b[1:])) <= NAME_INK
+
+
 class Scanner:
     """一帧一帧喂进来，读数有变化就交给 emit。feed() 返回隔多少秒再要下一帧。"""
 
@@ -653,7 +673,7 @@ class Scanner:
         self._busy_until = -1.0
         self._calm = 0
         self._row: float | None = None    # 正在看别人的话，他那一行有多高
-        self._people: list[dict[str, Any]] = []       # 看过的人：头像、上次是第几回合在哪一行看的、有哪些羁绊
+        self._people: list[dict[str, Any]] = []       # 看过的人：头像和名字的样子、上次是第几回合在哪一行看的、有哪些羁绊
         self._panel: dict[str, Any] | None = None     # 羁绊栏上次写的是什么，不管是谁的
 
     def _put(self, t: float, kind: str, value: Any) -> bool:
@@ -766,17 +786,23 @@ class Scanner:
             self._ink.pop("foe", None)
             return
         self._panel = traits
-        self._put(frame.t, "foe", {"who": self._who(self.reader.face(frame, row), row, traits), **traits})
+        self._put(frame.t, "foe", {"who": self._who(frame, row, traits), **traits})
 
-    def _who(self, face: np.ndarray, row: float, traits: Mapping[str, Any]) -> int:
-        """这一局里第几个看到的人。小小英雄撞了的两个人头像一样：这回合在别的行看到过、羁绊又不像的，不是他。"""
+    def _who(self, frame: Frame, row: float, traits: Mapping[str, Any]) -> int:
+        """这一局里第几个看到的人。小小英雄撞了的两个人头像一样：这回合在别的行看到过，羁绊不像、名字也对不上的，不是他。"""
+        face, name = self.reader.face(frame, row), self.reader.name_shape(frame, row)
         stage, mine = self._last.get("stage"), {trait for trait, *_ in traits["rows"]}
-        alike = lambda p: len(mine & set(p["traits"])) / max(1, len(mine | set(p["traits"])))  # noqa: E731
-        same = [k for k, p in enumerate(self._people) if (p["face"] == face).mean(axis=(1, 2, 3)).max() >= SAME_FACE
-                and (p["stage"] != stage or abs(p["row"] - row) <= SAME_ROW or alike(p) >= SAME_PANEL)]
-        who = max(same, key=lambda k: alike(self._people[k])) if same else len(self._people)
-        now = {"face": self._people[who]["face"] if same else face[0], "stage": stage, "row": row, "traits": sorted(mine)}
-        self._people[who:who + 1] = [now]
+        who, best = len(self._people), 0.0
+        for k, p in enumerate(self._people):
+            like = float((p["face"] == face).mean(axis=(1, 2, 3)).max())
+            alike = len(mine & set(p["traits"])) / max(1, len(mine | set(p["traits"])))
+            named = same_name(p["name"], name)
+            could = p["stage"] != stage or abs(p["row"] - row) <= SAME_ROW or alike >= SAME_PANEL
+            score = like + alike / 2 + named
+            if (like >= SAME_FACE and could or named and like >= NAMED_FACE) and score > best:
+                who, best = k, score
+        first = self._people[who] if who < len(self._people) else {"face": face[0], "name": name}
+        self._people[who:who + 1] = [{"face": first["face"], "name": first["name"] or name, "stage": stage, "row": row, "traits": sorted(mine)}]
         return who
 
     def _items(self, frame: Frame) -> None:

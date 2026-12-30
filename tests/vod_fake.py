@@ -151,6 +151,10 @@ class Screen:
     final: tuple[str, ...] = ()                    # 结算页上自己最后的棋盘
 
 
+PEOPLE = ("", "Acorn lil", "Bumblebee lil", "Cat lil", "Dragonfly lil", "Elm lil", "Fishing Rod lil", "Goose lil")      # 玩家列表里别人的名字
+OPENED = 19                                        # 点开了谁，他那一行往左挪这么多个像素
+
+
 def two(s: Screen) -> bool:
     """装备超过 10 件，装备栏开着两列。"""
     return len(s.items) > H.BENCH_SLOTS
@@ -272,11 +276,17 @@ class Painter:
                 icon = Image.fromarray(pattern(s.items[k])[..., :3]).resize((38, 38), Image.LANCZOS)
                 paste(image, icon, x - 19, y - 19)
 
+    def _rows(self, s: Screen) -> list[int]:
+        """玩家列表从上到下是第几个人，自己是 0。"""
+        rows = list(s.order)
+        rows.insert(s.health[1] - 1, 0)
+        return rows[:H.PLAYERS]
+
     def _players(self, d: ImageDraw.ImageDraw, s: Screen) -> None:
-        """右边的玩家列表：自己的血量字大；别人的血量在更右边，框里只有名字的几个字母。或者几秒伤害统计。"""
+        """右边的玩家列表：自己的血量字大；别人的血量在更右边，框里只有名字的几个字母，点开了的那一行整行往左挪一点。或者几秒伤害统计。"""
         middle = (H.HEALTH.x0 + H.HEALTH.x1) / 2
         stats = bool(s.damage or s.team)
-        for k in range(H.PLAYERS):
+        for k, who in enumerate(self._rows(s)):
             y = (H.HEALTH.y0 + H.HEALTH.y1) / 2 + k * H.HEALTH_PITCH
             d.rectangle([self._x(1700, "right"), y - 24, self._x(1920, "right"), y + 24], fill=(20, 28, 32))
             if k == (0 if stats else s.health[1] - 1):
@@ -285,19 +295,18 @@ class Painter:
                 if k == 1:
                     self._text(d, 1800, y, "Damage Dealt", 13, "right")
             else:
-                self._text(d, 1780, y, f"player {'abcdefgh'[k]}lil", 13, "right")
-                self._digits(d, 1842, y, 77 - 6 * k, 10, "right")
+                x = OPENED if s.away == "other" and who and who == s.who else 0
+                self._text(d, 1812 - x, y, PEOPLE[who], 13, "right", "rm")
+                self._digits(d, 1842 - x, y, 77 - 6 * k, 10, "right")
 
     def _looking(self, image: Image.Image, d: ImageDraw.ImageDraw, s: Screen) -> None:
         """玩家列表里每个人的头像。点开了谁，他那一行往左挪一点、多一圈亮边，屏幕最右边多一个朝左的三角；购买框换成一个蓝色的大按钮。"""
         if s.damage or s.team:
             return
-        others = iter(s.order)
-        for k in range(H.PLAYERS):
-            who = 0 if k == s.health[1] - 1 else next(others, 0)
+        for k, who in enumerate(self._rows(s)):
             x, y = self._x(1880, "right"), (H.HEALTH.y0 + H.HEALTH.y1) / 2 + k * H.HEALTH_PITCH
             if s.away == "other" and who and who == s.who:
-                x -= 19
+                x -= OPENED
                 d.ellipse([x - 24, y - 24, x + 24, y + 24], fill=(246, 236, 180))
                 tip, end = self._x(1898, "right"), self._x(1920, "right")
                 d.polygon([(tip, y), (end, y - 22), (end, y + 22)], fill=(185, 157, 93))
