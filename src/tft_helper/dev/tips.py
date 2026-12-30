@@ -10,6 +10,7 @@
 - 装备栏里合得出、列出来的路要的装备才说，有几件就列几件，挑哪件自己定；二阶段连着输的时候不说，连赢三回合以上时说能多拿几块；
 - 掉了散件、选完海克斯，只说合什么，不催换路；
 - 装备栏里的神器、光明装备、纹章，说给谁带（gear.py）；
+- 首选最后常带史密奇的，快到 9 级时说临时换谁解锁他（smeech.py）；
 - 快到定阵的回合，最近没怎么看过别人的，提醒看一圈有没有人在用首选的主 C、主坦：抢的人多了要换路，定了再看就晚了。
 """
 
@@ -19,7 +20,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import Iterable, Iterator, Sequence
+from typing import TYPE_CHECKING, Iterable, Iterator, Sequence
 
 from tft_helper import itemplan
 from tft_helper.advisor import unlock_text
@@ -31,6 +32,9 @@ from tft_helper.dev.routes import LOCK, Hand, Planner, Round, Route, round_text
 from tft_helper.vod.game import position, star_guess
 from tft_helper.vod.now import Now
 from tft_helper.vod.unlock import wanted
+
+if TYPE_CHECKING:
+    from tft_helper.dev.smeech import Nine
 
 DEAR = 4                      # 四费五费：不多见，来了就说
 PAIR = 3                      # 四费五费凑到两星就够了
@@ -71,6 +75,7 @@ class Scene:
     routes: tuple[Route, ...]
     rivals: Rivals = field(default_factory=Rivals)       # 同桌别人多半在用谁
     stand: Stand | None = None                           # 场上的临时主 C、主坦，和该换成谁
+    nine: Nine | None = None                             # 史密奇怎么解锁
 
     @property
     def hand(self) -> Hand:
@@ -224,6 +229,12 @@ def unlocking(s: Scene) -> Iterator[Tip]:
         yield Tip("解锁", f"{text}。最好赶在 {round_text((s.at[0], CREEPS))}", units=(unit, *mine, *shop))
 
 
+def widening(s: Scene) -> Iterator[Tip]:
+    """临时换谁能凑齐羁绊、解锁史密奇。"""
+    if s.nine:
+        yield Tip("解锁", s.nine.text, units=s.nine.units)
+
+
 def progress(s: Scene, condition: str) -> tuple[int, int, int] | None:
     """解锁条件要的是几个不同的人、加起来几颗星时，(场上现在凑到多少, 加上备战席上的有多少, 要多少)。别的条件数不出来，是 None。"""
     found = COUNTED.match(condition)
@@ -327,7 +338,7 @@ def contested_units(planner: Planner, route: Route) -> tuple[str, ...]:
     return tuple(k.unit for k in keys if k.weight > 1 or k.unit == tank)
 
 
-RULES = (buying, swapping, unlocking, wishes, crafting, wearing, scouting, holding)      # 急的在前
+RULES = (buying, swapping, unlocking, widening, wishes, crafting, wearing, scouting, holding)      # 急的在前
 
 
 def tips(scene: Scene) -> tuple[Tip, ...]:

@@ -55,7 +55,8 @@ python3 tools/mtft.py route --check     # 算出来的和 MetaTFT 实测对一�
    - 手里的人，最后的阵容里用得上几个；
    - 装备用得上几件，关键牌凑齐几成（3-5 起才算），海克斯和纹章指着它几样，主要英雄解锁了没有；
    - 选了的海克斯偏哪种路：给钱、给经验、给高费棋子的更合打到后期的，给刷新、给低费棋子、给装备、给战力的更合追三星的；
-   - 同行：主 C、主坦有人抢就扣分，追三星的扣得重得多。几家在抢，“选路”页自己点，“实时”页看过别人的棋盘会自己算。
+   - 同行：主 C、主坦有人抢就扣分，追三星的扣得重得多。几家在抢，“选路”页自己点，“实时”页看过别人的棋盘会自己算；
+   - 手里的神器、光明装备：走这条路的人带着它，比带别的神器平均好几名，就照着加；没什么人这么带的扣一点。带的人越少越不当真。
 2. **强度只看一眼**：平均名次差于 4.65 的不列；tactics.tools 的平均名次比 MetaTFT 差 0.5 以上的，两家数据对不上，
    也不列，但会说一声。分数差不多的几条里，挑预计名次好的先走。预计名次是平时的平均名次加上同行带来的变化，
    不算手里几张牌：大搜以前本来就没几张。
@@ -128,7 +129,9 @@ python3 tools/mtft.py route --check     # 算出来的和 MetaTFT 实测对一�
 | `dev/coach.py` | 跟着一局打：什么时候重排、首选换不换、为什么换 |
 | `dev/economy.py` | 这回合升不升级、搜不搜牌、留几块 |
 | `dev/lineup.py`、`dev/bonds.py` | 场上换谁更能打、装备交给谁；谁和谁搭 |
-| `dev/picks.py` | 三选一时哪张海克斯合哪条路 |
+| `dev/picks.py` | 几选一：哪张海克斯合哪条路，锻造器里选哪件 |
+| `dev/gear.py` | 神器、光明装备、纹章给谁带 |
+| `dev/smeech.py` | 快到 9 级时说临时换谁凑齐羁绊、解锁史密奇（换法是 `wide.py` 算的） |
 | `dev/rivals.py` | 看过的棋盘是谁的阵容，每张牌几家在用 |
 | `dev/tips.py`、`dev/wording.py` | 什么时候提醒什么，打完野怪几条路并排比什么；每句话怎么说 |
 | `dev/watch.py`、`dev/live_page.py` | 自己看对局画面，小窗里的“实时”页 |
@@ -136,4 +139,4 @@ python3 tools/mtft.py route --check     # 算出来的和 MetaTFT 实测对一�
 | `dev/routes_cli.py` | `tools/mtft.py route` |
 
 测试在 `tests/test_tft_routes.py`、`tests/test_tft_follow.py`、`tests/test_tft_coach.py`、`tests/test_tft_economy.py`、`tests/test_tft_lineup.py`、`tests/test_tft_picks.py`、
-`tests/test_tft_rivals.py`、`tests/test_tft_watch.py`、`tests/test_tft_live.py`，不联网。
+`tests/test_tft_gear.py`、`tests/test_tft_smeech.py`、`tests/test_tft_rivals.py`、`tests/test_tft_watch.py`、`tests/test_tft_live.py`，不联网。

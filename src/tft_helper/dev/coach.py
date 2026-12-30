@@ -28,6 +28,7 @@ from tft_helper.dev.lineup import Lineup, Stand
 from tft_helper.dev.picks import Choice, Picks
 from tft_helper.dev.rivals import Rivals, Scouting
 from tft_helper.dev.routes import Advice, Hand, Planner, Round, Route, round_text
+from tft_helper.dev.smeech import Smeech
 from tft_helper.dev.tips import DEAR, Scene, Tip, Weighing, closed, tips, weighing
 from tft_helper.vod.board import TraitTable
 from tft_helper.vod.game import star_guess
@@ -94,6 +95,7 @@ class Coach:
     def _use(self, planner: Planner) -> None:
         self.planner, self.table = planner, TraitTable.from_snapshot(planner.snap, quick=True)
         self.lineup, self.picks, self.scouting = Lineup(planner, self.table, planner.pairs), Picks(planner), Scouting(planner, self.table)
+        self.smeech = Smeech(planner)
 
     def _forget(self) -> None:
         """新的一局。"""
@@ -154,7 +156,11 @@ class Coach:
             return View(seen.now, routes, self._why, self._since, late=seen.late, rivals=seen.rivals)
         scene = Scene(self.planner, seen.now, routes, seen.rivals)
         money = spend(scene, self.lineup.more(seen.now, routes))
-        scene = replace(scene, stand=self.lineup.look(seen.now, routes, money.xp if money and money.up else None))      # 该升级的，照升完以后的位置摆
+        stand = self.lineup.look(seen.now, routes, money.xp if money and money.up else None)             # 该升级的，照升完以后的位置摆
+        nine = self.smeech.look(seen.now, routes, stand)
+        if stand and nine and nine.ready:                                                                # 正等着解锁史密奇：先别换人
+            stand = replace(stand, units=seen.now.board, swap=None, no="", heirs=())
+        scene = replace(scene, stand=stand, nine=nine)
         return View(seen.now, routes, self._why, self._since, tips(scene), weighing(scene), seen.late, money, scene.stand, self.picks.look(scene), seen.rivals)
 
     # ---- 首选 ----

@@ -6,7 +6,8 @@
 - routes.py：每条路的数据、追到的概率、预计名次，和原来的选路（先按装备筛，留着对照）；routes_load.py：取数；
 - coach.py / tips.py / wording.py：跟着一局打，首选换不换、为什么换、什么时候提醒什么，每句话怎么说；
 - economy.py：这回合升不升级、搜不搜、留几块；lineup.py / bonds.py：场上换谁更能打、装备交给谁，谁和谁搭；
-- picks.py：三选一时哪张海克斯合哪条路；rivals.py：看过的棋盘是谁的阵容，每张牌几家在用；
+- picks.py：三选一时哪张海克斯合哪条路，锻造器里选哪件；gear.py：神器、光明装备、纹章给谁带；smeech.py：史密奇怎么解锁；
+- rivals.py：看过的棋盘是谁的阵容，每张牌几家在用；
 - watch.py / live_page.py：自己看对局画面，“实时”页；journal.py 把每一局记在自己电脑上，replay.py 拿认过的录像当成正在打的放；
 - shop.py / shop_marks.py：在购买框上标出已有的棋子、这一局的合奏棋子，“合奏”页；
 - collab_groups.py：合奏每局从哪几组里抽一组（改版以后要对一遍）；
