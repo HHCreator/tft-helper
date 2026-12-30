@@ -18,6 +18,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
 from tft_helper.data import ranks as rank_filter
+from tft_helper.data.tactics import TacticsClient
 from tft_helper.priority import yield_to_game
 from tft_helper.settings import Settings, data_dir
 from tft_helper.ui.controller import Controller
@@ -118,7 +119,7 @@ def run(argv: list[str] | None = None) -> int:
     store = DataStore(ranks=settings.get("ranks") or rank_filter.DEFAULT_RANKS)
     icons = IconCache.online(data_dir() / "icons")
     app.aboutToQuit.connect(icons.shutdown)
-    window = Overlay(store, icons=icons, settings=settings)
+    window = Overlay(store, icons=icons, settings=settings, tactics=TacticsClient)
     window.setWindowIcon(app_icon())
     controller = Controller(window, dev=dev_class(window) if dev_class else None)
     app.aboutToQuit.connect(controller.shutdown)

@@ -10,8 +10,10 @@ from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushBu
 from tft_helper import advisor
 from tft_helper.data.models import Board, Comp, CompDetail, ItemCarrier, UnitBuild
 from tft_helper.data.snapshot import Snapshot
+from tft_helper.data.tactics import StatComp
 from tft_helper.ui import render
 from tft_helper.ui.icons import IconCache
+from tft_helper.ui.reference import Notes
 from tft_helper.ui.theme import DIM, WARN, dim, p, pct, span
 from tft_helper.ui.widgets import CopyCodeButton, HexBoard, ItemStrip, ItemTile, UnitStrip, UnitTile
 
@@ -289,6 +291,7 @@ class CompView(QWidget):
     """compact=True（目标页）：不列平均名次等统计和羁绊，标题换成“要凑的英雄”“装备怎么合”，整套出装每人只列两套。"""
 
     PRIORITY_TOP = 8   # 一行放得下 8 个
+    PARTNERS_TOP = 8
 
     def __init__(self, icons: IconCache, *, compact: bool = False) -> None:
         super().__init__()
@@ -301,6 +304,7 @@ class CompView(QWidget):
         self.final_title = rich_label()
         self.final_strip = UnitStrip(icons)
         self.unlocks = rich_label()
+        self.smeech = rich_label()
         # 主 C 出装（MetaTFT 推荐的几套，阵容榜里就有）
         self.builds_title = rich_label()
         self.builds_title.setToolTip(render.BUILDS_TIP)
@@ -322,16 +326,24 @@ class CompView(QWidget):
         self.carriers_layout.setContentsMargins(0, 0, 0, 0)
         self.carriers_layout.setSpacing(4)
         self.carrier_blocks: list[CarrierBlock] = []
+        # 主 C 和谁合得来（ui/reference.py 取的）
+        self.partners_title = rich_label()
+        self.partners_title.setToolTip(render.PARTNERS_TIP)
+        self.partners_strip = UnitStrip(icons)
+        self.partners_traits = rich_label()
         self.levels_title = rich_label(render.section("每个等级的阵容和站位", render.LEVELS_HINT))
         self.level_boards = LevelBoards(icons)
         self.extra = rich_label()
-        for widget in (self.summary, self.final_title, self.final_strip, self.unlocks, self.builds_title, self.builds_box,
+        for widget in (self.summary, self.final_title, self.final_strip, self.unlocks, self.smeech, self.builds_title, self.builds_box,
                        self.priority_title, self.priority, self.detail_status, self.carriers_title, self.carriers_box,
-                       self.levels_title, self.level_boards, self.extra):
+                       self.partners_title, self.partners_strip, self.partners_traits, self.levels_title, self.level_boards, self.extra):
             v.addWidget(widget)
 
-    def show_comp(self, snap: Snapshot, comp: Comp, detail: CompDetail | None, error: str = "") -> None:
-        self.summary.setText(render.comp_summary_html(snap, comp, stats=not self.compact))
+    def show_comp(self, snap: Snapshot, comp: Comp, detail: CompDetail | None, error: str = "", *,
+                  stat: StatComp | None = None, notes: Notes | None = None) -> None:
+        """stat：tactics.tools 的同一个阵容；notes：主 C 的搭配、史密奇怎么解锁（没有就不显示）。"""
+        self.set_stat(snap, comp, stat)
+        self.set_notes(snap, comp, notes)
         self.final_title.setText(render.section("要凑的英雄" if self.compact else "最终阵容", render.FINAL_HINT))
         self.final_strip.set_units(snap, comp.units, stars=comp.three_stars, carries=comp.carries)
         unlocks = render.unlock_html(snap, comp.units)
@@ -347,6 +359,24 @@ class CompView(QWidget):
         self.builds_title.setVisible(bool(comp.builds))
         self.builds_box.setVisible(bool(comp.builds))
         self.set_detail(snap, comp, detail, error)
+
+    def set_stat(self, snap: Snapshot, comp: Comp, stat: StatComp | None) -> None:
+        self.summary.setText(render.comp_summary_html(snap, comp, stats=not self.compact, stat=stat))
+
+    def set_notes(self, snap: Snapshot, comp: Comp, notes: Notes | None) -> None:
+        smeech = render.smeech_html(snap, comp, notes.swaps) if notes else ""
+        self.smeech.setText(smeech)
+        self.smeech.setVisible(bool(smeech))
+        found = notes.partners if notes and not self.compact else None
+        good = [(u, x) for u, x in found.mates if x.beyond <= render.FITS][: self.PARTNERS_TOP] if found else []
+        traits = render.partner_traits_html(snap, found) if found else ""
+        if found:
+            self.partners_title.setText(render.section(f"和 {snap.name(found.unit)} 合得来", render.PARTNERS_HINT))
+        self.partners_strip.set_units(snap, [u for u, _ in good], notes={u: (f"{x.beyond:+.2f}", render.link_text(x)) for u, x in good})
+        self.partners_traits.setText(traits)
+        self.partners_title.setVisible(bool(good or traits))
+        self.partners_strip.setVisible(bool(good))
+        self.partners_traits.setVisible(bool(traits))
 
     def set_detail(self, snap: Snapshot, comp: Comp, detail: CompDetail | None, error: str = "") -> None:
         ok = detail is not None and not error

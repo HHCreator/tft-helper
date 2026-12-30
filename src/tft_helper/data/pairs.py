@@ -118,6 +118,26 @@ class Pairs:
         return self.final.item(unit, item)
 
 
+@dataclass(frozen=True)
+class Partners:
+    """一个英雄和谁、和哪档羁绊最合得来（beyond 小的在前），小窗的阵容详情用。"""
+
+    unit: str
+    mates: tuple[tuple[str, Link], ...]
+    traits: tuple[tuple[TraitAt, Link], ...]
+
+
+def partners(client: TacticsClient, snap: Snapshot, unit: str, least: float = 0.05) -> Partners:
+    """只列他在场时有 least 以上的局这样的：再少的多半是发育好了才凑得出来。"""
+    totals, around = tactics_totals(client, snap), around_tactics(client, snap, [unit])
+
+    def ranked(rows: Mapping[Any, Stat], alone: Mapping[Any, Stat]) -> tuple[tuple[Any, Link], ...]:
+        links = ((key, link(around, stat, alone.get(key), totals)) for key, stat in rows.items())
+        return tuple(sorted(((k, x) for k, x in links if x and x.share >= least), key=lambda r: r[1].beyond))
+
+    return Partners(unit, ranked(around.mates, totals.units), ranked(around.traits, totals.traits))
+
+
 def link(around: Around, both: Stat | None, other: Stat | None, totals: Totals) -> Link | None:
     """both 是一起出现的，other 是对方不加条件时的（没有就不算 beyond）。"""
     if both is None or both[0] < LEAST or not around.base[0]:

@@ -16,13 +16,16 @@ python3 tools/mtft.py comp 锤石 --detail             # 一个阵容：出装�
 python3 tools/mtft.py comps --rank 大师以上          # 换段位（默认 铂金+，和网页一样；只影响阵容统计和装备评级）
 python3 tools/mtft.py unit 烬 / item 无尽之刃 / items --kind 神器 / aug 闪若金鳞 / augs --tier S / craft 暴风大剑 拳套
 python3 tools/mtft.py check / check 锤石             # 和 tactics.tools、TFT Academy 互相核对阵容强弱；看一个阵容差在哪
+python3 tools/mtft.py pair 巴德 / pair 巴德 迅击鼓手3            # 棋子搭配：和谁、和哪档羁绊、带什么（神器、光明、纹章）最好
+python3 tools/mtft.py smeech / smeech 锤石                      # 史密奇路线：哪些阵容上他好，临时换谁凑够 9 个羁绊
 python3 tools/mtft.py route 无尽 --on 内瑟斯 莎弥拉 --round 3-5      # 选路：手里的英雄、装备、海克斯最指着哪三条路；--old 原来的算法，--cards 路线卡，见 docs/ROUTES.md
 python3 tools/mtft.py find 纹章 / raw comps_data --pick results.data.tft_set   # 其他任何数据
 ```
 
 完整说明（接口、字段、连不上时怎么办）：[docs/METATFT-KIT.md](docs/METATFT-KIT.md)。云端默认环境已允许访问
 api-hc.metatft.com、data.metatft.com、cdn.metatft.com（www.metatft.com 不行），和核对用的 tactics.tools、api.tft.tools、tftacademy.com。
-TFTable（tftable.cc）的条款不许未经许可用自动工具取数据，不要写抓它的工具；加别的网站前先看条款和 robots.txt。
+TFTable（tftable.cc）的条款不许未经许可用自动工具取数据，不要写抓它的工具；DataTFT（datatft.com）的接口要网站自己的签名，不要仿造。
+加别的网站前先看条款和 robots.txt。
 
 ## 录像识别：tools/vod.py
 

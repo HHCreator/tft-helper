@@ -9,7 +9,7 @@
 
 开发者功能（tft_helper.dev 和它认画面用的 tft_helper.vod）默认是关的，由 _internal/dev.txt 管（ui/app.py 的 load_dev），
 自检和发布流程都会检查打出来的包里它是关着的。多网站核对（tft_helper.kit.check / sites，见 docs/METATFT-KIT.md）
-只有命令行工具用，不打包。
+只有命令行工具用，不打包；tactics.tools 的取数（tft_helper.data.tactics）阵容页也用，要打包。
 """
 
 import importlib.util

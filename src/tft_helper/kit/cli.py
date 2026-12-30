@@ -526,6 +526,12 @@ def cmd_pair(kit: Kit, a: argparse.Namespace) -> int:
     return pair_cli.cmd_pair(kit, a)
 
 
+def cmd_smeech(kit: Kit, a: argparse.Namespace) -> int:
+    from tft_helper.kit import smeech_cli
+
+    return smeech_cli.cmd_smeech(kit, a)
+
+
 def cmd_route(kit: Kit, a: argparse.Namespace) -> int:
     from tft_helper.dev import routes_cli   # 开发者功能，用到时才加载
 
@@ -671,6 +677,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--min-share", type=float, default=2, metavar="百分比", help="只列这些棋盘里出现过这么多的（默认 2%%）")
     sp.add_argument("--fetch", action="store_true", help="改为下载整份搭配存在本机，给开发者功能的“实时”页用")
     sp.set_defaults(fn=cmd_pair)
+
+    sp = sub.add_parser("smeech", parents=[common], help="史密奇路线：哪些阵容上他好、临时换谁能凑够羁绊解锁他")
+    sp.add_argument("name", nargs="*", help="只看一个阵容的几种换法（名字、英雄名、id 或 #序号）；不写就列总表")
+    sp.add_argument("--have", nargs="*", metavar="英雄", help="手里还有谁，换上来不用花钱")
+    sp.add_argument("--emblem", nargs="*", metavar="羁绊", help="手里有哪些纹章，写羁绊名字")
+    sp.add_argument("--all", action="store_true", help="列出全部阵容，包括很少上他的")
+    sp.set_defaults(fn=cmd_smeech)
 
     sp = sub.add_parser("route", parents=[common], help="选路（开发者功能）：手里的英雄、装备、海克斯最指着哪几条路")
     sp.add_argument("items", nargs="*", help="手里的装备，散件和合好的都写，有两件就写两次；常用的俗称也认，如 羊刀")
