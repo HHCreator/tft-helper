@@ -368,6 +368,21 @@ def test_place_is_the_golden_row_when_the_title_is_covered(en, reader, screen, s
     assert HudReader(reader.names, reader.text, reader.hud, units=reader.units).result(Frame(paint(empty))) is None
 
 
+def test_a_golden_row_while_still_fighting_is_not_the_last_page(en, reader, screen):
+    """还在打的画面缩小了看，也会碰巧有一行是金的、有几格像谁：头像里有两格认不出的不算，还写着回合号的也不算。"""
+    paint = Painter(en, page=0.668, page_title=False, card=True)
+
+    def seen(names: str, stage: bool = False):
+        image = np.array(paint(replace(screen, away="result", place=8, final=tuple(unit(n) for n in names.split()))))
+        if stage:
+            x0, y0, x1, y1 = (round(v) for v in reader.hud.where(Frame(image), H.STAGE))
+            image[y0:y1, x0:x1] = Painter(en)(screen)[y0:y1, x0:x1]
+        return HudReader(reader.names, reader.text, reader.hud, units=reader.units).result(Frame(image))
+
+    assert seen("Thresh Jhin 谁 Mel Galio")["place"] == 8 and seen("Thresh Jhin 谁 Mel 谁 Galio") is None
+    assert seen("Thresh Jhin Mel Galio")["place"] == 8 and seen("Thresh Jhin Mel Galio", stage=True) is None
+
+
 def test_a_page_without_faces_is_not_searched_again_and_again(en, reader, screen, monkeypatch):
     """左上角写着第几名，下面却没有认得出的头像（还在淡入、切到了别的页）：试遍各种大小很慢，一次比一次隔得久。"""
     fresh = HudReader(reader.names, reader.text, reader.hud, units=reader.units)
