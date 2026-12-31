@@ -6,11 +6,13 @@ import math
 from collections import Counter
 from dataclasses import replace
 from itertools import combinations
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from test_tft_lineup import Table, route, snap  # noqa: F401
+from tft_helper.dev import wording
 from tft_helper.dev.boards import CROWD, Sheet
 
 
@@ -102,3 +104,17 @@ def test_what_to_keep_on_the_bench(table):
     assert {"锤石", "德莱文"} <= {*found.keep, *found.units} and "奥拉夫" in found.spare
     assert "艾克" in {*found.keep, *found.units}                                                           # 有两张，那条路也有两成机会
     assert table.lineup.look(now, [], None, ()).keep == ()
+
+
+def test_how_it_is_worded(table, snap):  # noqa: F811
+    """一行写手里最能打的一套开着什么，一行写先换谁，一行写最该找哪几张，一行写备战席上留谁。"""
+    board, planner = "芸阿娜 吉格斯 塔里克 凯南", SimpleNamespace(snap=snap, name=lambda i: snap.traits[i].name if i in snap.traits else i)
+    rows = lambda stand: {t.kind: t for t in wording.field(planner, SimpleNamespace(stand=stand))}  # noqa: E731
+    stand = table.look(board, "巴德 奥拉夫", best="芸阿娜 吉格斯", two="芸阿娜", pair="塔里克", level=4, at=(2, 5))
+    said = rows(stand)
+    assert list(said) == ["现组", "场上", "最该找", "备战席"] and said["现组"].units == stand.units and "巴德" in stand.units
+    assert said["现组"].text.startswith("手里最能打的一套，开着 ") and "迅击鼓手 2" in said["现组"].text and "独奏" not in said["现组"].text
+    assert said["场上"].text.startswith("巴德 换下 吉格斯") and said["最该找"].text.startswith("塔里克（再来 1 张就 2 星）")
+    assert said["备战席"].text == "奥拉夫 用不上，缺钱可以卖"
+    done = rows(table.look("芸阿娜 韦鲁斯 塔里克 奥拉夫", best="芸阿娜", two="芸阿娜 韦鲁斯 塔里克 奥拉夫", at=(2, 5)))
+    assert done["现组"].text == "场上这套已经是手里最能打的，还开着 迅击鼓手 2、主宰 2" and done["现组"].units == () and "场上" not in done and "备战席" not in done

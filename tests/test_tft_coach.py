@@ -557,13 +557,6 @@ def test_when_to_craft(planner):  # noqa: F811
     assert said(T.crafting, replace(worn, now=replace(worn.now, bench=tuple(bench("BFSword"))))) == []      # 拳套带在英雄身上了
 
 
-def test_cards_that_fit_several_routes_are_kept(planner):  # noqa: F811
-    s = scene(planner, "2-5", on="Olaf Nasus", routes=[DRAVEN, ASHE])
-    both = {u for u in units("Olaf Nasus") if all(u in planner.snap.comp(i).units for i in (DRAVEN, ASHE))}
-    assert bool(said(T.holding, s)) == bool(both)
-    assert said(T.holding, scene(planner, "2-5", on="Olaf", routes=[DRAVEN])) == []
-
-
 def test_weighing_only_after_creeps(planner):  # noqa: F811
     s = scene(planner, "3-1", on="Draven Braum Nasus", parts="BFSword SparringGloves", routes=[DRAVEN, THRESH], sealed=units("Thresh"))
     first, second = T.weighing(s)

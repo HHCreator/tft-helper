@@ -66,7 +66,7 @@ MOST = 5                      # 一次最多说几句
 class Tip:
     """一句提醒。"""
 
-    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 缺 / 给谁带 / 同行 / 先拿着
+    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 缺 / 给谁带 / 同行
     text: str
     units: tuple[str, ...] = ()          # 说的是哪几个英雄、装备：画图标用，也看得出是不是同一件事
     items: tuple[str, ...] = ()
@@ -344,15 +344,6 @@ def wearing(s: Scene) -> Iterator[Tip]:
         yield Tip("给谁带", text, units=(unit,) if unit else (), items=(item,))
 
 
-def holding(s: Scene) -> Iterator[Tip]:
-    """还没定下来：手里哪些牌好几条路都用得上，先别卖。"""
-    if len(s.routes) < 2 or s.at >= OPEN[s.routes[0].level][0]:
-        return
-    many = [u for u in sorted(held(s.hand), key=lambda u: (-len(s.using(u)), -s.planner.snap.unit_cost(u), u)) if len(s.using(u)) >= 2]
-    if many:
-        yield Tip("先拿着", f"{s.names(many)}：两条路以上用得上，先别卖", units=tuple(many))
-
-
 def scouting(s: Scene) -> Iterator[Tip]:
     """快定阵了，最近没怎么看过别人的：看一圈首选的主 C、主坦有没有人在用。"""
     if not s.routes or s.rivals.fresh >= ENOUGH:
@@ -375,7 +366,7 @@ def contested_units(planner: Planner, route: Route) -> tuple[str, ...]:
     return tuple(k.unit for k in keys if k.weight > 1 or k.unit == tank)
 
 
-RULES = (buying, swapping, unlocking, widening, wishes, crafting, lacking, wearing, scouting, holding)      # 急的在前
+RULES = (buying, swapping, unlocking, widening, wishes, crafting, lacking, wearing, scouting)      # 急的在前
 
 
 def tips(scene: Scene) -> tuple[Tip, ...]:

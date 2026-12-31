@@ -6,7 +6,8 @@
 - 现在的局面：第几回合、几级、多少金币、血量、连赢（连输）几回合。小窗盖住了哪样，也写在这里；
 - 正在几选一时，每张海克斯（锻造器里的每件装备）好在哪、选哪张；
 - 首选哪条路、为什么：换过的写哪回合换的；看过别人的棋盘以后，写它的主 C、主坦有几家在用；
-- 这回合升不升级、搜不搜牌、留几块钱；场上换谁能多开羁绊，来了后期的牌要不要上；
+- 这回合升不升级、搜不搜牌、留几块钱；
+- 不套哪个阵容，手里的牌现在怎么组最能打（要换上的点个绿点），先换谁、好在哪；再来哪张最好，备战席上留谁；
 - 现在该留意的别的事，急的在前；
 - 打完野怪到几-1 时，几条路并排比：能合的核心装备、场上留得下几个、主 C 凑得齐的机会、最晚哪回合转；
 - 三条路，和“选路”页的一样：三条一直都列着，首选只是现在最合的一条。
@@ -43,7 +44,7 @@ from tft_helper.vod.store import READINGS
 
 SETTING = "live_advice"
 RETRY_MS = 30_000                        # 阵容详情没下载下来，隔这么久再试一次
-KIND_COLORS = {"买": GOOD, "换下": LINK, "解锁": "#dc96ff", "选秀": STAR, "合装备": "#62b0f5", "缺": WARN, "给谁带": "#62b0f5", "攒钱": GOOD, "搜牌": WARN, "先拿着": DIM,
+KIND_COLORS = {"买": GOOD, "换下": LINK, "解锁": "#dc96ff", "选秀": STAR, "合装备": "#62b0f5", "缺": WARN, "给谁带": "#62b0f5", "攒钱": GOOD, "搜牌": WARN, wording.TEAM: GOOD, "最该找": STAR, "备战席": DIM,
                "升级": "#4da3ff", "场上": LINK, "交装备": "#62b0f5", "同行": "#ff9f43"}
 MOST_PICTURES = 3                        # 一句提醒前面最多画几个图标
 WAITING = "进了对局会自己开始看：前三条路从 2-1 起列，要开着游戏的“窗口化”。"
@@ -139,6 +140,22 @@ class TipRow(QWidget):
         row.addWidget(self.label, 1)
 
 
+class TeamRow(QWidget):
+    """手里最能打的一套：一行头像，现在不在场上的点个绿点。"""
+
+    def __init__(self, icons: IconCache, planner: Planner, tip: Tip, board: Sequence[str]) -> None:
+        super().__init__()
+        self.tip = tip
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(3)
+        self.label = rich_label(f"{span(tip.kind, KIND_COLORS[tip.kind], bold=True)}　{e(tip.text)}")
+        column.addWidget(self.label)
+        icons.prefetch(tip.units)
+        self.team = PortraitRow(icons, planner.snap, tip.units, size=26, marked=set(tip.units) - set(board))
+        column.addWidget(self.team)
+
+
 class LivePage(QWidget):
     open_comp = Signal(str)
 
@@ -146,7 +163,7 @@ class LivePage(QWidget):
         super().__init__()
         self.icons = icons
         self.live = LiveView()
-        self.plans: list[TipRow] = []            # 升级、搜牌、场上换谁
+        self.plans: list[TipRow | TeamRow] = []  # 升级、搜牌，手里的牌怎么组、场上换谁
         self.tips: list[TipRow] = []
         self.cards: list[RouteCard] = []
         self._shown: dict[str, Any] = {}         # 每一块现在显示的是照什么画的：没变的不重画，不然滚动、悬停都会断
@@ -210,7 +227,9 @@ class LivePage(QWidget):
         crowd = wording.crowd(planner, view) if planner else ""
         _put(self.crowd, f"{span('同行', KIND_COLORS['同行'], bold=True)}　{e(crowd)}" if crowd else "")
         plans = wording.plans(planner, view) if planner else ()
-        self._fill("plans", (plans, planner), self.plan_list, self.plans, lambda: [TipRow(self.icons, planner, tip) for tip in plans])
+        board = view.now.board if view.now else ()
+        self._fill("plans", (plans, planner, board), self.plan_list, self.plans,
+                   lambda: [TeamRow(self.icons, planner, tip, board) if tip.kind == wording.TEAM and tip.units else TipRow(self.icons, planner, tip) for tip in plans])
         self._fill("tips", (view.tips, planner), self.tip_list, self.tips, lambda: [TipRow(self.icons, planner, tip) for tip in view.tips])
         if self._changed("weighing", (view.weighing, planner)):
             titles = Scene(planner, view.now, view.routes).titles if view.weighing else {}

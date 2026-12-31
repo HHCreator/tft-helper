@@ -93,6 +93,20 @@ def test_what_to_do_this_round(qapp, planner, game):  # noqa: F811
     assert "海克斯要给经验" in page.cards[0].augments.text() and page.choice.isHidden() and page.crowd.isHidden()
 
 
+def test_the_best_board_from_the_hand(qapp, planner, game, zh, table):  # noqa: F811
+    """不套哪个阵容：手里最能打的一套画成一行头像，现在不在场上的点个绿点；换好了就不画了。"""
+    log = Log(zh, table)(0, bar=True, stage="3-5", level=4, health=[80, 3]).board(3, "Nasus Olaf Taric Ashe")
+    log.shop(4, "Jhin Mel Galio KSante Sett", 60).shop(5, "- Mel Galio KSante Sett", 56).shop(6, "- - Galio KSante Sett", 52)
+    page = LivePage(IconCache())
+    page.set_view(at(planner, log, 20))
+    row, stand = next(row for row in page.plans if row.tip.kind == "现组"), page.live.view.stand
+    assert stand.swap and row.team.units == stand.units and row.team.marked == set(stand.units) - set(page.live.view.now.board) != set()
+    assert "手里最能打的一套" in page.text() and row.grab().toImage().width() > 0
+    log.board(30, " ".join(u.split("_")[1][:-2] for u in stand.units))
+    page.set_view(at(planner, log, 40))
+    assert "场上这套已经是手里最能打的" in page.text() and not any(hasattr(row, "team") for row in page.plans)
+
+
 def test_which_augment_to_take(qapp, planner, game):  # noqa: F811
     """正在三选一：每张一行，说合哪条路；选哪张打星。选完就收起来。"""
     log = Log(game.snap, game.table)

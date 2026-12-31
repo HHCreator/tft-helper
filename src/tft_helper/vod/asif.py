@@ -6,7 +6,7 @@
 
 - 每个定阵点，他最后走的那条在不在前三条里、是不是首选；后面括号里是看完整局再回头算的，两个数差多少就是“只看到现在”亏了多少；
 - 首选一局换几次、在哪个阶段换、换的时候发生了什么、有几次是换回刚换掉的，前三条一局换几次：喊来喊去的话没法用；
-- 升不升级、搜不搜牌、场上换谁、临时主 C 主坦是谁，一局改口几次，其中几次又改回刚说过的、几次是几秒里就改回去的；
+- 升不升级、搜不搜牌、手里的牌怎么组、场上换谁、最该找谁、临时主 C 主坦是谁，一局改口几次，其中几次又改回刚说过的、几次是几秒里就改回去的；
 - 说出来的话他照着做的有几成，和不说的时候、随便挑的时候比；
 - 明显的错：叫人合装备栏里合不出的装备，已经解锁了还说没解锁，没打完就当打完了；
 - 算一次要多久。
@@ -197,7 +197,8 @@ class _Paper:
         spend, stand = view.spend, view.stand
         crafts = tuple(sorted(i for tip in view.tips if tip.kind == "合装备" for i in tip.items))
         for kind, now in (("升级", spend and spend.up), ("搜牌", spend and spend.rolling), ("场上换谁", stand and stand.swap and (stand.swap.into, stand.swap.out)),
-                          ("临时主 C 主坦", stand and (stand.carry, stand.tank)), ("能合什么", crafts)):
+                          ("临时主 C 主坦", stand and (stand.carry, stand.tank)), ("能合什么", crafts), ("现组", stand and frozenset(stand.units)),
+                          ("最该找", stand and frozenset(x.unit for x in stand.finds)), ("备战席", stand and (frozenset(stand.keep), frozenset(stand.spare)))):
             told = self._words.setdefault(kind, [(t, now)])
             if told[-1][1] != now:
                 self.out.turns[kind] += 1
