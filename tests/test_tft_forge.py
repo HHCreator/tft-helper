@@ -225,10 +225,13 @@ def test_the_route_that_cannot_use_them_drops_out(forged):
 
 def test_chances_look_past_the_three_listed(forged):
     """每条还走得了的路都有机会，加起来是 1；二阶段就被指着的那条最大。"""
-    advice = F.follow(forged, Hand(built=Counter([EDGE]), now=(2, 5)))
+    hand = Hand(on=frozenset(units("Qiyana")), now=(2, 5))
+    advice = F.follow(forged, hand)
     found = F.chances(advice.ranked)
     assert sum(p for _, p in found) == pytest.approx(1) and [p for _, p in found] == sorted((p for _, p in found), reverse=True)
     assert len(found) == 4 > len(advice.routes) and F.chances(()) == ()
+    built = F.chances(F.follow(forged, replace(hand, built=Counter([EDGE]))).ranked)
+    assert found[0][0].id == QIYANA == built[-1][0].id and built[-1][1] < .1                             # 合了物理的，法系那条就悬了
     flat = dict((c.id, p) for c, p in F.chances(advice.ranked, 100.0))
     assert max(flat.values()) - min(flat.values()) < .1                                                   # 分得越开，越当谁都有可能
     trait = next(t for t in forged.snap.comp(ASHE).name_ids if t in forged.snap.traits)

@@ -39,6 +39,8 @@ ODDS = {                                         # 等级 → 商店每一格出
     8: {1: .15, 2: .20, 3: .32, 4: .30, 5: .03},
     9: {1: .10, 2: .17, 3: .25, 4: .33, 5: .15},
 }
+SHOP = {2: {1: 1.0}, 3: {1: .75, 2: .25}, 4: {1: .55, 2: .30, 3: .15}, 5: {1: .45, 2: .33, 3: .20, 4: .02}, **ODDS,      # 每一级都写全的
+        10: {1: .05, 2: .10, 3: .20, 4: .40, 5: .25}, 11: {1: .01, 2: .02, 3: .12, 4: .50, 5: .35}}
 COPIES = {1: 1, 2: 3, 3: 9}                      # 几星要几张；四星按三星算
 
 Round = tuple[int, int]
@@ -90,7 +92,7 @@ def round_text(value: Round) -> str:
 def slot_chance(level: int, cost: int, left: float, others: int = 0) -> float:
     """在 level 级，商店的一格正好出某张 cost 费的牌的概率；left 是牌池里它还剩几张，others 是同费的别的牌有几种（0 = 没写，按平时）。"""
     left, others = max(0.0, left), others or KINDS[cost] - 1 + OPENED
-    return ODDS[level][cost] * left / (others * POOL[cost] * (1 - OTHERS_GONE) + left)
+    return SHOP[level].get(cost, 0.0) * left / (others * POOL[cost] * (1 - OTHERS_GONE) + left)
 
 
 @lru_cache(maxsize=None)

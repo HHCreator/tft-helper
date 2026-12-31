@@ -158,12 +158,13 @@ class Coach:
         self._listed = tuple(r.comp for r in routes)
         if not talk:
             return View(seen.now, routes, self._why, self._since, late=seen.late, rivals=seen.rivals)
-        scene = Scene(self.planner, seen.now, routes, seen.rivals, chances=chances(advice.ranked))
+        likely = chances(advice.ranked)
+        scene = Scene(self.planner, seen.now, routes, seen.rivals, chances=likely)
         of = hand.now, pick.comp.id if pick else ""
-        money = spend(scene, self.lineup.more(seen.now, routes), self._spent[1] if self._spent and self._spent[0] == of else None)
+        money = spend(scene, self.lineup.more(seen.now, routes, likely), self._spent[1] if self._spent and self._spent[0] == of else None)
         if money and seen.now.t - seen.now.since >= PAID:
             self._spent = of, money
-        stand = self.lineup.look(seen.now, routes, money.xp if money and money.up else None)             # 该升级的，照升完以后的位置摆
+        stand = self.lineup.look(seen.now, routes, money.xp if money and money.up else None, likely)      # 该升级的，照升完以后的位置摆
         nine = self.smeech.look(seen.now, routes, stand)
         if stand and nine and nine.ready:                                                                # 正等着解锁史密奇：先别换人
             stand = replace(stand, units=seen.now.board, swap=None, no="", heirs=())

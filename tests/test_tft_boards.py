@@ -1,0 +1,104 @@
+"""手里的牌所有摆法一起算分（dev/boards.py）；照它说的最该找哪张、留哪几张（dev/lineup.py）。英雄和羁绊用 test_tft_lineup 里编的。"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from dataclasses import replace
+from itertools import combinations
+
+import numpy as np
+import pytest
+
+from test_tft_lineup import Table, route, snap  # noqa: F401
+from tft_helper.dev.boards import CROWD, Sheet
+
+
+def drawn(rng: np.random.Generator, people: int = 9, traits: int = 5, bond: float = 0.7) -> Sheet:
+    """随便编的一张表。"""
+    pairs = rng.normal(size=(people, people))
+    pairs = np.triu(pairs, 1) + np.triu(pairs, 1).T
+    front = rng.random(people) < .5
+    return Sheet(tuple(f"人{k}" for k in range(people)), rng.normal(size=people), (rng.random((people, traits)) < .4) * rng.integers(1, 4, (people, traits)).astype(float),
+                 rng.integers(0, 2, traits).astype(float), rng.normal(size=(traits, CROWD + 1)).cumsum(1), pairs, bond, np.stack([front, ~front], 1).astype(float), (.3, .3), .5)
+
+
+def plainly(sheet: Sheet, board: tuple[str, ...]) -> float:
+    """照说明一样样加起来，不用矩阵。"""
+    at = [sheet.units.index(u) for u in board]
+    total = sum(sheet.own[k] for k in at)
+    for t in range(len(sheet.start)):
+        total += sheet.value[t, min(CROWD, int(sheet.start[t] + sum(sheet.joins[k, t] for k in at)))]
+    total += sheet.bond * sum(sheet.pairs[a, b] for a in at for b in at if a != b) / max(1, len(at) - 1)
+    for side, least in enumerate(sheet.least):
+        total -= sheet.short * max(0, math.ceil(least * len(at) - 1e-9) - sum(sheet.sides[k, side] for k in at))
+    return total
+
+
+@pytest.mark.parametrize("bond", (0.0, 0.7))
+def test_all_boards_at_once_score_the_same_as_one_by_one(bond):
+    sheet = drawn(np.random.default_rng(3), bond=bond)
+    for size in (1, 4, 9):
+        boards = [tuple(b) for b in combinations(sheet.units, size)]
+        assert sheet.score(sheet.rows(*boards)) == pytest.approx([plainly(sheet, b) for b in boards])
+        assert [sheet.names(row) for row in sheet.every(size)] == boards
+
+
+def test_adding_each_one_scores_the_same_as_the_whole_board():
+    sheet = drawn(np.random.default_rng(5))
+    boards = sheet.every(4, must=("人2",), never=("人7",))
+    assert len(boards) == math.comb(7, 3) and boards[:, 2].all() and not boards[:, 7].any()
+    found = sheet.joined(boards, sheet.units)
+    for row, scores in zip(boards, found):
+        on = sheet.names(row)
+        assert scores == pytest.approx([-math.inf if u in on else plainly(sheet, (*on, u)) for u in sheet.units])
+
+
+def test_a_board_that_cannot_be_filled_is_empty():
+    sheet = drawn(np.random.default_rng(7), people=3)
+    assert sheet.every(4).shape == (0, 3) and sheet.every(1, must=("人0", "人1")).shape == (0, 3)
+    assert sheet.every(2, must=("人0", "人1")).tolist() == [[1, 1, 0]]
+
+
+# ---- 最该找哪张、留哪几张 --------------------------------------------------------
+
+
+@pytest.fixture
+def table(snap):  # noqa: F811
+    snap.unit_stats.update(dict.fromkeys(snap.units))
+    found = Table(snap)
+    vars(found.planner).update(usual=Counter(), others=lambda unit: 12)
+    plain = found.now
+    found.now = lambda *args, opened="", **more: (now := plain(*args, **more), setattr(now, "unlocked", frozenset(opened.split())))[0]
+    return found
+
+
+def test_the_card_to_look_for_makes_this_board_stronger(table):
+    """临时主 C 差一张就两星，最该找他；还有空位时，能给他多开羁绊的也写。"""
+    found = table.look("芸阿娜 吉格斯 塔里克 凯南", pair="芸阿娜", best="芸阿娜", at=(2, 5), level=5)
+    first = found.finds[0]
+    assert (first.unit, first.star, first.why) == ("芸阿娜", 2, "再来 1 张就 2 星") and set(first.team) == set("芸阿娜 吉格斯 塔里克 凯南".split())
+    more = next(f for f in found.finds if f.unit == "韦鲁斯")
+    assert more.star == 1 and "给芸阿娜多开 迅击鼓手 3" in more.why and "韦鲁斯" in more.team and more.gain < first.gain
+    assert found.tiers == (("T_0", 1), ("T_5", 1)) or dict(found.tiers) == {"T_0": 1, "T_5": 1}
+
+
+def test_cards_the_shop_cannot_give_are_not_looked_for(table, snap):  # noqa: F811
+    """这一级见不到的、还没解锁的不写。"""
+    board = "芸阿娜 吉格斯 塔里克 凯南"
+    finds = lambda **more: {f.unit for f in table.look(board, best="芸阿娜", **more).finds}  # noqa: E731
+    assert "巴德" not in finds(level=3) and "巴德" in finds(level=5)                                       # 三费的，3 级见不到
+    snap.units["巴德"] = replace(snap.units["巴德"], unlock="激活【独奏】。")
+    assert "巴德" not in finds(level=5) and "巴德" in finds(level=5, opened="巴德")
+
+
+def test_what_to_keep_on_the_bench(table):
+    """最后用得上的留着；差一张就升星、又有点机会用上的也留；别的写用不上。"""
+    comps = (route("卡莎", "德莱文", "锤石", "布隆").comp, route("巴德", "艾克", "锤石").comp)
+    now = table.now("芸阿娜 吉格斯 塔里克 凯南", "锤石 德莱文 奥拉夫 艾克", best="芸阿娜", two="芸阿娜 吉格斯 塔里克 凯南", pair="艾克", at=(2, 5), level=4)
+    found = table.lineup.look(now, [route("卡莎", "德莱文", "锤石", "布隆")], None, ((comps[0], .8), (comps[1], .2)))
+    bench = {*found.keep, *found.spare}
+    assert bench <= {"锤石", "德莱文", "奥拉夫", "艾克"} and not bench & set(found.units)
+    assert {"锤石", "德莱文"} <= {*found.keep, *found.units} and "奥拉夫" in found.spare
+    assert "艾克" in {*found.keep, *found.units}                                                           # 有两张，那条路也有两成机会
+    assert table.lineup.look(now, [], None, ()).keep == ()
