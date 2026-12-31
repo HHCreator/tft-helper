@@ -207,17 +207,17 @@ class Guests:
         for guest in (SMEECH, SONA):
             if guest not in self.snap.units or guest in mine:
                 continue
-            name, need = s.name(guest), self._need(s) if guest == SONA else ""
+            name, he, need = s.name(guest), "她" if guest == SONA else "他", self._need(s) if guest == SONA else ""
             if found := added(self.planner, pick, guest):
-                yield Tip("后期", f"首选外挂 {name}：{self._worth(s, found)}{need}", found.team)
+                yield Tip("后期", f"首选外挂 {name}：{self._worth(s, found, he)}{need}", found.team)
             elif near := self._near(s, guest, mine):
                 comp, found, have = near
-                yield Tip("后期", f"首选用不上 {name}。转 {comp.name} 的话，最后 {found.rate:.0%} 带着他，要的人手里有 {have} 个{need}", found.team or comp.units)
+                yield Tip("后期", f"首选用不上 {name}。转 {comp.name} 的话，最后 {found.rate:.0%} 带着{he}，要的人手里有 {have} 个{need}", found.team or comp.units)
 
-    def _worth(self, s: Scene, found: Added) -> str:
+    def _worth(self, s: Scene, found: Added, he: str) -> str:
         """带着他好多少，替下谁。"""
         said = [f"{found.level} 级替下 {s.names(found.out)}" if 0 < len(found.out) <= SEEK else f"{found.level} 级这样摆"]
-        said.append(f"平均 {found.place:.1f} 名，不带的 {found.without:.1f} 名" if found.gain > 0 else f"最后 {found.rate:.0%} 的人带着他")
+        said.append(f"平均 {found.place:.1f} 名，不带的 {found.without:.1f} 名" if found.gain > 0 else f"最后 {found.rate:.0%} 的人带着{he}")
         return "，".join(said)
 
     def _need(self, s: Scene) -> str:

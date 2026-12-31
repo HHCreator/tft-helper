@@ -281,6 +281,8 @@ def test_what_sona_needs(planner, says):
         assert row.text == ("首选外挂 娑娜：10 级替下 芮尔，平均 2.0 名，不带的 2.5 名。她要 10 级，【合奏】弈子在玩家对战期间【灵光一闪】20次："
                             "已经开着合奏打过 5 个玩家")
         assert says("4-2", "Nasus", sealed=[SONA])["后期"].text.endswith("：得先开合奏") and "她要" not in says("4-2", "Nasus", level=10)["后期"].text
+        planner.stats[THRESH] = replace(stats, capped={10: (Capped((*ten, SONA), 200, 2.0),)}, rates={**stats.rates, SMEECH: 0.0, SONA: 0.3})
+        assert says("4-2", "Nasus", level=10)["后期"].text == "首选外挂 娑娜：10 级这样摆，最后 30% 的人带着她"
     finally:
         planner.stats[THRESH] = stats
 
