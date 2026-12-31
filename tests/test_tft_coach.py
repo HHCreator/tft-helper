@@ -516,10 +516,30 @@ def test_a_card_that_makes_the_board_stronger_is_called_out(planner):  # noqa: F
     assert shop("Senna", opens, up=True) == ["赛娜（3 费）：升完就能上，给吉格斯多开 迅击鼓手 3"]
     assert shop("Senna", opens, gold=2) == shop("Senna") == shop("Olaf", opens) == []
     assert shop("Sett", pair, Sett=2) == ["瑟提（1 费）：买了就 2 星，现在就能上"]
+    s = scene(planner, "3-2", on="Ziggs Nasus Sett", copies={"Sett": 2}, shop="Sett", gold=34, routes=[THRESH])                       # 正要换下他：说清楚升了星就不用换
+    assert said(T.buying, replace(s, stand=Stand(unit("Ziggs"), unit("Nasus"), units("Ziggs Nasus Olaf"), better=(pair,)))) == ["瑟提（1 费）：买了就 2 星，就不用换下他"]
     # 几条路都用不上的新人：只说最强的一张，三阶段要强得多，买了少拿利息的不说
     assert shop("Olaf Senna", opens, fills) == ["赛娜（3 费）：现在就能上，给吉格斯多开 迅击鼓手 3"] == shop("Senna", opens, gold=53)
     assert shop("Olaf Senna", opens, fills, at="2-5", gold=32) == ["奥拉夫（1 费）：现在就能上"] and shop("Senna", opens, gold=32) == []
     assert shop("Olaf", fills) == shop("Olaf", fills, at="4-1") == [] and shop("Olaf", fills, at="2-5") == ["奥拉夫（1 费）：现在就能上"]
+
+
+def test_nobody_another_tip_asks_for_is_called_useless(planner, details):  # noqa: F811
+    """备战席上的：再来一张会喊买的、凑得上解锁条件的，不说用不上。四阶段起别的路用得上的不喊买了，也就不用留。"""
+    def kept(stage: str, *, using=planner, **more) -> tuple[str, ...]:
+        s = scene(using, stage, on="Nasus KSante", copies=dict.fromkeys(("Jhin", "Olaf", "Mel"), 1), **more)
+        return tuple(sorted(T.keeping(replace(s, stand=Stand(unit("Nasus"), unit("KSante"), units("Nasus KSante"), spare=units("Jhin Olaf Mel"))))))
+
+    assert kept("3-5", routes=[THRESH]) == kept("4-2", routes=[THRESH, DRAVEN]) == kept("3-5", routes=[DRAVEN, THRESH]) == units("Jhin Mel")
+    assert kept("4-2", routes=[DRAVEN, THRESH]) == ()
+    qiyana = lambda stage: T.keeping(replace(s := scene(planner, stage, on="Nasus", copies={"Qiyana": 1}, routes=[THRESH, QIYANA]), stand=Stand("", "", (), spare=units("Qiyana"))))  # noqa: E731
+    assert qiyana("2-3") == {unit("Qiyana")} and qiyana("4-2") == frozenset()                                # 别的路的关键牌，没定下来以前先拿着
+    info = replace(planner.snap.units[unit("Thresh")], unlock="1个【奥拉夫】弈子。")
+    mine = Planner(replace(planner.snap, units={**planner.snap.units, info.id: info}), details)
+    assert kept("3-6", using=mine, routes=[THRESH], sealed=[info.id]) == units("Jhin Mel Olaf")
+    stand = Stand("", "", (), keep=units("Sett"), spare=units("Jhin Olaf"), heirs=((unit("Nasus"), unit("KSante")),))
+    held = stand.hold(units("Olaf Mel"))
+    assert held.keep == units("Sett Olaf") and held.spare == units("Jhin") and stand.hold(()) is stand and stand.sold == {unit("Nasus")}
 
 
 def test_the_wish_list_comes_right_before_and_during_the_carousel(planner):  # noqa: F811
@@ -529,6 +549,8 @@ def test_the_wish_list_comes_right_before_and_during_the_carousel(planner):  # n
     assert said(T.wishes, s("3-4", bar=False)) == [parts, heroes]
     assert said(T.wishes, s("3-4", bar=True)) == said(T.wishes, s("3-2")) == said(T.wishes, s("1-3")) == []     # 选完回到自己棋盘了
     assert "锤石" in heroes and "锤石" not in said(T.wishes, s("3-3", sealed=units("Thresh")))[-1]              # 没解锁的选秀里不想
+    others = lambda stage: set(T.wanted_heroes(s(stage))) - set(planner.snap.comp(THRESH).units)  # noqa: E731
+    assert others("3-3") and not others("4-3")                                                              # 多半定下来以后只想首选的
 
 
 def test_an_empty_bench_still_has_wishes(planner):  # noqa: F811
@@ -563,6 +585,8 @@ def test_who_can_leave_after_an_unlock(planner, details):  # noqa: F811
     opened = scene(mine, "3-6", on="Olaf Nasus KSante", opened=[info.id], routes=[THRESH])
     assert said(T.swapping, opened) == ["锤石解锁了，场上的 奥拉夫 首选用不上，可以换下来"]
     assert said(T.swapping, scene(mine, "3-6", on="Olaf Nasus", routes=[THRESH])) == []
+    stand = lambda on: replace(opened, stand=Stand(unit("Nasus"), unit("KSante"), units(on)))  # noqa: E731
+    assert said(T.swapping, stand("Olaf Nasus KSante")) == [] and len(said(T.swapping, stand("Jhin Nasus KSante"))) == 1      # “现组”里还有他：先不说
 
 
 def test_when_to_craft(planner):  # noqa: F811

@@ -160,6 +160,10 @@ def test_a_missing_effect_is_brought_up(forged):
     assert said(T.lacking, s("4-1", "RecurveBow", built=[SUNFIRE])) == ["还没有破甲：再来 拳套 就能合 最后的轻语"]
     assert said(T.lacking, s("4-1", built=[SUNFIRE, SHROUD])) == []
     assert said(T.lacking, s("3-7", "RecurveBow", built=[WHISPER])) == []
+    parts = "BFSword SparringGloves"
+    assert said(T.crafting, s("3-2", parts)) == ["能合 无尽之刃（首选要，给 德莱文 带）"]
+    assert said(T.lacking, s("3-2", parts)) == ["还没有破甲：再来 反曲之弓 就能合 最后的轻语（和 无尽之刃 抢 拳套）"]          # 只有一个拳套
+    assert said(T.lacking, s("3-2", parts + " SparringGloves")) == ["还没有破甲：再来 反曲之弓 就能合 最后的轻语"]
     (one,) = T.lacking(s("4-1", "RecurveBow", built=[WHISPER]))
     assert (one.kind, one.items) == ("缺", (REDBUFF,))
 

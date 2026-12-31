@@ -131,6 +131,16 @@ def test_an_empty_place_is_filled_first(table):
     assert table.said("芸阿娜 吉格斯 塔里克 凯南", "奥拉夫", level=5, best="芸阿娜") == "还有空位，上 奥拉夫：多开 主宰 2"
 
 
+def test_nobody_is_left_out_while_there_is_a_place(table):
+    """有空位、手里又有人，再弱也上：前排不够的时候，只有后排可上也比空着强。刚才说的那一套升了一级，多出来的位置接着补。"""
+    board = "芸阿娜 韦鲁斯 佐伊 塔里克 凯南"                                                                # 6 个位置要 3 个前排，场上只有 2 个
+    said = lambda bench, level, then=False: table.look(board, bench, level=level, best="芸阿娜", two=board, then=then)  # noqa: E731
+    assert swap_text(said("卢锡安", 6).swap, table.name) == "还有空位，上 卢锡安：先补一个人" and said("卢锡安", 5).swap is None
+    assert said("卢锡安 奇亚娜", 6).swap.into == ("奇亚娜",)                                                 # 有前排可上的先上前排
+    first = said("布隆 卢锡安", 6)
+    assert first.swap.into == ("布隆",) and set(said("布隆 卢锡安", 7, then=True).units) == {*first.units, "卢锡安"}
+
+
 def test_there_is_always_a_reason(table):
     """什么羁绊都没多开的，也说得出为什么：补个人、已经 2 星、前排不够。"""
     assert table.said("芸阿娜 塔里克 凯南 奇亚娜", "德莱文", level=5, best="芸阿娜") == "还有空位，上 德莱文：先补一个人"

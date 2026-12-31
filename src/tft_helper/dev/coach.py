@@ -31,7 +31,7 @@ from tft_helper.dev.picks import Choice, Picks
 from tft_helper.dev.rivals import Rivals, Scouting
 from tft_helper.dev.routes import Advice, Hand, Planner, Round, Route, round_text
 from tft_helper.dev.smeech import Smeech
-from tft_helper.dev.tips import DEAR, Scene, Tip, Weighing, closed, tips, weighing
+from tft_helper.dev.tips import DEAR, Scene, Tip, Weighing, closed, keeping, tips, weighing
 from tft_helper.vod.board import TraitTable
 from tft_helper.vod.game import star_guess
 from tft_helper.vod.now import KEPT, Now, now, this_game
@@ -179,8 +179,10 @@ class Coach:
         if more:
             stand = self.guests.hold(seen.now, stand, nine)
         scene = replace(scene, stand=stand, nine=nine if not more or nine and nine.ready else None)      # 怎么解锁，打开了选项的在另外那几句里说
+        if stand:
+            scene = replace(scene, stand=stand.hold(keeping(scene)))
         guests = self.guests.rows(scene, nine, self.lineup) if more else ()
-        return View(seen.now, routes, self._why, self._since, tips(scene), weighing(scene), seen.late, money, stand, guests, self.picks.look(scene), seen.rivals)
+        return View(seen.now, routes, self._why, self._since, tips(scene), weighing(scene), seen.late, money, scene.stand, guests, self.picks.look(scene), seen.rivals)
 
     # ---- 首选 ----
 

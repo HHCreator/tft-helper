@@ -45,7 +45,7 @@ def field(planner: Planner, view: View) -> tuple[Tip, ...]:
     if stand.finds:
         rows.append(Tip("最该找", "、".join(f"{name(x.unit)}" + (f"（{x.why}）" if x.why else "") for x in stand.finds), units=tuple(x.unit for x in stand.finds)))
     names = lambda units: "、".join(map(name, units[:BENCH]))  # noqa: E731
-    bench = [f"{names(stand.keep)} 先别卖" if stand.keep else "", f"{names(stand.spare)} 用不上，缺钱可以卖" if stand.spare else ""]
+    bench = [f"{names(stand.keep)} 先别卖" if stand.keep else "", f"{names(stand.spare)} 多半用不上，缺钱可以卖" if stand.spare else ""]
     if any(bench):
         rows.append(Tip("备战席", "；".join(filter(None, bench)), units=stand.keep[:BENCH]))
     return tuple(rows)

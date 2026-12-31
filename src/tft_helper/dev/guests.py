@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Collection, Iterable, Iterator, Mapping, Sequence
 
 from tft_helper.data.models import Comp
@@ -112,9 +112,7 @@ class Guests:
 
     def hold(self, now: Now, stand: Stand | None, nine: Nine | None) -> Stand | None:
         """为这几样留着的，别说用不上：凑羁绊要的，四阶段以前的合奏棋子。"""
-        mine = {*(nine.team if nine else ()), *(self.band.units if now.hand.now < LATE_FROM else ())}
-        keep = tuple(u for u in stand.spare if u in mine) if stand else ()
-        return replace(stand, keep=(*stand.keep, *keep), spare=tuple(u for u in stand.spare if u not in keep)) if keep else stand
+        return stand and stand.hold({*(nine.team if nine else ()), *(self.band.units if now.hand.now < LATE_FROM else ())})
 
     # ---- 说什么 ----
 
@@ -144,8 +142,8 @@ class Guests:
             return Tip(name, f"照“现组”摆就开 {first} 个：打着打着还会送他们的牌", band)
         way = lineup.opening(self.trait.id, first)
         if way is None:
-            mine = [u for u in band if u in held(s.hand)]
-            lack = [u for u in band if u not in mine]
+            mine = [u for u in band if u in s.mine]
+            lack = [u for u in band if u not in held(s.hand)]
             if late or len(mine) >= first or not mine and s.at >= SOME:         # 人够了，是场上没那么多位置
                 return None
             who = [f"留意 {self._seek(s, lack)}"] if lack else []
@@ -158,7 +156,7 @@ class Guests:
             return None
         if s.now.streak <= LOSING and (s.now.health or 0) >= HEALTHY:
             return Tip(name, f"{change}，就开 {first} 个：场上会弱一些，反正在连着输，打几回合换几张牌也划算", band)
-        return Tip(name, f"{s.names(u for u in band if u in held(s.hand))} 先别卖：够开 {first} 个了，可是现在上去场上会弱不少，等不亏了再开", band)
+        return Tip(name, f"{s.names(u for u in band if u in s.mine)} 先别卖：够开 {first} 个了，可是现在上去场上会弱不少，等不亏了再开", band)
 
     def _people(self, now: Now) -> int:
         """场上几个合奏：羁绊栏写着的，和照场上是谁数出来的，取多的。"""
@@ -205,7 +203,7 @@ class Guests:
         """后期外挂他们：首选带着的和不带的差多少；首选用不上的，转去哪条。"""
         if s.at < LATE_FROM and (s.now.level or 0) < LEVEL:
             return
-        mine, pick = held(s.hand), s.routes[0].comp
+        mine, pick = s.mine, s.routes[0].comp
         for guest in (SMEECH, SONA):
             if guest not in self.snap.units or guest in mine:
                 continue

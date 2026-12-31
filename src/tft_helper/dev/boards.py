@@ -39,7 +39,7 @@ class Sheet:
     pairs: np.ndarray         # 人 × 人：这两个一起上，平均好几名
     bond: float               # 每个人和别人平均每好一名算几分
     sides: np.ndarray         # 人 × 2：是不是前排、是不是后排
-    least: tuple[float, float]                   # 至少几成是前排、几成是后排
+    need: tuple[int, int]     # 有这么多位置，至少要几个前排、几个后排。空着的位置都不算：再上一个人只会更好
     short: float              # 前排（后排）每少一个扣几分
 
     @cached_property
@@ -78,7 +78,7 @@ class Sheet:
         total = boards @ self.own + self.value[np.arange(len(self.start)), had].sum(1)
         if self.bond:
             total += self.bond * ((boards @ self.pairs) * boards).sum(1) / np.maximum(1, size - 1)
-        return total - self._lacking(size, boards @ self.sides)
+        return total - self._lacking(boards @ self.sides)
 
     def joined(self, boards: np.ndarray, units: Sequence[str]) -> np.ndarray:
         """每一套再加上一个人以后几分：一列是 units 里的一个，已经在场上的是负无穷。"""
@@ -94,14 +94,13 @@ class Sheet:
                 mine += row[np.minimum(had[:, t] + int(self.joins[k, t]), CROWD)] - row[had[:, t]]
             if self.bond:
                 mine += self.bond * (together + 2 * near[:, k]) / np.maximum(1, size - 1)
-            out[:, column] = np.where(boards[:, k] > 0, -np.inf, mine - self._lacking(size, sides + self.sides[k]))
+            out[:, column] = np.where(boards[:, k] > 0, -np.inf, mine - self._lacking(sides + self.sides[k]))
         return out
 
     def _had(self, boards: np.ndarray) -> np.ndarray:
         """每个羁绊几个人。"""
         return np.minimum(np.rint(boards @ self.joins + self.start).astype(np.int64), CROWD)
 
-    def _lacking(self, size: np.ndarray, sides: np.ndarray) -> np.ndarray:
+    def _lacking(self, sides: np.ndarray) -> np.ndarray:
         """前后排差得太多扣的分。"""
-        need = np.ceil(np.outer(size, self.least) - 1e-9)
-        return self.short * np.maximum(0, need - sides).sum(1)
+        return self.short * np.maximum(0, np.array(self.need) - sides).sum(1)

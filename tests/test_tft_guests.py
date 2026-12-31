@@ -121,6 +121,15 @@ def test_the_best_board_with_the_collab_open(stage):
     assert open_.swap is None and open_.loss == 0
 
 
+def test_the_collab_comes_after_the_items_are_passed_on(stage):
+    """“交装备”叫人卖掉谁，要开合奏的摆法里也没有他，接过装备的一定在。"""
+    end = route("德莱文", "卡莎", "锤石", carry="卡莎", tank="锤石")
+    lineup = stage("芸阿娜 吉格斯 塔里克 凯南", "卡莎 奥拉夫 佐伊", "芸阿娜 塔里克 奥拉夫 佐伊", routes=(end,), best="芸阿娜", two="芸阿娜 吉格斯 塔里克 凯南 卡莎")
+    way = lineup.opening("DA_Collab", 3)
+    assert lineup._known[1].heirs == (("芸阿娜", "卡莎"),)
+    assert set(way.units) == {"卡莎", "塔里克", "奥拉夫", "佐伊"} and "芸阿娜" in way.swap.out and "卡莎" in way.swap.into
+
+
 def test_how_much_weaker_it_gets(stage):
     """换下去的越能打，亏得越多。"""
     loss = lambda two: stage("芸阿娜 吉格斯 塔里克 凯南", "巴德 奥拉夫 佐伊", "巴德 奥拉夫 佐伊", best="芸阿娜", two=two).opening("DA_Collab", 3).loss  # noqa: E731
@@ -185,6 +194,8 @@ def test_who_to_wait_for(says):
     assert says("2-3", "Nasus Olaf", level=4, shop="Yone Sett")["合奏"].text.startswith("再来 3 个就能开：留意 永恩（4 费，商店里有）、凯南（1 费）")
     assert "合奏" not in says("4-1", "Nasus Olaf", copies={"Kennen": 1}) and "合奏" not in says("2-3", "Nasus Olaf", health=8)
     assert "购买框里见到一两个" in says("2-3", "Nasus Olaf", band="")["合奏"].text and "合奏" not in says("4-1", "Nasus Olaf", band="")
+    sold = Stand(unit("Draven"), unit("Nasus"), units("Nasus Draven"), heirs=((unit("Kennen"), unit("Draven")),))      # 正叫人卖掉的：不算有，也不叫人再买
+    assert says("2-3", "Nasus Kennen Draven", level=4, stand=sold)["合奏"].text == "德莱文 先别卖，再来 2 个就能开：留意 卡尔萨斯（2 费）、雷克顿（2 费）、永恩（4 费）"
 
 
 def test_when_only_some_of_them_are_known(says, planner):

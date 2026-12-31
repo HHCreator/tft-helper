@@ -22,7 +22,7 @@ def drawn(rng: np.random.Generator, people: int = 9, traits: int = 5, bond: floa
     pairs = np.triu(pairs, 1) + np.triu(pairs, 1).T
     front = rng.random(people) < .5
     return Sheet(tuple(f"人{k}" for k in range(people)), rng.normal(size=people), (rng.random((people, traits)) < .4) * rng.integers(1, 4, (people, traits)).astype(float),
-                 rng.integers(0, 2, traits).astype(float), rng.normal(size=(traits, CROWD + 1)).cumsum(1), pairs, bond, np.stack([front, ~front], 1).astype(float), (.3, .3), .5)
+                 rng.integers(0, 2, traits).astype(float), rng.normal(size=(traits, CROWD + 1)).cumsum(1), pairs, bond, np.stack([front, ~front], 1).astype(float), (2, 1), .5)
 
 
 def plainly(sheet: Sheet, board: tuple[str, ...]) -> float:
@@ -32,8 +32,8 @@ def plainly(sheet: Sheet, board: tuple[str, ...]) -> float:
     for t in range(len(sheet.start)):
         total += sheet.value[t, min(CROWD, int(sheet.start[t] + sum(sheet.joins[k, t] for k in at)))]
     total += sheet.bond * sum(sheet.pairs[a, b] for a in at for b in at if a != b) / max(1, len(at) - 1)
-    for side, least in enumerate(sheet.least):
-        total -= sheet.short * max(0, math.ceil(least * len(at) - 1e-9) - sum(sheet.sides[k, side] for k in at))
+    for side, need in enumerate(sheet.need):
+        total -= sheet.short * max(0, need - sum(sheet.sides[k, side] for k in at))
     return total
 
 
@@ -134,6 +134,15 @@ def test_what_to_keep_on_the_bench(table):
     assert table.lineup.look(now, []).keep == ()
 
 
+def test_the_first_choice_s_own_cards_are_never_called_useless(table):
+    """首选要的，走成的机会再小也先别卖：页面上正列着它，不能又说它的牌用不上。"""
+    now = table.now("芸阿娜 吉格斯 塔里克 凯南", "德莱文 奥拉夫", best="芸阿娜", two="吉格斯 塔里克 凯南", at=(4, 2))
+    pick, other = route("卡莎", "德莱文"), route("佐伊", "锤石")
+    look = lambda *routes: (table.lineup.forget(), table.lineup.look(now, routes, likely=((pick.comp, .01), (other.comp, .5))))[1]  # noqa: E731
+    assert look(other).keep == () and set(look(other).spare) == {"德莱文", "奥拉夫"}
+    assert look(pick).keep == ("德莱文",) and look(pick).spare == ("奥拉夫",)
+
+
 def test_the_one_for_the_next_place_is_kept_early(table):
     """升一级就轮到他上场的，过渡的时候留着；四阶段起多半等不到了，最后也有点机会用得上的才留。"""
     where, some = ("芸阿娜 吉格斯 塔里克 凯南", "奥拉夫 奇亚娜"), route("奥拉夫", "锤石").comp
@@ -158,6 +167,6 @@ def test_how_it_is_worded(table, snap):  # noqa: F811
     assert list(said) == ["现组", "场上", "最该找", "备战席"] and said["现组"].units == stand.units and "巴德" in stand.units
     assert said["现组"].text.startswith("手里最能打的一套，开着 ") and "迅击鼓手 2" in said["现组"].text and "独奏" not in said["现组"].text
     assert said["场上"].text.startswith("巴德 换下 吉格斯") and said["最该找"].text.startswith("塔里克（再来 1 张就 2 星）")
-    assert said["备战席"].text == "奥拉夫 用不上，缺钱可以卖"
+    assert said["备战席"].text == "奥拉夫 多半用不上，缺钱可以卖"
     done = rows(table.look("芸阿娜 韦鲁斯 塔里克 奥拉夫", best="芸阿娜", two="芸阿娜 韦鲁斯 塔里克 奥拉夫", at=(2, 5)))
     assert done["现组"].text == "场上这套已经是手里最能打的，还开着 迅击鼓手 2、主宰 2" and done["现组"].units == () and "场上" not in done and "备战席" not in done

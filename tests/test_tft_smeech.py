@@ -14,6 +14,7 @@ from tft_fake import DRAVEN, THRESH, details, planner, snap  # noqa: F401
 from tft_helper import wide
 from tft_helper.dev import tips as T
 from tft_helper.dev.coach import Coach
+from tft_helper.dev.lineup import Stand
 from tft_helper.dev.nine import Team
 from tft_helper.dev.routes import Planner
 from tft_helper.dev.smeech import SMEECH, Nine, Smeech
@@ -93,6 +94,16 @@ def test_not_while_it_is_out_of_reach(ask):
     other = lambda stage, level, board=on: lacks(stage, level, board, routes=[DRAVEN])  # noqa: E731
     assert other("3-5", 6) == other("5-1", 9) == 3 and other("3-7", 7) is None                            # 6 级后面还会多出三个位置
     assert other("3-7", 7, f"{on} Senna") == other("4-1", 8, f"{on} Senna") == 2 and other("4-1", 7, f"{on} Senna") is None
+
+
+def test_nobody_about_to_be_sold_is_counted_on(planner):  # noqa: F811
+    """“交装备”叫人卖掉的，不算在 9 级要上的里面，也不叫人再买回来；接过装备的一定在场上。"""
+    s = scene(planner, "3-5", on="Thresh Jhin Galio KSante Lucian Ekko", routes=[THRESH], sealed=(SMEECH,), level=6, health=60, copies={"Senna": 1, "Vladimir": 1})
+    stand = Stand(unit("Vladimir"), unit("KSante"), s.now.board, heirs=((unit("Jhin"), unit("Vladimir")),))
+    look = lambda stand: Smeech(planner).look(s.now, s.routes, stand, eager=True)  # noqa: E731
+    plain, passed = look(replace(stand, carry=unit("Jhin"), heirs=())), look(stand)
+    assert unit("Jhin") in plain.team and unit("Vladimir") not in plain.team
+    assert unit("Vladimir") in passed.team and unit("Jhin") not in passed.team and "烬" not in passed.text
 
 
 def test_who_else_will_do_is_said_once(planner):  # noqa: F811

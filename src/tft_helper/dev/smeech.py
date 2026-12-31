@@ -166,14 +166,15 @@ class Smeech:
     def _team(self, now: Now, comp: Comp, board: Mapping[str, int], worn: Sequence[str], stand: Stand | None, eager: bool, most: int) -> _Found | None:
         """上哪几个、要不要合个纹章，最多买 most 个。先不动首选的主要英雄，实在凑不出来只留临时主 C、主坦。"""
         need, level, copies = self.snap.units[SMEECH].unlock_level, now.level or 0, now.hand.copies or {}
-        mine = {u: board.get(u) or star_guess(copies.get(u, 1)) for u in sorted(held(now.hand)) if u in self.snap.units and self.snap.units[u].traits and u != SMEECH}
+        sold = stand.sold if stand else frozenset()                              # 正叫人卖掉的，不能指望他
+        mine = {u: board.get(u) or star_guess(copies.get(u, 1)) for u in sorted(held(now.hand) - sold) if u in self.snap.units and self.snap.units[u].traits and u != SMEECH}
         loose = tuple(sorted(t for i in now.bench if i in self.snap.items and (t := given(self.snap, i))))
-        leads = frozenset(u for u in ((stand.carry, stand.tank) if stand else ()) if u in board)
+        leads = frozenset(u for u in ((stand.carry, stand.tank) if stand else ()) if u in mine)
         slots = max(level, need) + max(0, len(board) - level)                   # 有金铲铲冠冕的多一个
         crafts = self._emblems(now) if eager else {}
         how = tuple(sorted(mine.items())), tuple(board), (*worn, *loose), slots, leads, comp.id, tuple(crafts.items()), min(level, need), most
         if self._known[0] != how:
-            worth = self._worth(mine, board, comp, level, self._known[1])
+            worth = {u: x for u, x in self._worth(mine, board, comp, level, self._known[1]).items() if u not in sold}
             best, craft, given_by = None, "", (*worn, *loose)
             for must in dict.fromkeys((leads.union(u for u in self.planner.main(comp) if u in board), leads)):
                 best = best or self.opener.team(mine, worth, slots=slots, goal=self.goal, must=must, emblems=given_by, most=most)
