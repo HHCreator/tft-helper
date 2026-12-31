@@ -21,8 +21,8 @@ from tft_helper.vod.game import build
 from tft_helper.vod.stock import stocks
 from vod_fake import table, unit, units, zh  # noqa: F401
 
-BOARD = "Thresh Jhin Vladimir Mel Galio KSante Nasus Lucian"             # 古典乐 锤石 最后的人，没有史密奇
-WIDE = "Thresh Jhin Vladimir Galio KSante Nasus Lucian Annie Taric"       # 换好以后，正好开 9 个
+BOARD = "Thresh Jhin Galio KSante Lucian Mel Senna Ekko"                  # 像 古典乐 锤石，没有史密奇，开着 6 个
+WIDE = "Thresh Jhin Galio KSante Lucian Senna Ekko Kennen Olaf"           # 换好以后，正好开 9 个
 
 
 @pytest.fixture
@@ -40,15 +40,15 @@ def ask(planner):  # noqa: F811
 def test_one_level_before_and_at_the_level(ask):
     """8 级先说要留谁，9 级说换谁、什么时候换，换下来的留着。"""
     early, now = ask("5-1", 8), ask("5-1", 9)
-    assert early.text == "首选最后常上 史密奇：9 级时场上开 9 个羁绊才解锁。到时候换下 梅尔，换上 安妮（2 费）、塔里克（1 费），先把人留着"
-    assert now.text == "换下 梅尔，换上 安妮（2 费）、塔里克（1 费），场上就开 9 个羁绊，能解锁 史密奇。最好赶在打野怪的 5-7；换下来的先留着，再留 7 块买他"
-    assert early.units == now.units == units("Annie Taric") and not (early.ready or now.ready)
+    assert early.text == "首选最后常上 史密奇：9 级时场上开 9 个羁绊才解锁。到时候换下 梅尔，换上 凯南（1 费）、奥拉夫（1 费），先把人留着"
+    assert now.text == "换下 梅尔，换上 凯南（1 费）、奥拉夫（1 费），场上就开 9 个羁绊，能解锁 史密奇。最好赶在打野怪的 5-7；换下来的先留着，再留 7 块买他"
+    assert early.units == now.units == units("Kennen Olaf") and not (early.ready or now.ready)
     assert "这回合打野怪，正好换" in ask("5-7", 9).text
 
 
 def test_who_is_at_hand(ask):
-    text = ask("5-1", 9, copies={"Taric": 1}, shop="Annie Olaf").text
-    assert "安妮（商店里有）" in text and "塔里克（手里有）" in text
+    text = ask("5-1", 9, copies={"Taric": 1}, shop="Kennen Olaf").text
+    assert "凯南（商店里有）" in text and "塔里克（手里有）" in text
 
 
 def test_enough_already(ask):
@@ -62,10 +62,10 @@ def test_enough_already(ask):
 
 def test_an_emblem_counts_as_one_more(ask):
     """戴着的、装备栏里的纹章都算一个人：换得更少。还没戴上的写要戴上哪个。"""
-    trait, item = "DA_Hitmaker19", "DA_Hitmaker19_Emblem"
+    trait, item = "DA_Bodyguard19", "DA_Bodyguard19_Emblem"
     worn, loose, no_use = ask("5-1", 9, worn=(trait,)), ask("5-1", 9, bench=(item,)), ask("5-1", 9, bench=("DA_KDA19_Emblem",))
-    assert worn.units == loose.units == units("Taric") and no_use.units == ask("5-1", 9).units == units("Annie Taric")
-    assert worn.text.startswith("换上 塔里克（1 费），场上就开 9 个") and loose.text.startswith("换上 塔里克（1 费），戴上 音乐制作人纹章，场上就开 9 个")
+    assert worn.units == loose.units == units("Annie") and no_use.units == ask("5-1", 9).units == units("Kennen Olaf")
+    assert worn.text.startswith("换上 安妮（2 费），场上就开 9 个") and loose.text.startswith("换上 安妮（2 费），戴上 护卫纹章，场上就开 9 个")
     assert "纹章" not in no_use.text
 
 
@@ -88,12 +88,12 @@ def test_the_way_is_worked_out_once(ask, planner, monkeypatch):  # noqa: F811
     monkeypatch.setattr(wide, "swaps", lambda *a, **k: calls.append(1) or real(*a, **k))
     first = smeech.look(s.now, s.routes, None)
     assert smeech.look(replace(s.now, last={**s.now.last, "gold": 7}), s.routes, None) == first and calls == [1]
-    smeech.look(replace(s.now, hand=replace(s.now.hand, copies={**s.now.hand.copies, unit("Taric"): 1})), s.routes, None)
+    smeech.look(replace(s.now, hand=replace(s.now.hand, copies={**s.now.hand.copies, unit("Olaf"): 1})), s.routes, None)
     assert calls == [1, 1]
 
 
 def a_game(zh, table) -> Log:  # noqa: F811
-    """5-1 换上安妮、塔里克，正好开够 9 个。"""
+    """5-1 换上凯南、奥拉夫，正好开够 9 个。"""
     log = Log(zh, table)(0, bar=True, stage="2-1", level=4, health=[100, 1], gold=9).shop(1, "Thresh Jhin Vladimir Annie Taric", 9).board(3, "Nasus KSante")
     return log(40, stage="4-6", level=9, health=[70, 2], gold=20).board(43, BOARD)(80, stage="5-1").shop(81, "Mel Olaf Sett Olaf Sett", 20).board(84, WIDE)
 

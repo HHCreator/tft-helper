@@ -52,6 +52,7 @@ MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就
 MOST_HIDDEN = 12              # 羁绊栏 9 行以外写着还有这么多个以上的，是认错了
 FULL_PANELS = 4               # 满 9 行的羁绊栏看到过这么多种，读到过还有几个的不到 BOTTOM_READ，就是栏底一直被挡住
 BOTTOM_READ = 0.37            # 聊天有空档时也读得到几次：挡住的录像里 12% 到 32%，没挡住的都在 42% 以上
+CUT_OFF = 20.0                # 秒：羁绊栏最底下几行没认出来，看着就像没有这几行：前后这么久里看到过更全的，照全的算
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵（为解锁临时换的人不算）
 MIN_FOREIGN = 4               # 伤害统计里至少认出这么多个英雄，才看是不是别人的
 MIN_PAGED = 5                 # 场上至少这么多人，羁绊才可能多到要翻页
@@ -861,11 +862,39 @@ def _second_page(value: dict[str, Any], crew: int, table: TraitTable) -> bool:
     return 2 * value["missing"] + sum(n or (table.first.get(trait, 1) if active else 1) for trait, n, active in value["rows"]) <= crew
 
 
+def _full_height(found: Sequence[Span], crew: Sequence[Span]) -> list[Span]:
+    """最底下几行没亮，字又小又暗，有时候整行没认出来，看着就像没有。前后 CUT_OFF 秒里看到过更全的，上面几行又对得上，照全的算。
+
+    场上人数（crew）变过的不算：换下去一个只带着那几行的人，本来就会少这几行。"""
+    out: list[Span] = []
+    for k, span in enumerate(found):
+        value = span.value
+        if not value["missing"] and not _unlit(value):
+            near = [s for s in found[max(0, k - 8):k + 9] if s is not span and s.t0 < span.t1 + CUT_OFF and s.t1 > span.t0 - CUT_OFF
+                    and _begins(s.value, value) and at(crew, s.t0) == at(crew, span.t0)]
+            value = max((s.value for s in near), key=lambda v: len(v["rows"]) + v["missing"], default=value)
+        out.append(Span(span.t0, span.t1, value))
+    return steady(out)
+
+
+def _begins(whole: Mapping[str, Any], part: Mapping[str, Any]) -> bool:
+    """whole 比 part 多几行，多的都在最底下、没亮，上面几行一样（数字没读出来的不管）。没认出名字的太多了，本来就不能用。"""
+    n = len(part["rows"])
+    return (n <= len(whole["rows"]) and n < len(whole["rows"]) + whole["missing"] and whole["missing"] <= MAX_MISSING and not any(row[2] for row in whole["rows"][n:])
+            and all(a[0] == b[0] and bool(a[2]) == bool(b[2]) and (a[1] == b[1] or None in (a[1], b[1])) for a, b in zip(whole["rows"], part["rows"])))
+
+
+def _unlit(value: Mapping[str, Any]) -> bool:
+    """亮着的羁绊一大半没读出是几个人：整栏挪了位置之类，什么阵容都对得上，看了也白看。"""
+    lit = [n for _, n, active in value["rows"] if active]
+    return len(lit) > 1 and 2 * lit.count(None) > len(lit)
+
+
 def _panels(found: Sequence[Span], t0: float, t1: float, crew: int, table: TraitTable, covered: bool = False) -> tuple[tuple[TraitPanel, float], ...]:
-    """这回合最像“打的时候那一套”的羁绊栏：越靠后、停留越久的越可信，最多给两份。有完整的就不用缺行的，翻到第二页的不用。"""
+    """这回合最像“打的时候那一套”的羁绊栏：越靠后、停留越久的越可信，最多给两份。有完整的就不用缺行的，翻到第二页的、数字没读出来的不用。"""
     total: dict[TraitPanel, float] = {}
     middle = t0 + 0.4 * (t1 - t0)
-    found = [s for s in found if s.t0 < t1 and s.t1 > t0 and not _second_page(s.value, crew, table)]
+    found = [s for s in found if s.t0 < t1 and s.t1 > t0 and not _second_page(s.value, crew, table) and not _unlit(s.value)]
     for whole_only in (True, False):
         for span in found:
             if span.value["missing"] > (0 if whole_only else MAX_MISSING):
@@ -1031,7 +1060,8 @@ def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]
 
 def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float, over: bool, covered: bool, live: float | None) -> Game:
     level = levels(readings, end)
-    health, traits, bar = healths(readings, end), spans(readings, "traits", end), spans(readings, "bar", end)
+    health, bar = healths(readings, end), spans(readings, "bar", end)
+    traits = _full_height(spans(readings, "traits", end), spans(readings, "units", end))
     after_fight = teams(readings, timeline)
     items = benches(readings, end)
     results = [r.value for r in readings if r.kind == "result"]

@@ -43,6 +43,9 @@ from tft_helper.data.text import plain_text, strip_markup
 # 选取率低于这个的阵容默认不列（MetaTFT 网页默认也藏起冷门阵容；0.2% 时数量和网页差不多）
 MIN_SHARE = 0.002
 
+# 名字说明里几个人一档写的是占位数 0 的羁绊。照 MetaTFT 记下的棋盘数：海之歌 3 个人是第一档，5 个第二档，6 个第三档
+PLACEHOLDERS = {"DA_OceanSong19": (3, 5, 6)}
+
 COMPONENT_ORDER = (
     "DA_Component_BFSword",
     "DA_Component_RecurveBow",
@@ -157,7 +160,7 @@ def parse_lookup(lookup: dict[str, Any]) -> tuple[dict[str, Unit], dict[str, Tra
             continue
         points = sorted({int(e.get("minUnits") or 0) for e in raw.get("effects") or [] if e.get("minUnits")})
         unique = raw.get("type") == "unique" or len(raw.get("units") or []) == 1
-        traits[api] = Trait(api, strip_markup(raw.get("name")) or pretty_id(api), tuple(points) or (1,), unique,
+        traits[api] = Trait(api, strip_markup(raw.get("name")) or pretty_id(api), tuple(points) or PLACEHOLDERS.get(api, (1,)), unique,
                             plain_text(raw.get("desc"), raw.get("curveValues")))
 
     units: dict[str, Unit] = {}

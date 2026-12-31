@@ -15,6 +15,7 @@ from tft_helper.vod.game import (
     Round,
     ShopEvent,
     Span,
+    _full_height,
     _panel,
     _panels,
     _settle_stars,
@@ -937,6 +938,30 @@ def test_trait_numbers_that_flicker_are_put_together(zh, table):
 
     found = [Span(0, 20, value(before)), Span(20, 30, value(after))]
     assert [panel for panel, _ in _panels(found, 0, 30, 4, table)] == [trait_panel(units(n), zh, table) for n in (after, before)]
+
+
+def test_bottom_rows_missed_for_a_while(zh, table):
+    """羁绊栏最底下没亮的几行，有时候整行没认出来，看着就像没有：前后看到过全的，照全的算。真的换了人不补。"""
+    def value(names: str, cut: int = 0) -> dict:
+        panel = trait_panel(units(names), zh, table)
+        return {"rows": [[r.trait, r.count, r.active] for r in panel.rows][:len(panel.rows) - cut], "hidden": panel.hidden, "missing": 0}
+
+    whole, short, other = value("Olaf Taric Nasus Sett"), value("Olaf Taric Nasus Sett", 2), value("Olaf Taric Nasus Galio", 2)
+    crew = [Span(0, 100, [4, 4])]
+    assert _full_height([Span(0, 10, whole), Span(10, 15, short), Span(15, 30, whole)], crew) == [Span(0, 30, whole)]
+    assert _full_height([Span(0, 10, whole), Span(10, 30, short)], crew) == [Span(0, 30, whole)]
+    for found, size in (([Span(0, 10, whole), Span(10, 30, other)], crew), ([Span(0, 10, whole), Span(10, 30, short)], [Span(0, 10, [4, 4]), Span(10, 99, [3, 4])]),
+                        ([Span(0, 10, whole), Span(10, 40, value("Lux")), Span(40, 60, short)], crew)):
+        assert _full_height(found, size) == found
+
+
+def test_a_panel_without_numbers_is_not_used(zh, table):
+    """亮着的几个羁绊都没读出是几个人（整栏挪了位置），什么阵容都对得上：不用它，还是上一个棋盘。"""
+    log = Log(zh, table)(0, stage="2-1", bar=True).board(1, "Olaf Taric Nasus Mel")(40, stage="2-2")
+    blind = [[r.trait, None, True] for r in trait_panel(units("Olaf Taric Nasus Mel"), zh, table).rows]
+    log(41, traits={"rows": blind, "hidden": 0, "missing": 0})(80, stage="2-3").board(85, "Olaf Taric Nasus")
+    (only,) = build(log.rows, zh, table, 120.0)
+    assert [r.board is None for r in only.rounds] == [False, True, False]
 
 
 def test_unreadable_rounds_are_kept_but_marked(zh, table):
