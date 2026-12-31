@@ -201,6 +201,28 @@ def test_parts_just_used_are_not_on_the_bench(zh, table):  # noqa: F811
     assert seen(23) == Counter(bench("ChainVest BFSword SparringGloves")) and seen(25) == Counter(bench("ChainVest SparringGloves"))
 
 
+def test_parts_covered_by_the_mouse_were_not_used(zh, table):  # noqa: F811
+    """说明框挡住了两个散件：过几秒就好，不能当成刚合成了一件。挡得太久，才当真的没了。"""
+    log = Log(zh, table)(0, bar=True, stage="2-2", level=4).board(3, "Olaf Taric")(5, items=bench("BFSword SparringGloves ChainVest"))
+    log(20, items=["", "", *bench("ChainVest")])
+    seen = lambda t: now(log.rows, zh, table, t)  # noqa: E731
+    assert not seen(25).hand.built and seen(25).hand.parts == Counter(bench("BFSword SparringGloves ChainVest")) and list(seen(25).bench) == bench("ChainVest")
+    assert seen(25).soon == 26 and list(seen(27).hand.built) == [EDGE]
+    log(26, items=bench("BFSword SparringGloves ChainVest"))
+    assert not seen(30).hand.built
+
+
+def test_an_item_being_dragged_is_seen_twice(zh, table):  # noqa: F811
+    """拖着大剑经过装备栏，认出两把：不能叫人拿两把去合。停了两秒，才是又来了一把。"""
+    sword, vest = bench("BFSword ChainVest")
+    log = Log(zh, table)(0, bar=True, stage="2-2", level=4).board(3, "Olaf Taric")(5, items=[sword, vest])(20, items=[sword, vest, sword])
+    first, later = now(log.rows, zh, table, 21), now(log.rows, zh, table, 22.5)
+    assert first.soon == 22 and Counter(first.bench) == first.hand.parts == {sword: 1, vest: 1}
+    assert Counter(later.bench) == later.hand.parts == {sword: 2, vest: 1}
+    both = Log(zh, table)(0, bar=True, stage="2-2", level=4).board(3, "Olaf Taric")(5, items=[])(20, items=[sword, sword])
+    assert now(both.rows, zh, table, 20.5).hand.parts == {sword: 2}                                    # 一起来的两把都是真的
+
+
 def test_only_the_game_being_played(zh, table):  # noqa: F811
     first, end = played(zh, table)
     again = Log(zh, table)(end + 60, bar=True, stage="1-2", level=2, gold=3)(end + 100, stage="1-3")(end + 140, stage="1-4")(end + 180, stage="2-1")

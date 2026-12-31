@@ -17,6 +17,7 @@ from tft_helper.vod.board import TraitTable
 from tft_helper.vod.course import beats_of
 from tft_helper.vod.foes import Foe, foes
 from tft_helper.vod.game import (
+    LONG_ENOUGH,
     STAGE_LAG,
     SURE_AFTER,
     AugmentPick,
@@ -133,7 +134,7 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
     fresh = tuple(u for u, k in met.items() if k >= len(rounds) - 2) if whole else ()
     # 有格子看不清时（正开着四选一的面板），benches() 要等看清楚了才把用掉的去掉，这时叫人合就晚了：最后那一眼里还有的才算
     glance = Counter(i.removeprefix(UNSURE) for i in last.get("items", ()))
-    bench = tuple((Counter(next((span.value for span in reversed(benches(settled, until))), ())) & glance).elements())
+    bench = tuple((Counter(next((span.value for span in reversed(benches(settled, until, t))), ())) & glance).elements())
     shelf, dealt = _shelf(seen, t)
     out = Now(current.value, current.t0, hand, held[-1], rounds, tuple(game.picks), last, beats_of(game)[-2].streak, bench, whole,
               unlocked=frozenset(met), opened=fresh, foes=foes(seen), shelf=shelf, t=t, soon=min(unsure, moving, dealt, paid))
@@ -144,17 +145,24 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
 
 
 def _settled(readings: Sequence[Reading], t: float) -> tuple[list[Reading], float]:
-    """装备栏最后那一眼里没把握的图标，还没连着看到 SURE_AFTER 秒的，先当没认出来：后来的样子还不知道，不能当成一直都在。"""
-    out, since = list(readings), {}                   # 哪个图标 → 从第几秒起一直在
-    k = next((k for k in reversed(range(len(out))) if out[k].kind == "items"), None)
-    if k is None or not any(i.startswith(UNSURE) for i in out[k].value):
+    """装备栏最后那一眼里说不准的，先当没认出来：后来的样子还不知道，不能当成一直都在。说不准的是还没连着看到 SURE_AFTER 秒的两种：
+    没把握的图标；本来就有、又多出来的一份（拖着一件装备经过装备栏，同一件会认出两份）。"""
+    out = list(readings)
+    looks = [k for k, r in enumerate(out) if r.kind == "items"]
+    if not looks:
         return out, math.inf
-    for r in out[:k + 1]:
-        if r.kind == "items":
-            since = {i: since.get(i, r.t) for i in r.value}
-    sure = {i: at + SURE_AFTER for i, at in since.items() if i.startswith(UNSURE) and t < at + SURE_AFTER}
-    out[k] = replace(out[k], value=["" if i in sure else i for i in out[k].value])
-    return out, min(sure.values(), default=math.inf)
+    since: dict[tuple[str, int], float] = {}          # 哪个图标的第几份 → 从第几秒起一直在
+    for r in (out[k] for k in looks):
+        since = {(i, n): since.get((i, n), r.t) for i, many in Counter(r.value).items() if i for n in range(1, many + 1)}
+    doubt = {key: at + SURE_AFTER for key, at in since.items() if t < at + SURE_AFTER and (key[0].startswith(UNSURE) or at > since[key[0], 1])}
+    last = out[looks[-1]]
+    value, seen = [], Counter()
+    for i in last.value:
+        seen[i] += 1
+        value.append("" if (i, seen[i]) in doubt else i)
+    out[looks[-1]] = replace(last, value=value)
+    covered = len(looks) > 1 and last.value.count("") > out[looks[-2]].value.count("") and t < last.t + LONG_ENOUGH
+    return out, min((*doubt.values(), *((last.t + LONG_ENOUGH,) if covered else ())), default=math.inf)
 
 
 def _lasting(readings: Sequence[Reading], t: float) -> tuple[list[Reading], float]:

@@ -6,7 +6,7 @@ import pytest
 
 from vod_fake import item, units, zh  # noqa: F401 — fixture
 from tft_helper.vod.board import BoardGuess
-from tft_helper.vod.game import Game, Round, Sale, ShopEvent, item_events
+from tft_helper.vod.game import Game, ItemEvent, Round, Sale, ShopEvent, item_events
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.stock import hands, sale_value, stocks
 
@@ -28,7 +28,8 @@ def held(zh):
 
 
 def _ids(names: str) -> list[str]:
-    return [i if i.startswith("DA_") else item(i) for i in names.split()]
+    """问号是没认出来的格子。"""
+    return ["" if i == "?" else i if i.startswith("DA_") else item(i) for i in names.split()]
 
 
 def _plain(ids) -> str:
@@ -69,6 +70,30 @@ def test_parts_worn_right_after_each_other_are_one_item(held):
     """两秒里先后带上的大剑、拳套：带到同一个英雄身上，合成了。身上没有配得上的就还是散件。"""
     found = held((1, "BFSword SparringGloves ChainVest"), (10, "SparringGloves ChainVest"), (12, "ChainVest"), (13, ""))
     assert found["2-6"] == ("InfinityEdge", "ChainVest", "")
+
+
+def test_parts_are_paired_in_the_order_they_left(held):
+    """有一格看不清，四个散件像是一起没的：照先后，挨着的两个合成一件，不是先凑平时合得多的。"""
+    bars = [(1, "BFSword SparringGloves TearOfTheGoddess NegatronCloak"), (10, "? SparringGloves TearOfTheGoddess NegatronCloak"),
+            (11, "? TearOfTheGoddess NegatronCloak"), (13, "? NegatronCloak"), (14, "?"), (15, "")]
+    assert held(*bars)["2-6"] == ("AdaptiveHelm InfinityEdge", "", "")
+    bars[1:3] = [(10, "BFSword SparringGloves ? NegatronCloak"), (11, "BFSword ? NegatronCloak")]
+    assert held(*bars)["2-6"][0] == held(*bars[:3], (13, "BFSword ?"), (14, "?"), (15, ""))["2-6"][0] != "AdaptiveHelm InfinityEdge"
+
+
+def test_an_item_already_on_the_bench_takes_its_own_parts(held):
+    """链枷先在装备栏里露了面，散件过一秒才没：先扣掉它的两个散件，剩下的才是另一件。"""
+    parts = "SparringGloves GiantsBelt RecurveBow BFSword"
+    found = held((1, parts), (10, f"{parts} StrikersFlail"), (11, "StrikersFlail"))
+    assert found["2-6"] == ("GiantSlayer StrikersFlail", "", "")
+
+
+def test_items_that_turn_into_others_are_not_gained_or_used(zh):
+    """潘朵拉的装备：大剑变成锁子甲，手里还是一个散件，锁子甲也不算新得到的。"""
+    sword, vest = _ids("BFSword ChainVest")
+    rounds = [Round("2-1", 0, 40, items=[ItemEvent(5, "gain", sword)]), Round("2-2", 40, 80, items=[ItemEvent(41, "turn", vest, (sword,))]), Round("2-3", 80, 120)]
+    found = stocks(Game(rounds), zh)
+    assert [s.parts for s in found] == [(), (vest,), (vest,)] and [s.coming for s in found] == [(sword,), (), ()]
 
 
 def test_a_wrong_guess_is_taken_back(held):
@@ -114,6 +139,15 @@ def test_the_reforger_changes_one_item_into_another(held):
     unknown = held((1, "BFSword SparringGloves ChainVest"), (10, "SparringGloves ChainVest"), (20, "ChainVest"), *(
         (t, f"ChainVest {names}") for t, names in reforge))
     assert unknown["2-6"][:2] == ("", "BFSword ChainVest SparringGloves") and unknown["2-7"][:2] == ("GuinsoosRageblade", "ChainVest")
+
+
+def test_a_part_put_in_the_reforger_was_not_made_into_an_item(held):
+    """刚带上大剑，两秒后拿拳套去重铸，换来了锁子甲：大剑还是散件，不是合成了无尽。"""
+    found = held((1, "BFSword SparringGloves DA_Reforger"), (10, "SparringGloves DA_Reforger"), (12, ""), (13, "ChainVest"))
+    assert found["2-6"][:2] == ("", "BFSword ChainVest")
+    # 前面两秒里合成了无尽，再拿锁子甲去重铸：无尽还在
+    found = held((1, "BFSword SparringGloves ChainVest DA_Reforger"), (10, "SparringGloves ChainVest DA_Reforger"), (11, "ChainVest DA_Reforger"), (13, ""), (14, "RecurveBow"))
+    assert found["2-6"][:2] == ("InfinityEdge", "RecurveBow")
 
 
 def test_the_reforger_can_change_a_component_first(held):

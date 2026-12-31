@@ -846,7 +846,7 @@ def test_a_cursor_on_an_empty_slot_is_not_an_item(zh):
     log = Log()(0, items=[sword, vest])(10, items=[sword, vest, "?DA_Deathblade"])(10.6, items=[sword, vest])
     log(20, items=[sword, "?" + vest])(24, items=[sword, vest])                                 # 鼠标停在锁子甲上
     log(30, items=[vest, "?DA_Deathblade"])(30.6, items=[vest, cloak])                          # 拖走大剑的同时来了斗篷
-    assert _moves(log, zh) == [(30.6, "use", sword), (30.6, "gain", cloak)]
+    assert _moves(log, zh) == [(30, "use", sword), (30.6, "gain", cloak)]
     log(40, items=[vest, cloak, "?" + vest])(41, items=[vest, cloak])                           # 本来就有一件，多出来的那件没把握
     assert len(_moves(log, zh)) == 2
 
@@ -880,6 +880,44 @@ def test_the_last_look_before_the_bar_disappears_does_not_last(zh):
     log = Log()(0, bar=True, items=[sword, vest])(20, items=[sword, vest, "?DA_Deathblade"])(20.4, bar=False)(50, bar=True, items=[sword, vest])
     log(60, items=[sword, ""])(60.3, bar=False)(90, bar=True, items=[sword, vest])
     assert _moves(log, zh, 120) == []
+
+
+def test_parts_covered_for_a_while_leave_in_their_own_order(zh):
+    """有一格看不清的那几秒里，散件一件件拖走了，看清楚了才一起算：先后照原来的读数。刚被挡住的那两件，说不准是不是一起没的。"""
+    parts = "BFSword SparringGloves TearOfTheGoddess NegatronCloak"
+    sword, gloves, tear, cloak = bench(parts)
+    log = Log()(0, items=[sword, gloves, tear, cloak])(20, items=["", gloves, tear, cloak])(21, items=["", tear, cloak])(23, items=["", cloak])(24, items=[""])
+    log(25, items=[])
+    assert _moves(log, zh) == [(20, "use", sword), (21, "use", gloves), (23, "use", tear), (24, "use", cloak)]
+    log = Log()(0, items=[sword, gloves, tear, cloak])(20, items=["", "", tear, cloak])(22, items=["", "", tear])(25, items=[tear])
+    assert _moves(log, zh) == [(20, "use", sword), (20, "use", gloves), (22, "use", cloak)]
+    log = Log()(0, items=[sword, gloves, tear, cloak])(20, items=[tear, cloak])(30, items=[])        # 看得清楚、同一眼里没了：合成了
+    assert _moves(log, zh) == [(20, "craft", "DA_InfinityEdge"), (30, "craft", "DA_AdaptiveHelm")]
+
+
+def test_a_dragged_item_is_not_two(zh):
+    """拖着大剑经过装备栏，认出两把，放下就没了：没有多一把。停得久的是真的又来了一把。"""
+    sword, vest = bench("BFSword ChainVest")
+    log = Log()(0, items=[sword, vest])(10, items=[sword, vest, sword])(11, items=[vest])
+    assert _moves(log, zh) == [(11, "use", sword)]
+    log = Log()(0, items=[sword, vest])(10, items=[sword, vest, sword])(13, items=[sword, vest])
+    assert _moves(log, zh) == [(10, "gain", sword), (13, "use", sword)]
+
+
+def test_items_that_change_by_themselves_were_not_used(zh, table):
+    """潘朵拉的装备：每回合一开始，装备栏里的随机变成别的。一件换一件，不是用掉了又得到；没拿这个海克斯的，照平常的算。"""
+    def moves(picked: str) -> list[list[tuple[str, str, tuple[str, ...]]]]:
+        log = Log(zh, table)(0, stage="2-1", bar=True)(5, choice={"kind": "augment", "cards": [picked, "DA_ClearMind", "DA_TheTraitTree"]})
+        log(12, choice=None)(14, augments=[[picked]])(20, items=bench("BFSword SparringGloves InfinityEdge"))
+        log(60, stage="2-2")(61, items=[])(62, items=bench("ChainVest Deathblade NegatronCloak"))(100, stage="2-3")
+        (game,) = build(log.rows, zh, table, 140.0)
+        return [[(e.kind, e.item, e.parts) for e in r.items] for r in game.rounds]
+
+    vest, cloak, sword, gloves = bench("ChainVest NegatronCloak BFSword SparringGloves")
+    first, second, third = moves("DA_PandorasItemsI")
+    assert [kind for kind, *_ in first] == ["gain"] * 3 and third == []
+    assert sorted(second) == sorted([("turn", vest, (sword,)), ("turn", cloak, (gloves,)), ("turn", "DA_Deathblade", ("DA_InfinityEdge",))])
+    assert "craft" in [kind for kind, *_ in moves("DA_CalculatedLoss")[1]]
 
 
 def test_an_item_crafted_on_the_bench_stays_there(zh):

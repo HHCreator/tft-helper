@@ -2,7 +2,7 @@
 
 装备：画面上看不到装备带在谁身上，只看得到装备栏里少了什么、多了什么。看到证据就算合成：
 
-- 两个散件在同一时刻从装备栏里没了（game.ItemEvent 的 craft）；
+- 两个散件在同一眼里从装备栏里没了（game.ItemEvent 的 craft）；
 - 成装从英雄身上回到装备栏（卖了英雄，或者用了拆卸器），它的两个散件以前都带上去了；
 - 结算页上写着最后有哪些成装。
 
@@ -56,6 +56,7 @@ class Ledger:
         self.together = together
         self.recipe = {i.id: tuple(i.composition) for i in snap.items.values() if len(i.composition) == 2}
         self.made = {tuple(sorted(parts)): item for item, parts in self.recipe.items()}
+        self.pick = {item: snap.item_stats[item].pick if item in snap.item_stats else 0.0 for item in self.recipe}
         self.whole = {i.id for i in snap.items.values() if i.kind in WHOLE}
         self.single = {i.id for i in snap.items.values() if i.kind == "component"}
         self.pieces: list[_Piece] = []
@@ -73,6 +74,9 @@ class Ledger:
                 for part in e.parts:
                     self._bench(part, t).t1 = t
                 self.pieces.append(_Piece(e.item, t, worn=None if e.kept else t, new=False))
+            elif e.kind == "turn":
+                self._bench(e.parts[0], t).t1 = t
+                self.pieces.append(_Piece(e.item, t, new=False))
             elif e.kind == "use":
                 piece = self._bench(e.item, t)
                 if e.item in self.whole or e.item in self.single:
@@ -112,13 +116,17 @@ class Ledger:
         return sorted((p for p in self.pieces if p.item == item and p.worn is not None and p.t1 == math.inf), key=lambda p: p.worn)
 
     def _join(self, piece: _Piece) -> None:
-        """刚带上去的散件，和前面几秒里带上去的那个合成了什么。"""
+        """刚带上去的散件，和前面几秒里带上去的那个合成了什么。先看挨得最近的；一样近的，看平时合得多的。"""
         near = [p for p in self.pieces if p is not piece and p.item in self.single and p.worn is not None and p.t1 == math.inf
                 and piece.worn - p.worn <= self.together and tuple(sorted((p.item, piece.item))) in self.made]
         if piece.item in self.single and near:
-            other = max(near, key=lambda p: p.worn)
+            other = max(near, key=lambda p: (p.worn, self.pick[self._with(p, piece)]))
             other.t1 = piece.t1 = piece.worn
-            self.pieces.append(_Piece(self.made[tuple(sorted((other.item, piece.item)))], piece.worn, worn=piece.worn, new=False, guess=(other, piece)))
+            self.pieces.append(_Piece(self._with(other, piece), piece.worn, worn=piece.worn, new=False, guess=(other, piece)))
+
+    def _with(self, a: _Piece, b: _Piece) -> str:
+        """这两个散件合出来是什么。"""
+        return self.made[tuple(sorted((a.item, b.item)))]
 
     def _part(self, whole: _Piece) -> None:
         """猜错了：它没合成过，两个散件还在。"""
@@ -181,14 +189,22 @@ class Ledger:
             piece.new = self._waiting = False
             turned = self._just_worn(when)
             if turned:
-                turned[-1].t1 = when
+                self._turn_in(turned[-1], when)
             else:
                 self._reforged.append((piece, when))
         self.pieces.append(piece)
 
     def _just_worn(self, when: float) -> list[_Piece]:
-        """when 那一刻前后带到英雄身上的散件，也就是拿去重铸的，晚带上的在后。"""
-        return sorted((p for part in self.single for p in self._worn(part) if abs(p.worn - when) <= TOOL_TIME), key=lambda p: p.worn)
+        """when 那一刻前后从装备栏里没了的散件，其中一件是拿去重铸的，时间越近的越靠后。刚猜成合成了别的，也可能是它。"""
+        guessed = {id(part) for whole in self.pieces if whole.guess and whole.t1 == math.inf for part in whole.guess}
+        near = [p for p in self.pieces if p.item in self.single and p.worn is not None and abs(p.worn - when) <= TOOL_TIME and (p.t1 == math.inf or id(p) in guessed)]
+        return sorted(near, key=lambda p: (-abs(p.worn - when), p.worn))
+
+    def _turn_in(self, piece: _Piece, when: float) -> None:
+        """它拿去重铸了。"""
+        for whole in [w for w in self.pieces if w.t1 == math.inf and any(part is piece for part in w.guess)]:
+            self._part(whole)
+        piece.t1 = when
 
     def _remade_part(self, item: str, when: float) -> bool:
         """重铸的是一个散件，正好换来合 item 缺的那一个，另一个早就带在英雄身上了。"""
@@ -197,7 +213,7 @@ class Ledger:
             turned = [p for p in self._just_worn(when) if p not in other]
             if other and turned:
                 other[0].t1 = max(when, other[0].worn)
-                turned[-1].t1 = when
+                self._turn_in(turned[-1], when)
                 return True
         return False
 
