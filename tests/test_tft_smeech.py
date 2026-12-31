@@ -1,0 +1,132 @@
+"""史密奇路线：快到 9 级时说临时换谁凑齐羁绊（dev/smeech.py）。局面是编的，换法在 test_tft_wide.py 里考过。"""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
+from test_tft_coach import said, scene
+from test_vod_game import Log
+from tft_fake import DRAVEN, THRESH, details, planner, snap  # noqa: F401
+from tft_helper import wide
+from tft_helper.dev import tips as T
+from tft_helper.dev.coach import Coach
+from tft_helper.dev.routes import Planner
+from tft_helper.dev.smeech import SMEECH, Nine, Smeech
+from tft_helper.vod import asif
+from tft_helper.vod.game import build
+from tft_helper.vod.stock import stocks
+from vod_fake import table, unit, units, zh  # noqa: F401
+
+BOARD = "Thresh Jhin Vladimir Mel Galio KSante Nasus Lucian"             # 古典乐 锤石 最后的人，没有史密奇
+WIDE = "Thresh Jhin Vladimir Galio KSante Nasus Lucian Annie Taric"       # 换好以后，正好开 9 个
+
+
+@pytest.fixture
+def ask(planner):  # noqa: F811
+    """ask("5-1", 9, 场上, ……) → 怎么说。"""
+    def make(stage: str, level: int, on: str = BOARD, routes=(THRESH,), sealed=(SMEECH,), bench=(), worn=(), before=(), **more) -> Nine | None:
+        s = scene(planner, stage, on=on, routes=list(routes), sealed=sealed, level=level, **{"health": 60, **more})
+        rounds = tuple(SimpleNamespace(board=SimpleNamespace(units=units(names), emblems=()), level=at) for names, at in before)
+        s.now.rounds[-1].board.emblems = worn
+        return Smeech(planner).look(replace(s.now, bench=tuple(bench), rounds=(*rounds, *s.now.rounds)), s.routes, None)
+
+    return make
+
+
+def test_one_level_before_and_at_the_level(ask):
+    """8 级先说要留谁，9 级说换谁、什么时候换，换下来的留着。"""
+    early, now = ask("5-1", 8), ask("5-1", 9)
+    assert early.text == "首选最后常上 史密奇：9 级时场上开 9 个羁绊才解锁。到时候换下 梅尔，换上 安妮（2 费）、塔里克（1 费），先把人留着"
+    assert now.text == "换下 梅尔，换上 安妮（2 费）、塔里克（1 费），场上就开 9 个羁绊，能解锁 史密奇。最好赶在打野怪的 5-7；换下来的先留着，再留 7 块买他"
+    assert early.units == now.units == units("Annie Taric") and not (early.ready or now.ready)
+    assert "这回合打野怪，正好换" in ask("5-7", 9).text
+
+
+def test_who_is_at_hand(ask):
+    text = ask("5-1", 9, copies={"Taric": 1}, shop="Annie Olaf").text
+    assert "安妮（商店里有）" in text and "塔里克（手里有）" in text
+
+
+def test_enough_already(ask):
+    """开够了：9 级时先别换人；8 级时说升了级就能解锁。以前有一回合开够过，早该解锁了，不再提。"""
+    ready = ask("5-2", 9, WIDE)
+    assert ready.ready and ready.text == "场上开着 9 个羁绊，够解锁 史密奇 了：先别换人，留 7 块，下一次商店里就有他"
+    assert ask("5-2", 8, WIDE).text == "首选最后常上 史密奇：场上已经开着 9 个羁绊，升到 9 级就能解锁他，先别拆"
+    assert ask("5-3", 9, before=[(WIDE, 9)]) is None and ask("5-3", 9, WIDE, before=[(WIDE, 9)]) is None
+    assert ask("5-3", 9, before=[(WIDE, 8)]) is not None                                               # 那时候等级不够
+
+
+def test_an_emblem_counts_as_one_more(ask):
+    """戴着的、装备栏里的纹章都算一个人：换得更少。还没戴上的写要戴上哪个。"""
+    trait, item = "DA_Hitmaker19", "DA_Hitmaker19_Emblem"
+    worn, loose, no_use = ask("5-1", 9, worn=(trait,)), ask("5-1", 9, bench=(item,)), ask("5-1", 9, bench=("DA_KDA19_Emblem",))
+    assert worn.units == loose.units == units("Taric") and no_use.units == ask("5-1", 9).units == units("Annie Taric")
+    assert worn.text.startswith("换上 塔里克（1 费），场上就开 9 个") and loose.text.startswith("换上 塔里克（1 费），戴上 音乐制作人纹章，场上就开 9 个")
+    assert "纹章" not in no_use.text
+
+
+def test_when_not_to_talk_about_it(ask, planner):  # noqa: F811
+    assert ask("4-5", 7) is None and ask("5-1", 9, sealed=()) is None                                 # 差得远；已经解锁了
+    assert ask("5-1", 9, "Draven Braum Olaf Illaoi Kaisa Vayne Swain", routes=[DRAVEN]) is None        # 首选最后不带他
+    assert ask("5-1", 9, health=20) is ask("5-1", 8, health=20) is None                               # 血不多了，只在打野怪的回合换
+    assert "正好换" in ask("5-7", 9, health=20).text
+    assert ask("5-1", 9, "Thresh Jhin Olaf") is None                                                   # 补三个人也凑不够
+    gone = {**planner.snap.units, SMEECH: dataclasses.replace(planner.snap.units[SMEECH], unlock="")}
+    s = scene(planner, "5-1", on=BOARD, routes=[THRESH], sealed=[SMEECH], level=9)
+    other = Planner(dataclasses.replace(planner.snap, units=gone), {})
+    assert Smeech(other).look(s.now, s.routes, None) is None                                           # 条件改了，认不出要几个
+
+
+def test_the_way_is_worked_out_once(ask, planner, monkeypatch):  # noqa: F811
+    """一秒看好几眼：场上、手里没变，不重算。"""
+    s = scene(planner, "5-1", on=BOARD, routes=[THRESH], sealed=[SMEECH], level=9)
+    calls, real, smeech = [], wide.swaps, Smeech(planner)
+    monkeypatch.setattr(wide, "swaps", lambda *a, **k: calls.append(1) or real(*a, **k))
+    first = smeech.look(s.now, s.routes, None)
+    assert smeech.look(replace(s.now, last={**s.now.last, "gold": 7}), s.routes, None) == first and calls == [1]
+    smeech.look(replace(s.now, hand=replace(s.now.hand, copies={**s.now.hand.copies, unit("Taric"): 1})), s.routes, None)
+    assert calls == [1, 1]
+
+
+def a_game(zh, table) -> Log:  # noqa: F811
+    """5-1 换上安妮、塔里克，正好开够 9 个。"""
+    log = Log(zh, table)(0, bar=True, stage="2-1", level=4, health=[100, 1], gold=9).shop(1, "Thresh Jhin Vladimir Annie Taric", 9).board(3, "Nasus KSante")
+    return log(40, stage="4-6", level=9, health=[70, 2], gold=20).board(43, BOARD)(80, stage="5-1").shop(81, "Mel Olaf Sett Olaf Sett", 20).board(84, WIDE)
+
+
+def test_the_exam_reads_these_tips_too(planner, zh, table):  # noqa: F811
+    """要解锁的人在第一个，换上来的在后面。拿录像考的时候说了“先别换人”（没有要换上来的），也考得下去。"""
+    s = scene(planner, "5-1", on=BOARD, routes=[THRESH], sealed=[SMEECH], level=9)
+    assert [t.units for t in T.widening(replace(s, nine=Nine("换谁", units("Annie Taric"))))] == [(SMEECH, *units("Annie Taric"))]
+    log = a_game(zh, table)(100, gold=21)
+    game = build(log.rows, zh, table, 100)[0]
+    coach = Coach(planner)
+    (paper,) = asif.play(game, stocks(game, zh), zh.comp(THRESH), {}, log.rows, [coach], 1.0)
+    assert not paper.wrong and any("史密奇" in t.text for t in coach.look(100).tips)
+
+
+def test_the_tip_and_the_board_do_not_contradict(planner, zh, table):  # noqa: F811
+    """场上开够 9 个以后，换谁上场先收起来，等他解锁；他来过商店了，就照平时的说。"""
+    s = scene(planner, "5-1", on=BOARD, routes=[THRESH], sealed=[SMEECH], level=9)
+    assert said(T.widening, replace(s, nine=Nine("换谁"))) == ["换谁"] and said(T.widening, s) == []
+    log = a_game(zh, table)
+
+    def look(t: float):
+        coach = Coach(planner)
+        for reading in log.rows:
+            if reading.t <= t:
+                coach.feed(reading)
+        return coach.look(t)
+
+    view = look(90)
+    worn = view.now.rounds[-1].board.emblems
+    assert SMEECH in view.now.hand.sealed and view.pick.comp.id == THRESH and len(wide.active(planner.snap, view.now.board, worn)) == 9
+    assert [t.text for t in view.tips if "史密奇" in t.text] == ["场上开着 9 个羁绊，够解锁 史密奇 了：先别换人，留 7 块，下一次商店里就有他"]
+    assert view.stand.swap is None and view.stand.units == view.now.board
+    log(120, stage="5-2").shop(121, "Smeech Mel Sett Olaf Sett", 20)
+    view = look(125)
+    assert [t.text for t in view.tips][:1] == ["史密奇（7 费）：首选用得上"] and view.stand.swap is not None

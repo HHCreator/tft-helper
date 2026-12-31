@@ -4,11 +4,12 @@
 - 选现在到哪一回合，再点手里的英雄加张数（场上、备战席都算）。平时只列这时候最常见的几个，按“全部英雄”全列出来；
 - 海克斯：局内刚认出来的三张会列成按钮，点选了的那张；也可以搜名字；
 - 每条路写着手里的什么指着它、这个等级先上谁过渡、关键牌追到的概率；几家在抢这些关键牌，在最下面那一排改；
-- 阵容的详情第一次打开这一页时在后台下载（routes_load.py），数据每小时更新时跟着换。
+- 阵容的详情第一次打开这一页时在后台下载（routes_load.py），数据每小时更新时跟着换。谁和谁合得来的数据（“实时”页用）接着在后台取。
 """
 
 from __future__ import annotations
 
+import logging
 import threading
 from typing import Callable, Mapping, Sequence
 
@@ -21,13 +22,16 @@ from tft_helper.advisor import unlock_text
 from tft_helper.data.metatft import MetaTftClient, MetaTftError
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev import follow
+from tft_helper.dev.picks import LAST, wanted
 from tft_helper.dev.routes import DOUBT, Advice, Hand, Planner, Round, Route, round_text
-from tft_helper.dev.routes_load import load_planner
+from tft_helper.dev.routes_load import load_planner, renew_pairs
 from tft_helper.kit.cache import CachingClient
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.overlay import ClickableRow, ItemsPage, clear_rows, rich_label, scroll
 from tft_helper.ui.theme import GOOD, STAR, WARN, dim, span, unit_html
 from tft_helper.ui.widgets import FlowLayout, ItemStrip, ItemTile, PortraitRow, UnitTile, draw_badge
+
+logger = logging.getLogger(__name__)
 
 COMMON = 24                  # 没点“全部英雄”时，列这个等级场上最常见的几个
 MOST_COPIES, MAX_RIVALS = 9, 7
@@ -227,9 +231,12 @@ class RouteCard(ClickableRow):
         team.addWidget(portraits, 0, Qt.AlignmentFlag.AlignVCenter)
         team.addStretch(1)
         self.box.addLayout(team)
-        self.keys = rich_label(card_keys_html(planner, route, unlocked))
+        self.keys = rich_label(card_keys_html(planner, hand, route, unlocked))
         self.box.addWidget(self.keys)
-        for label in (self.why, self.keys):
+        self.augments = rich_label(card_augments_html(planner, hand, route))
+        self.augments.setVisible(bool(self.augments.text()))
+        self.box.addWidget(self.augments)
+        for label in (self.why, self.keys, self.augments):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
 
@@ -253,13 +260,22 @@ def card_why_html(planner: Planner, mine: frozenset[str], route: Route) -> str:
     return "，".join([*parts, dim(f"平时第 {route.comp.avg:.2f}")]) + crowd
 
 
-def card_keys_html(planner: Planner, route: Route, unlocked: frozenset[str] = frozenset()) -> str:
-    """unlocked：知道已经解锁了的，不用再提醒。"""
-    parts = [f"{unit_html(planner.snap, k.key.unit)} {k.chance:.0%}" for k in route.keys]
+def card_keys_html(planner: Planner, hand: Hand, route: Route, unlocked: frozenset[str] = frozenset()) -> str:
+    """每张关键牌追到的概率，有人抢的写大约几家。unlocked：知道已经解锁了的，不用再提醒。"""
+    taken = {u: span(f"（约 {hand.rivals[u]:.0f} 家在抢）", WARN, size=11) for u in planner.crowded(hand)}
+    parts = [f"{unit_html(planner.snap, k.key.unit)} {k.chance:.0%}{taken.get(k.key.unit, '')}" for k in route.keys]
     text = dim("追到的概率：") + "　".join(parts)
     for unit in (u for u in planner.locked(route.comp) if u not in unlocked):
         text += "<br>" + dim(f"{planner.snap.short_name(unit)} 要先解锁{'，得攒几回合' if planner.slow(unit) else ''}：{unlock_text(planner.snap, unit)}")
     return text
+
+
+def card_augments_html(planner: Planner, hand: Hand, route: Route) -> str:
+    """这条路要什么样的海克斯。最后一次选完就不写了。"""
+    if hand.now > LAST:
+        return ""
+    kinds, names = wanted(planner, route)
+    return dim(f"海克斯要{kinds}" + (f"；推荐 {'、'.join(names)}" if names else ""))
 
 
 class RoutesPage(QWidget):
@@ -267,17 +283,19 @@ class RoutesPage(QWidget):
     edit_items = Signal()
     _progress = Signal(object, int, int)
     _loaded = Signal(object, object, str)    # Snapshot, Planner, 要提醒的话
+    _paired = Signal(object, object)         # 原来的 Planner, 换了搭配数据的
     _failed = Signal(object, str)
 
     def __init__(
         self, items: ItemsPage, icons: IconCache, *, client_factory: Callable[[], MetaTftClient] = CachingClient,
-        load: Callable[..., tuple[Planner, str]] = load_planner,
+        load: Callable[..., tuple[Planner, str]] = load_planner, renew: Callable[[Planner], Planner | None] = renew_pairs,
     ) -> None:
         super().__init__()
         self.items = items
         self.icons = icons
         self._factory = client_factory
         self._load = load
+        self._renew = renew
         self.snap: Snapshot | None = None
         self.planner: Planner | None = None
         self.advice: Advice | None = None
@@ -362,6 +380,7 @@ class RoutesPage(QWidget):
         self.picker.changed.connect(self.refresh)
         self._progress.connect(self._on_progress)
         self._loaded.connect(self._on_loaded)
+        self._paired.connect(self._on_paired)
         self._failed.connect(self._on_failed)
 
     # ---- 数据 ----
@@ -400,6 +419,13 @@ class RoutesPage(QWidget):
             self._failed.emit(snap, f"{type(exc).__name__}: {exc}")
         else:
             self._loaded.emit(snap, planner, note)
+            try:
+                paired = self._renew(planner)
+            except Exception:  # noqa: BLE001 — 只是少一样参考，照样能用
+                logger.warning("搭配数据没取下来", exc_info=True)
+            else:
+                if paired is not None:
+                    self._paired.emit(planner, paired)
 
     def _on_progress(self, snap: Snapshot, done: int, total: int) -> None:
         if snap is self._loading and self.planner is None:
@@ -411,6 +437,10 @@ class RoutesPage(QWidget):
         if snap is not self.snap:   # 下载途中换了数据（换段位、每小时更新）
             self.load()
         self.refresh()
+
+    def _on_paired(self, before: Planner, planner: Planner) -> None:
+        if self.planner is before:
+            self.planner = planner
 
     def _on_failed(self, _snap: Snapshot, error: str) -> None:
         self._loading = None
@@ -469,8 +499,8 @@ class RoutesPage(QWidget):
         self.status.setVisible(bool(notes))
         self.result.setText(f"<b>{follow.headline(advice)}</b>")
         old, self.crowds = self.crowds, []
-        for key in advice.units:
-            button = RivalButton(snap.short_name(key.unit), key.unit, self.rivals.get(key.unit), planner.users(key.unit))
+        for unit in dict.fromkeys((*(k.unit for k in advice.units), *self.rivals)):           # 抢的人多了，那条路可能就不列了：点过的留着，好改回来
+            button = RivalButton(snap.short_name(unit), unit, self.rivals.get(unit), planner.users(unit))
             button.stepped.connect(self._step_rivals)
             self.crowds.append(button)
         fill(self.crowd_box, self.crowd_flow, old, self.crowds)
@@ -501,5 +531,5 @@ class RoutesPage(QWidget):
 
     def text(self) -> str:
         """这一页现在显示的文字（测试用）。"""
-        labels = [self.status, self.result] + [x for c in self.cards for x in (c.label, c.why, c.team, c.keys)]
+        labels = [self.status, self.result] + [x for c in self.cards for x in (c.label, c.why, c.team, c.keys, c.augments)]
         return "\n".join(label.text() for label in labels if not label.isHidden())

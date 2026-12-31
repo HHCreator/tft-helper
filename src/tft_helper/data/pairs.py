@@ -247,10 +247,11 @@ Progress = Callable[[int, int], None]
 
 def fetch_pairs(
     snap: Snapshot, *, meta: MetaTftClient | None = None, tactics: TacticsClient | None = None,
-    progress: Progress | None = None, directory: Path | None = None,
+    progress: Progress | None = None, directory: Path | None = None, early: bool = True,
 ) -> tuple[Pairs, list[str]]:
-    """两个网站各取一整份存下来，返回 (搭配数据, 没成的说明)。哪家没取到，哪家就还用原来存着的。约 40 秒，别在界面线程里跑。"""
-    meta, tactics = meta or MetaTftClient(ranks=snap.ranks), tactics or TacticsClient()      # 都不带下载缓存：几百个小文件没必要留
+    """两个网站各取一整份存下来，返回 (搭配数据, 没成的说明)。哪家没取到，哪家就还用原来存着的。约 40 秒，别在界面线程里跑。
+
+    early=False：只取全部的那份（tactics.tools），低人口的还用原来存着的。"""
     done, total = [0, 0], [0, 0]
     problems: list[str] = []
 
@@ -261,9 +262,9 @@ def fetch_pairs(
                 progress(sum(done), sum(total))
         return step
 
-    def attempt(client: MetaTftClient | TacticsClient, load: Callable[[], PairSet], old: PairSet) -> PairSet:
+    def attempt(client: MetaTftClient | TacticsClient, load: Callable[..., PairSet], site: int, old: PairSet) -> PairSet:
         try:
-            return load()
+            return load(client, snap, tell(site))
         except (SiteError, MetaTftError) as exc:
             problems.append(str(exc))
             return old
@@ -271,10 +272,10 @@ def fetch_pairs(
             client.close()
 
     before = load_pairs(snap, directory)
-    with ThreadPoolExecutor(2) as pool:
-        final = pool.submit(attempt, tactics, lambda: _all_tactics(tactics, snap, tell(0)), before.final)
-        early = pool.submit(attempt, meta, lambda: _all_metatft(meta, snap, tell(1)), before.early)
-        pairs = Pairs(final.result(), early.result())
+    with ThreadPoolExecutor(2) as pool:             # 都不带下载缓存：几百个小文件没必要留
+        final = pool.submit(attempt, tactics or TacticsClient(), _all_tactics, 0, before.final)
+        low = pool.submit(attempt, meta or MetaTftClient(ranks=snap.ranks), _all_metatft, 1, before.early) if early else None
+        pairs = Pairs(final.result(), low.result() if low else before.early)
     if pairs:
         write_cache(_path(snap, directory), {"final": _dump(pairs.final), "early": _dump(pairs.early)})
     return pairs, problems
@@ -290,9 +291,10 @@ def load_pairs(snap: Snapshot, directory: Path | None = None) -> Pairs:
     return Pairs(*(s if s.patch == snap.patch else PairSet() for s in (found.final, found.early)))
 
 
-def pairs_due(pairs: Pairs) -> bool:
-    """该去取一份新的了：缺一家的，或者存了两天以上。"""
-    return not (pairs.final and pairs.early) or time.time() - min(pairs.final.made, pairs.early.made) > KEEP
+def pairs_due(pairs: Pairs, early: bool = True) -> bool:
+    """该去取一份新的了：缺一家的，或者存了两天以上。early=False：只看全部的那份。"""
+    used = (pairs.final, pairs.early) if early else (pairs.final,)
+    return not all(used) or time.time() - min(s.made for s in used) > KEEP
 
 
 def _path(snap: Snapshot, directory: Path | None) -> Path:

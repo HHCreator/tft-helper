@@ -65,11 +65,11 @@ def _levels(snap: Snapshot, counts: Counter[str]) -> dict[str, int]:
 
 def swaps(
     snap: Snapshot, board: Sequence[str], *, slots: int = LEVEL, goal: int = GOAL, keep: Collection[str] = (),
-    have: Collection[str] = (), emblems: Sequence[str] = (), top: int = 3,
+    have: Collection[str] = (), emblems: Sequence[str] = (), top: int = 3, most: int = MOST,
 ) -> list[Swap]:
     """board 这几个人，场上最多 slots 个，怎么换能开到 goal 个羁绊，最省的在前。
 
-    keep 不换下去（主 C、主坦）；have 是手里还有的英雄，换上来不花钱；emblems 是手里纹章给的羁绊。凑不出来返回空。
+    keep 不换下去（主 C、主坦）；have 是手里还有的英雄，换上来不花钱；emblems 是手里纹章给的羁绊；most 是最多换上几个。凑不出来返回空。
     """
     board = tuple(u for u in dict.fromkeys(board) if u in snap.units and u != SMEECH)
     names = {snap.name(u) for u in board}
@@ -78,9 +78,9 @@ def swaps(
         if u.id != SMEECH and u.cost and u.traits and snap.name(u.id) not in names and (u.id in have or not u.unlock)
     ]
     owned = [u for u in pool if u in have]
-    found = _search(snap, board, pool, slots, goal, keep, emblems)
+    found = _search(snap, board, pool, slots, goal, keep, emblems, most)
     if owned:                                    # 多换一两个，但都是手里有的，可能更省
-        found += _search(snap, board, owned, slots, goal, keep, emblems)
+        found += _search(snap, board, owned, slots, goal, keep, emblems, most)
     before = _levels(snap, trait_counts(snap, board, emblems))
 
     def judge(out: tuple[str, ...], add: tuple[str, ...]) -> Swap:
@@ -105,7 +105,7 @@ def _varied(ranked: list[Swap], top: int) -> list[Swap]:
 
 
 def _search(
-    snap: Snapshot, board: tuple[str, ...], pool: Sequence[str], slots: int, goal: int, keep: Collection[str], emblems: Sequence[str],
+    snap: Snapshot, board: tuple[str, ...], pool: Sequence[str], slots: int, goal: int, keep: Collection[str], emblems: Sequence[str], most: int,
 ) -> list[tuple[tuple[str, ...], tuple[str, ...]]]:
     """换得最少的那些换法：(换下去的, 换上来的)。羁绊写成二进制的一位，差一个人就开的单独记一份，最后一个人不用一个个试。"""
     bits = {t: 1 << i for i, t in enumerate(t for t, x in snap.traits.items() if not x.unique)}
@@ -143,7 +143,7 @@ def _search(
     def distinct(add: tuple[str, ...], unit: str) -> bool:
         return all(snap.name(unit) != snap.name(u) for u in add)      # 奈德丽这类有两种样子的，只能上一个
 
-    for size in range(MOST + 1):
+    for size in range(most + 1):
         drop = max(0, len(board) + size - slots)
         for out in combinations(movable, drop) if drop <= len(movable) else ():
             counts = trait_counts(snap, (u for u in board if u not in out), emblems)

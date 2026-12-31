@@ -1,32 +1,42 @@
 """对局里什么时候提醒什么（开发者功能）：看现在的局面和选路列的几条路，每条规矩出一两句话。
 
-只管“现在该说什么”，上一次说过什么、换没换首选是 coach.py 的事。不联网、不碰界面。规矩和为什么这样定，写在模型计划书里（只有自己看得到）；
-这里只有规矩本身：
+只管“现在该说什么”，上一次说过什么、换没换首选是 coach.py 的事；升级、搜牌、留多少钱在 economy.py，场上换谁在 lineup.py。
+不联网、不碰界面。规矩和为什么这样定，写在模型计划书里（只有自己看得到）；这里只有规矩本身：
 
 - 商店里来了前三条用得上的四费五费、首选的关键牌，马上说；四阶段起多半定下来了，只说首选用得上的；
+- 场上的人（换下去的不算）商店里正好凑得齐升一星的，也说：临时主 C、主坦升星最快见效；
 - 选秀前一回合（几-3）和选秀时，列最想要的散件和英雄，各给哪条路；
 - 首选的主要英雄还没解锁的，写条件、凑到多少、谁凑得上，赶在打野怪的几-7；别的路要的，手里的人已经够凑齐条件时才说。
   解锁了，只为凑条件上的可以换下来；
 - 装备栏里合得出、列出来的路要的装备才说，有几件就列几件，挑哪件自己定；二阶段连着输的时候不说，连赢三回合以上时说能多拿几块；
-- 到了 4-2，血多就攒钱升 9，血少就说现在搜有几成；
-- 掉了散件、选完海克斯，只说合什么，不催换路。
+- 掉了散件、选完海克斯，只说合什么，不催换路；
+- 装备栏里的神器、光明装备、纹章，说给谁带（gear.py）；
+- 首选最后常带史密奇的，快到 9 级时说临时换谁解锁他（smeech.py）；
+- 快到定阵的回合，最近没怎么看过别人的，提醒看一圈有没有人在用首选的主 C、主坦：抢的人多了要换路，定了再看就晚了。
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import Iterable, Iterator, Sequence
+from typing import TYPE_CHECKING, Iterable, Iterator, Sequence
 
 from tft_helper import itemplan
 from tft_helper.advisor import unlock_text
-from tft_helper.dev.follow import OPEN, fillers, held
-from tft_helper.dev.routes import ODDS, Hand, Planner, Round, Route, hit_chance, round_text
-from tft_helper.vod.game import star_guess
+from tft_helper.dev import gear
+from tft_helper.dev.follow import OPEN, REROLL, fillers, held, side
+from tft_helper.dev.lineup import Stand
+from tft_helper.dev.rivals import Rivals
+from tft_helper.dev.routes import COPIES, LOCK, Hand, Planner, Round, Route, round_text
+from tft_helper.vod.game import position, star_guess
 from tft_helper.vod.now import Now
 from tft_helper.vod.unlock import wanted
+from tft_helper.wide import SMEECH
+
+if TYPE_CHECKING:
+    from tft_helper.dev.smeech import Nine
 
 DEAR = 4                      # 四费五费：不多见，来了就说
 PAIR = 3                      # 四费五费凑到两星就够了
@@ -36,13 +46,11 @@ CAROUSEL, CREEPS = 4, 7       # 每阶段第几回合选秀、打野怪
 WISHES, HEROES = 3, 3         # 选秀的愿望单列几件散件、几个英雄
 STREAK = ((6, 3), (5, 2), (3, 1))        # 连着赢（输）这么多回合以上，每回合多给几块。S19 和以前一样
 HOT = 3                       # 连赢这么多回合以上，值得为它早点合装备
-STEADY = 55                   # 到了 4-2，血比这多就攒钱升 9
-DECIDE = ((4, 1), (4, 3))     # 从哪回合到哪回合说攒钱还是搜牌
-ROLL, XP = 2, 4               # 刷新一次几块；一次买几点经验（也是几块）
 LOCKED = 2                    # 没解锁的最多说几个
 LEVEL_SOON = 1                # 解锁条件要几级起才算的，差这么多级以内才说
 BEFORE_CAROUSEL = re.compile(r"第\s*(\d)\s*阶段选秀前")       # 过了就再也解锁不了
 COUNTED = re.compile(r"(\d+)(个不同的|独特星级总数的)((?:【.+?】或?)+)")      # 要几个不同的人、几颗星加起来
+AROUND, ENOUGH = 1, 4         # 开始定阵的前后这么多回合提醒看一圈别人；最近看过这么多家就不用再说
 MOST = 5                      # 一次最多说几句
 
 
@@ -50,7 +58,7 @@ MOST = 5                      # 一次最多说几句
 class Tip:
     """一句提醒。"""
 
-    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 攒钱 / 搜牌 / 先拿着
+    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 给谁带 / 同行 / 先拿着
     text: str
     units: tuple[str, ...] = ()          # 说的是哪几个英雄、装备：画图标用，也看得出是不是同一件事
     items: tuple[str, ...] = ()
@@ -67,6 +75,9 @@ class Scene:
     planner: Planner
     now: Now
     routes: tuple[Route, ...]
+    rivals: Rivals = field(default_factory=Rivals)       # 同桌别人多半在用谁
+    stand: Stand | None = None                           # 场上的临时主 C、主坦，和该换成谁
+    nine: Nine | None = None                             # 史密奇怎么解锁
 
     @property
     def hand(self) -> Hand:
@@ -80,8 +91,13 @@ class Scene:
         """手里几张。"""
         return (self.hand.copies or {}).get(unit, 0)
 
+    def star(self, unit: str) -> int:
+        """现在几星：照买过几张估的，打的时候看到更高的照看到的。"""
+        seen = next((r.stars for r in reversed(self.now.rounds) if r.board), {})
+        return max(star_guess(self.have(unit)), seen.get(unit, 1))
+
     def name(self, ident: str) -> str:
-        return self.planner.snap.short_name(ident) if ident in self.planner.snap.units else self.planner.snap.name(ident)
+        return self.planner.name(ident)
 
     def names(self, idents: Iterable[str]) -> str:
         return "、".join(self.name(i) for i in idents)
@@ -137,15 +153,28 @@ def closed(planner: Planner, unit: str, now: Round) -> bool:
 
 
 def buying(s: Scene) -> Iterator[Tip]:
-    """商店里来了用得上的四费五费，或者首选的关键牌。"""
+    """商店里来了用得上的四费五费、首选的关键牌，或者场上的人升一星还差的那几张。"""
     keys = {k.key.unit: k.key for r in s.routes[:1] for k in r.keys}
-    for unit in sorted(dict.fromkeys(u for u in s.now.shop if u), key=lambda u: s.routes[0] not in s.using(u)):
-        routes, have, key = s.using(unit), s.have(unit), keys.get(unit)
-        cost = s.planner.snap.unit_cost(unit)
-        if not routes or have >= max(PAIR if cost >= DEAR else 0, key.need if key else 0) or (s.at >= SETTLED and s.routes[0] not in routes):
+    on, sale = s.stand.units if s.stand else s.now.board, Counter(u for u in s.now.shop if u)
+    for unit in sorted(sale, key=lambda u: s.routes[0] not in s.using(u)):
+        routes, have, key, cost = s.using(unit), s.have(unit), keys.get(unit), s.planner.snap.unit_cost(unit)
+        useful = routes and have < max(PAIR if cost >= DEAR else 0, key.need if key else 0) and (s.at < SETTLED or s.routes[0] in routes)
+        star = star_guess(have + sale[unit])
+        lack = COPIES[star] - have if unit in on and have and star > s.star(unit) else 0
+        if lack and s.now.gold is not None and s.now.gold < lack * cost:
+            lack = 0
+        if not useful and not lack:
             continue
-        short = "" if s.now.gold is None or s.now.gold >= cost else f"，还差 {cost - s.now.gold} 块"
-        yield Tip("买", f"{s.name(unit)}（{cost} 费）：{s.called(routes)}用得上" + (f"，手里 {have} 张" if have else "") + short, units=(unit,))
+        said = [f"{s.called(routes)}用得上" if useful else _role(s, unit), f"手里 {have} 张" if have and useful else "",
+                f"买{'了' if lack == 1 else f' {lack} 张'}就 {star} 星" if lack else "",
+                "" if s.now.gold is None or s.now.gold >= cost else f"还差 {cost - s.now.gold} 块"]
+        yield Tip("买", f"{s.name(unit)}（{cost} 费）：{'，'.join(filter(None, said))}", units=(unit,))
+
+
+def _role(s: Scene, unit: str) -> str:
+    """他现在在场上做什么。"""
+    leads = {s.stand.carry: "场上的临时主 C", s.stand.tank: "场上的临时主坦"} if s.stand else {}
+    return leads.get(unit, "场上有他")
 
 
 def wishes(s: Scene) -> Iterator[Tip]:
@@ -220,6 +249,12 @@ def unlocking(s: Scene) -> Iterator[Tip]:
         yield Tip("解锁", f"{text}。最好赶在 {round_text((s.at[0], CREEPS))}", units=(unit, *mine, *shop))
 
 
+def widening(s: Scene) -> Iterator[Tip]:
+    """临时换谁能凑齐羁绊、解锁史密奇。和别的解锁一样，要解锁的人放在第一个。"""
+    if s.nine:
+        yield Tip("解锁", s.nine.text, units=(SMEECH, *s.nine.units))
+
+
 def progress(s: Scene, condition: str) -> tuple[int, int, int] | None:
     """解锁条件要的是几个不同的人、加起来几颗星时，(场上现在凑到多少, 加上备战席上的有多少, 要多少)。别的条件数不出来，是 None。"""
     found = COUNTED.match(condition)
@@ -254,15 +289,22 @@ def crafting(s: Scene) -> Iterator[Tip]:
         return
     worth: Counter[str] = Counter()
     users: dict[str, list[Route]] = {}
+    final: dict[str, str] = {}
     for route, plan in zip(s.routes, s.ready):
         for need in {n.item: n for n in plan.craft}.values():
             worth[need.item] += need.value
             users.setdefault(need.item, []).append(route)
+            final.setdefault(need.item, need.unit)
     if not worth:
         return
     items = sorted(worth, key=lambda i: (users[i][0] is s.routes[0], len(users[i]), worth[i], i), reverse=True)[:CRAFTS]
-    who = [bearer(s, i) for i in items]
-    text = "能合 " + "、".join(f"{s.name(i)}（{s.called(tuple(users[i]))}要{f'，先给 {s.name(w)} 带' if w else ''}）" for i, w in zip(items, who))
+
+    def one(item: str) -> str:
+        who = bearer(s, item, final[item])
+        give = f"，{'' if who == final[item] else '先'}给 {s.name(who)} 带" if who else ""
+        return f"{s.name(item)}（{s.called(tuple(users[item]))}要{give}）"
+
+    text = "能合 " + "、".join(map(one, items))
     if streak >= HOT:
         text = f"连赢 {streak} 回合，" + text
         if s.at[1] not in (CAROUSEL, CREEPS):            # 选秀不打，打野怪不算连胜
@@ -270,37 +312,23 @@ def crafting(s: Scene) -> Iterator[Tip]:
     yield Tip("合装备", text, items=tuple(items))
 
 
-def bearer(s: Scene, item: str) -> str:
-    """场上谁先带这件：平时最常带它的在前。都不常带是空。"""
-    snap = s.planner.snap
+def bearer(s: Scene, item: str, final: str = "") -> str:
+    """场上谁先带这件：最后就归他带的（final）在场上就给他，不在就给临时主 C、主坦里平时也带它的，再是平时最常带它的。
+    该换下去的不算；都不常带是空。"""
+    snap, on = s.planner.snap, s.stand.units if s.stand else s.now.board
+    if final in on:
+        return final
+    often = {u: snap.unit_stats[u].items.index(item) for u in on if u in snap.unit_stats and item in snap.unit_stats[u].items}
+    if leads := [u for u in (s.stand.carry, s.stand.tank) if u in often] if s.stand else []:
+        return min(leads, key=often.__getitem__)
     usual = snap.item_stats[item].units if item in snap.item_stats else ()
-    on = [u for u in s.now.board if item in (snap.unit_stats[u].items if u in snap.unit_stats else ())]
-    return next((u for u in usual if u in s.now.board), on[0] if on else "")
+    return next((u for u in usual if u in on), min(often, key=often.__getitem__, default=""))
 
 
-def saving(s: Scene) -> Iterator[Tip]:
-    """到了 4-2：血多攒钱升 9，血少说现在搜有几成。只有 8 级搜的路才有得选。"""
-    route, health = next(iter(s.routes), None), s.now.health
-    if route is None or health is None or not DECIDE[0] <= s.at <= DECIDE[1] or route.level < 8:
-        return
-    if health > STEADY:
-        yield Tip("攒钱", f"血量 {health}，够稳：默认攒钱升 9 级，不急着把钱搜光")
-        return
-    level, gold, key = s.now.level or 0, s.now.gold or 0, s.planner.carry(route.comp)
-    if key is None or level not in ODDS or s.have(key.unit) >= key.need or key.unit in s.hand.sealed:
-        return
-    cost = to_next_level(s) if level == route.level - 1 else None          # 还差一级的，先算上升级要花的
-    first = f"花 {cost} 块升 {level + 1} 级，再" if cost is not None and gold - cost >= ROLL else ""
-    if first:
-        level, gold = level + 1, gold - cost
-    chance = hit_chance(level, key.cost, key.need, gold // ROLL + 1, s.have(key.unit), round(s.planner.usual[key.unit], 2), s.planner.others(key.unit))
-    yield Tip("搜牌", f"血量 {health}，偏低：{first or f'{level} 级'}把剩下的 {gold} 块都搜掉，{s.name(key.unit)}（有 {s.have(key.unit)} 张）凑到两星大约 {chance:.0%}", units=(key.unit,))
-
-
-def to_next_level(s: Scene) -> int | None:
-    """升到下一级还要花几块：4 块钱 4 点经验。没看清经验时是 None。"""
-    have, need = s.now.last.get("xp") or (0, 0)
-    return -(-(need - have) // XP) * XP if need > have else None
+def wearing(s: Scene) -> Iterator[Tip]:
+    """装备栏里的神器、光明装备、纹章给谁带。"""
+    for item, unit, text in gear.wear(s) if s.routes else ():
+        yield Tip("给谁带", text, units=(unit,) if unit else (), items=(item,))
 
 
 def holding(s: Scene) -> Iterator[Tip]:
@@ -312,7 +340,29 @@ def holding(s: Scene) -> Iterator[Tip]:
         yield Tip("先拿着", f"{s.names(many)}：两条路以上用得上，先别卖", units=tuple(many))
 
 
-RULES = (buying, swapping, unlocking, wishes, crafting, saving, holding)      # 急的在前
+def scouting(s: Scene) -> Iterator[Tip]:
+    """快定阵了，最近没怎么看过别人的：看一圈首选的主 C、主坦有没有人在用。"""
+    if not s.routes or s.rivals.fresh >= ENOUGH:
+        return
+    pick = s.routes[0]
+    leads, since = contested_units(s.planner, pick), LOCK[pick.level][0]
+    if not leads or abs(position(round_text(s.at)) - position(round_text(since))) > AROUND:
+        return
+    using, fresh, seen = f"{s.names(leads)} 有没有人在用", s.rivals.fresh, len(s.rivals.guesses)
+    if fresh:
+        text = f"{'只有' if seen > fresh else '只看过'} {fresh} 家{'是最近看的' if seen > fresh else ''}，再点几个头像看看"
+    else:
+        text = f"有几回合没看别人了，再点几个头像看看：{using}" if seen else f"点右边的头像看一圈别人：{using}，看过的会自己记下来"
+    yield Tip("同行", text + ("。追三星的最怕有人抢" if side(s.planner, pick.comp) == REROLL else ""), units=leads)
+
+
+def contested_units(planner: Planner, route: Route) -> tuple[str, ...]:
+    """这条路最怕被抢的：关键牌里的主 C、主坦。"""
+    tank, keys = planner.tank(route.comp), [k.key for k in route.keys]
+    return tuple(k.unit for k in keys if k.weight > 1 or k.unit == tank)
+
+
+RULES = (buying, swapping, unlocking, widening, wishes, crafting, wearing, scouting, holding)      # 急的在前
 
 
 def tips(scene: Scene) -> tuple[Tip, ...]:

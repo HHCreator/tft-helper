@@ -52,11 +52,16 @@ AUGMENT_AWAY = 13.0                              # 去别人棋盘打的时候�
 # ---- 左边：装备栏和羁绊栏 ----
 # 第一格图标的正中，往下每格加 BENCH_PITCH。量到零点几个像素：对准画面要靠它，差半个像素，推到画面另一头就是两三个
 BENCH_X, BENCH_Y0, BENCH_PITCH, BENCH_SLOTS = 32.6, 283.6, 54.0, 10
+# 超过 10 件时右边再打开一列，第 11 件放这一列最上面，往下和第一列对齐；原来的 10 件不动。少到 10 件又收起来。
+# 开着的时候，整个羁绊栏（图标、人数、名字）往右挪 TRAITS_ASIDE，上下不动
+BENCH_MORE, TRAITS_ASIDE = 57.0, 54.0
+BENCH_SIDES, SIDE_BRIGHT = (67, 111), 18.0       # 第二列格子的左右边框在哪两列像素；比格子外面亮这么多就是开着：量到关着最高 13，开着最低 23
 TRAITS = Box(102, 252, 266, 778, "left")         # 羁绊名字和下面那行小字
 TRAIT_ROWS, TRAIT_Y0, TRAIT_PITCH = 9, 276.0, 53.0
 TRAIT_ACTIVE_X = 137.0                           # 激活的羁绊名字从这里开始（左边留了人数）
 TRAIT_IDLE_X = 113.0                             # 没激活的从这里开始
 TRAIT_COUNT = Box(110, 270, 132, 296, "left")    # 第一行的人数；往下每行加 TRAIT_PITCH
+TRAIT_NEED = Box(108, 284, 158, 304, "left")     # 没激活的，名字下面那行小字“1/3”
 TRAIT_HIDDEN = Box(66, 744, 104, 774, "left")    # 羁绊多于 9 个时最下面的“3+”
 
 # ---- 右边：玩家列表 ----
@@ -70,6 +75,13 @@ TEAM_COLOR, TEAM_STRIPE = (21, 32, 33), 10       # 底色，和它至少有多�
 TEAM_FLAT, TEAM_CLOSE = 5.0, 18.0                # 实测起伏不到 3；颜色一般差不到 4，画面偏暗的录像差 12~14。找错了也不要紧，头像还得对得上
 TEAM_FRAME = Box(1748, 333, 1772, 335, "right")  # 第一个头像边框的上沿，颜色说明几星
 TEAM_STARS = Box(TEAM_X - 19, TEAM_Y0 + 9, TEAM_X + 19, TEAM_Y0 + 21, "right")     # 压在头像下沿的星星
+# 点开别人的棋盘：他那一行整行往左挪 19 个像素，屏幕最右边同一高度多一个朝左的金色三角；羁绊栏、装备栏换成他的，位置不变。
+# 购买框换成一个蓝色的大按钮，可是选秀的时候也是，所以照三角认。三角的尖离屏幕右边约 21.5 个像素，往右每走一个像素上下各宽一个，
+# 右边被屏幕切掉；尖上偏白，往里越来越金。录像的摆放（Place）只要差千分之一，靠右边裁的这一条就会偏两三个像素，所以左右也要挪着找。
+# 自己那一行头像的金圈、连胜的火圈、他自己头像的边也是金色，会伸进这一条的左边，所以要看形状
+ARROW = Box(1894, 140, 1920, 820, "right")
+FACE = Box(1843, -18, 1879, 18, "right")         # 他的头像，正中和三角一样高：照三角的高度往下挪
+NAME = Box(1660, -13, 1800, 13, "right")         # 他的名字，靠右写，再往右是血量
 
 # ---- 打完了 ----
 PLACE = Box(760, 304, 1160, 356)                 # 出局时画面中间的大字“6TH PLACE”
@@ -172,6 +184,22 @@ class Hud:
 
     def bar_visible(self, frame: Frame) -> bool:
         return bar_shown(lambda box: self.crop(frame, box))
+
+    def two_columns(self, frame: Frame) -> bool:
+        """装备超过 10 件，装备栏的第二列开着：每一格左右的边框都比格子外面亮。
+
+        关着时这里是羁绊图标，它的边也亮，可是不会左右两边正好都比外面亮，所以每一格取两边里小的那个。"""
+        left, right = BENCH_SIDES
+        slot = Box(left - 6, BENCH_Y0 - 14, right + 7, BENCH_Y0 + 14, "left")
+        over, a, b = [], 6, 6 + right - left
+        for k in range(BENCH_SLOTS):
+            line = self.crop(frame, slot.moved(dy=k * BENCH_PITCH)).mean(axis=(0, 2))
+            over.append(min(line[a - 1:a + 2].max() - line[a - 5:a - 2].mean(), line[b - 1:b + 2].max() - line[b + 3:b + 6].mean()))
+        return float(np.median(over)) > SIDE_BRIGHT
+
+    def traits_dx(self, frame: Frame) -> float:
+        """羁绊栏往右挪了多少：装备栏的第二列开着时，给它让位置。"""
+        return TRAITS_ASIDE if self.two_columns(frame) else 0.0
 
     def team_dxs(self, frame: Frame) -> list[float]:
         """右边正在显示伤害统计的话，头像那一列比 TEAM_X 往右多少：找到几条底色就有几种可能，靠右的在前；没在显示是空的。

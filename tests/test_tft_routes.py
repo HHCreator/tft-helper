@@ -21,11 +21,12 @@ import pytest  # noqa: E402
 
 from tft_fake import ASHE, DRAVEN, QIYANA, THRESH, details, fake, planner, snap  # noqa: E402,F401  （fixture）
 from tft_helper.data.metatft import MetaTftError  # noqa: E402
+from tft_helper.data.pairs import Around, Pairs, PairSet  # noqa: E402
+from tft_helper.data.tactics import SiteError  # noqa: E402
 from tft_helper.dev import routes, routes_load  # noqa: E402
 from tft_helper.dev.routes import KINDS, Advice, Hand, Planner, hit_chance  # noqa: E402
 from tft_helper.kit import cli  # noqa: E402
 from tft_helper.kit.cache import CachingClient  # noqa: E402
-from tft_helper.kit.sites import SiteError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -271,8 +272,11 @@ def test_command_line_follows_the_board(run):
     first, second, *_ = json.loads(out)["routes"]
     assert code == 0 and first["picked"] and first["name"] == "非主流 奇亚娜" and first["clues"]["海克斯和纹章"] == 1
     assert second["name"] == "古典乐 锤石" and second["score"] > first["score"]
-    code, out, _ = run("--on", "艾希", "--rival", "艾希=6", "--round", "2-2", "--have", "艾希=3")
-    assert code == 0 and "可是有人抢，预计只有第 " in out
+    crowded = ["--round", "2-5", "--have", "艾希=5", "--on", "艾希", "安妮", "璐璐", "塔里克", "吉格斯", "--rival"]
+    code, out, _ = run(*crowded, "艾希=2")
+    assert code == 0 and "手里的东西最指着 主宰 艾希，可是有人抢，预计只有第 " in out
+    code, out, _ = run(*crowded, "艾希=6")
+    assert code == 0 and "主宰 艾希" not in out.split("要换路")[0]
     code, out, _ = run("--have", "德莱文=7", "--round", "3-5")
     assert code == 0 and "照 花式射手 德莱文 搭" in out and "这个等级常上 " in out
 
@@ -302,13 +306,15 @@ def test_other_site_being_down_is_only_a_note(run, monkeypatch):
     assert code == 0 and "没和 tactics.tools 核对" in err and "→ " in out
 
 
-def test_without_the_other_site(run, monkeypatch):
-    """打包的程序里没有多网站核对：只用 MetaTFT 的，也不提醒。"""
-    monkeypatch.setattr(routes_load, "place_gaps", None)
-    code, out, err = run("无尽")
-    assert code == 0 and "tactics.tools" not in out + err and "→ " in out
-    code = "import sys; sys.modules['tft_helper.kit.sites'] = None\nfrom tft_helper.dev import routes_load\nassert routes_load.place_gaps is None\n"
-    subprocess.run([sys.executable, "-c", code], check=True, env=os.environ | {"PYTHONPATH": str(ROOT / "src")})
+def test_pair_data_is_renewed_when_it_is_old(planner, monkeypatch):
+    """谁和谁搭：两天内取过的接着用；旧了、没有就去取一份，别的都不动；没取到还用原来的。"""
+    asked, ready = [], Pairs(PairSet("编的", made=time.time(), units={"谁": Around((1000, 4.5))}))
+    monkeypatch.setattr(routes_load, "fetch_pairs", lambda snap, early: asked.append(early) or (ready, []))
+    renewed = routes_load.renew_pairs(planner)
+    assert asked == [False] and renewed.pairs is ready and renewed is not planner and not planner.pairs and renewed.comps is planner.comps
+    assert routes_load.renew_pairs(renewed) is None and len(asked) == 1
+    monkeypatch.setattr(routes_load, "fetch_pairs", lambda snap, early: (Pairs(), ["连不上 tactics.tools"]))
+    assert routes_load.renew_pairs(planner) is None
 
 
 def test_command_line_needs_no_gui_and_the_public_part_no_dev_code():
@@ -341,7 +347,7 @@ def window(qapp, snap, planner):
     window = Overlay(DataStore(), on_quit=lambda: None)
     window.dev = DevFeatures(window)
     page = window.dev.routes
-    page._load = lambda client, snap, progress=None: (planner, "")
+    page._load, page._renew = lambda client, snap, progress=None: (planner, ""), lambda planner: None
     yield window
     window.dev.close()
     window.close()
@@ -413,9 +419,12 @@ def test_page_counts_rivals(qapp, window, snap):
     page._step_copies("DA_Ashe19", 1)
     crowd = lambda: next(b for b in page.crowds if b.unit == "DA_Ashe19")  # noqa: E731
     assert crowd().text().startswith("艾希 约 ") and not crowd().isChecked()
-    for _ in range(6):
+    crowd().stepped.emit("DA_Ashe19", 1)
+    assert crowd().text() == "艾希 1 家" and "同行让它差" in page.text()
+    for _ in range(5):
         crowd().stepped.emit("DA_Ashe19", 1)
-    assert crowd().text() == "艾希 6 家" and page.hand().rivals == {"DA_Ashe19": 6} and "同行让它差" in page.text()
+    assert crowd().text() == "艾希 6 家" and page.hand().rivals == {"DA_Ashe19": 6}
+    assert ASHE not in [r.comp.id for r in page.advice.routes]                 # 抢的人太多，这条不列了；点过的按钮还在，改得回来
 
 
 def test_page_takes_the_chosen_augments(qapp, window, snap):

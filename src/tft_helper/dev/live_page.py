@@ -1,10 +1,13 @@
 """小窗的“实时”页（开发者功能）：正在打的这一局，现在该留意什么，手里的东西最指着哪三条路。
 
-认画面在 watch.py，排路和提醒在 coach.py、tips.py，这里只管显示，从上往下是：
+认画面在 watch.py，排路和提醒在 coach.py（后面还有 economy.py、lineup.py、picks.py、gear.py、smeech.py、rivals.py、tips.py），写成话在 wording.py，
+这里只管显示，从上往下是：
 
 - 现在的局面：第几回合、几级、多少金币、血量、连赢（连输）几回合。小窗盖住了哪样，也写在这里；
-- 首选哪条路、为什么：换过的写哪回合换的；
-- 现在该留意的几件事，急的在前；
+- 正在几选一时，每张海克斯（锻造器里的每件装备）好在哪、选哪张；
+- 首选哪条路、为什么：换过的写哪回合换的；看过别人的棋盘以后，写它的主 C、主坦有几家在用；
+- 这回合升不升级、搜不搜牌、留几块钱；场上换谁能多开羁绊，来了后期的牌要不要上；
+- 现在该留意的别的事，急的在前；
 - 打完野怪到几-1 时，几条路并排比：能合的核心装备、场上留得下几个、主 C 凑得齐的机会、最晚哪回合转；
 - 三条路，和“选路”页的一样：三条一直都列着，首选只是现在最合的一条。
 
@@ -20,40 +23,43 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from tft_helper.dev import follow
+from tft_helper.dev import follow, wording
 from tft_helper.dev.coach import View
 from tft_helper.dev.journal import Journal
 from tft_helper.dev.replay import Replay
 from tft_helper.dev.routes import Planner, round_text
-from tft_helper.dev.routes_page import RouteCard, RoutesPage, card_keys_html, card_why_html, flow_box
+from tft_helper.dev.routes_page import RouteCard, RoutesPage, card_augments_html, card_keys_html, card_why_html, flow_box
 from tft_helper.dev.tips import Scene, Tip, Weighing
 from tft_helper.dev.watch import NOTE_WATCHING, LiveView, LiveWatcher
+from tft_helper.data.snapshot import Snapshot
 from tft_helper.settings import dev_dir
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.live import ScreenWorker
 from tft_helper.ui.overlay import Overlay, clear_rows, rich_label, scroll
-from tft_helper.ui.theme import DIM, GOOD, LINK, STAR, WARN, dim, e, span
+from tft_helper.ui.theme import DIM, GOOD, LINK, STAR, TEXT, WARN, dim, e, span
 from tft_helper.ui.widgets import ItemTile, PortraitRow
 from tft_helper.vision.screen import Rect, window_rect
 from tft_helper.vod.store import READINGS
 
 SETTING = "live_advice"
 RETRY_MS = 30_000                        # 阵容详情没下载下来，隔这么久再试一次
-KIND_COLORS = {"买": GOOD, "换下": LINK, "解锁": "#dc96ff", "选秀": STAR, "合装备": "#62b0f5", "攒钱": GOOD, "搜牌": WARN, "先拿着": DIM}
+KIND_COLORS = {"买": GOOD, "换下": LINK, "解锁": "#dc96ff", "选秀": STAR, "合装备": "#62b0f5", "给谁带": "#62b0f5", "攒钱": GOOD, "搜牌": WARN, "先拿着": DIM,
+               "升级": "#4da3ff", "场上": LINK, "交装备": "#62b0f5", "同行": "#ff9f43"}
 MOST_PICTURES = 3                        # 一句提醒前面最多画几个图标
 WAITING = "进了对局会自己开始看：前三条路从 2-1 起列，要开着游戏的“窗口化”。"
 
 
-def situation_html(view: View) -> str:
-    """现在的局面写成一行。"""
-    now = view.now
+def situation_html(view: View, planner: Planner | None = None) -> str:
+    """现在的局面写成一行，场上的临时主 C、主坦写在下面。"""
+    now, stand = view.now, view.stand
     if now is None:
         return ""
     parts = [f"{now.level} 级" if now.level else "", f"{now.gold} 块" if now.gold is not None else "",
              f"血 {now.health}" if now.health is not None else ""]
     if now.streak:
         parts.append(span(f"连{'赢' if now.streak > 0 else '输'} {abs(now.streak)}", GOOD if now.streak > 0 else WARN))
-    return f"<b>{now.stage}</b>　" + "　".join(p for p in parts if p)
+    leads = "，".join(f"{what} {e(planner.name(u))}" for what, u in (("主 C", stand.carry), ("主坦", stand.tank)) if u) if stand and planner else ""
+    return f"<b>{now.stage}</b>　" + "　".join(p for p in parts if p) + (f"<br>{dim(f'场上临时{leads}')}" if leads else "")
 
 
 def pick_html(view: View) -> str:
@@ -65,6 +71,21 @@ def pick_html(view: View) -> str:
     fresh = view.since == round_text(view.now.hand.now)
     since = "" if not view.since else f"，{view.since} 起" if not fresh else ""
     return f"首选 {span(e(view.pick.comp.name), STAR, bold=True)}{dim(since)}" + (f"：{e(view.why)}" if view.why else "")
+
+
+def choice_html(view: View, snap: Snapshot) -> str:
+    """正在几选一：每张好在哪，最合的那张打星；海克斯还没换过、又不打算选的，先换一张看看。"""
+    choice = view.choice
+    if choice is None:
+        return ""
+    rows = []
+    for card in choice.cards:
+        best, tier = card.id == choice.best, snap.tier(card.id)
+        kinds = snap.augments[card.id].kinds[:1] if card.id in snap.augments else ()
+        what = "、".join(x for x in (f"{tier} 档" if tier else "", *kinds) if x)
+        rows.append(("★ " if best else "　 ") + span(e(snap.name(card.id)), STAR if best else TEXT, bold=best) + dim(f"（{what}）" if what else "") + f"：{e(card.text)}")
+    swap = "、".join(e(snap.name(a)) for a in choice.swap)
+    return span(choice.kind, "#dc96ff", bold=True) + dim("　照现在列着的几条路和局面比的") + "".join(f"<br>{row}" for row in rows) + (f"<br>{dim(f'还能换的先换一张看看：{swap}')}" if swap else "")
 
 
 def weighing_html(titles: dict[str, str], rows: Sequence[Weighing], name: Callable[[str], str]) -> str:
@@ -125,6 +146,7 @@ class LivePage(QWidget):
         super().__init__()
         self.icons = icons
         self.live = LiveView()
+        self.plans: list[TipRow] = []            # 升级、搜牌、场上换谁
         self.tips: list[TipRow] = []
         self.cards: list[RouteCard] = []
         self._shown: dict[str, Any] = {}         # 每一块现在显示的是照什么画的：没变的不重画，不然滚动、悬停都会断
@@ -153,12 +175,17 @@ class LivePage(QWidget):
         inner.setSpacing(6)
         self.after = rich_label()
         inner.addWidget(self.after)
+        self.choice = rich_label()
+        inner.addWidget(self.choice)
         self.pick = rich_label()
         inner.addWidget(self.pick)
-        self.tip_list = QVBoxLayout()
-        self.tip_list.setSpacing(5)
-        self.tip_list.addStretch(0)
-        inner.addLayout(self.tip_list)
+        self.crowd = rich_label()
+        inner.addWidget(self.crowd)
+        self.plan_list, self.tip_list = QVBoxLayout(), QVBoxLayout()
+        for rows in (self.plan_list, self.tip_list):
+            rows.setSpacing(5)
+            rows.addStretch(0)
+            inner.addLayout(rows)
         self.weighing = rich_label()
         inner.addWidget(self.weighing)
         self.list = QVBoxLayout()
@@ -172,17 +199,22 @@ class LivePage(QWidget):
     def set_view(self, live: LiveView) -> None:
         self.live = live
         view, planner = live.view, live.planner
-        _put(self.now, situation_html(view))
+        _put(self.now, situation_html(view, planner))
         watching = live.note == NOTE_WATCHING
         _put(self.note, span(f"● {live.note}", GOOD, size=10) if watching else dim(live.note, 10))
         _put(self.lost, span(f"小窗盖住了{'、'.join(live.lost)}，看不到：挪开一点。", WARN, size=11) if live.lost and watching else "")
         waiting = view.now is None and not live.after
         _put(self.after, "<br>".join(e(line) for line in live.after) if live.after else dim(WAITING) if waiting else "")
+        _put(self.choice, choice_html(view, planner.snap) if planner else "")
         _put(self.pick, pick_html(view))
+        crowd = wording.crowd(planner, view) if planner else ""
+        _put(self.crowd, f"{span('同行', KIND_COLORS['同行'], bold=True)}　{e(crowd)}" if crowd else "")
+        plans = wording.plans(planner, view) if planner else ()
+        self._fill("plans", (plans, planner), self.plan_list, self.plans, lambda: [TipRow(self.icons, planner, tip) for tip in plans])
         self._fill("tips", (view.tips, planner), self.tip_list, self.tips, lambda: [TipRow(self.icons, planner, tip) for tip in view.tips])
         if self._changed("weighing", (view.weighing, planner)):
             titles = Scene(planner, view.now, view.routes).titles if view.weighing else {}
-            _put(self.weighing, weighing_html(titles, view.weighing, lambda i: _short(planner, i)))
+            _put(self.weighing, weighing_html(titles, view.weighing, planner.name if planner else str))
         self._fill("cards", self._looks(view, planner), self.list, self.cards, lambda: self._cards(view, planner))
 
     def _changed(self, name: str, of: Any) -> bool:
@@ -205,7 +237,7 @@ class LivePage(QWidget):
             return None
         hand = view.now.hand
         mine = follow.held(hand)
-        return planner, [(r.comp.id, r.items, r.ready, card_why_html(planner, mine, r), card_keys_html(planner, r, view.now.unlocked),
+        return planner, [(r.comp.id, r.items, r.ready, card_why_html(planner, mine, r), card_keys_html(planner, hand, r, view.now.unlocked), card_augments_html(planner, hand, r),
                           [(u, u in mine) for u in follow.fillers(planner, hand, r.comp)]) for r in view.routes]
 
     def _cards(self, view: View, planner: Planner | None) -> list[RouteCard]:
@@ -219,8 +251,8 @@ class LivePage(QWidget):
 
     def text(self) -> str:
         """这一页现在显示的文字（测试用）。"""
-        labels = [self.now, self.note, self.lost, self.after, self.pick, *(t.label for t in self.tips), self.weighing,
-                  *(x for c in self.cards for x in (c.label, c.why, c.team, c.keys))]
+        labels = [self.now, self.note, self.lost, self.after, self.choice, self.pick, self.crowd, *(t.label for t in (*self.plans, *self.tips)),
+                  self.weighing, *(x for c in self.cards for x in (c.label, c.why, c.team, c.keys, c.augments))]
         return "\n".join(label.text() for label in labels if not label.isHidden())
 
 
@@ -229,10 +261,6 @@ def _put(label: QLabel, html: str) -> None:
     if label.text() != html:
         label.setText(html)
     label.setVisible(bool(html))
-
-
-def _short(planner: Planner, ident: str) -> str:
-    return planner.snap.short_name(ident) if ident in planner.snap.units else planner.snap.name(ident)
 
 
 # ---- 接到小窗上 ----------------------------------------------------------------
@@ -348,8 +376,7 @@ class LiveFeature(QObject):
 
     def _mark(self) -> None:
         """有新的首选、新的提醒，又没在看这一页：标签上加个圆点。"""
-        view = self.page.live.view
-        now = (view.pick.comp.id if view.pick else "", tuple(t.about for t in view.tips))
+        now = wording.about(self.page.live.view)
         if self.window.pages.currentIndex() == self.tab:
             self._told = now
         new = now != self._told and any(now)

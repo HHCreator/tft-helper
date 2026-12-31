@@ -4,4 +4,9 @@
 从 0.4.0 起是单独的软件（HHCreator/tft-helper）：单独下载、检查更新、卸载。
 """
 
-__version__ = "0.6.2"
+import os
+
+# numpy 算矩阵时默认每个 CPU 核开一个线程，算完还要空转一会儿。我们的矩阵都很小，多开只是和游戏抢 CPU。要在导入 numpy 以前写好
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
+__version__ = "0.7.0"

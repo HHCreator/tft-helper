@@ -133,7 +133,12 @@ class Screen:
     health: tuple[int, int] = (100, 1)
     items: tuple[str, ...] = ()                    # "" 是空格：刚拖走一件，下面的还没补上来
     augments: tuple[str, ...] = ()
-    away: str = ""                                 # "" 看自己；other 看别人；choice 三选一；out 出局画面；result 结算页；lobby 回到大厅
+    away: str = ""                                 # "" 看自己；other 看别人或者选秀；choice 三选一；out 出局画面；result 结算页；lobby 回到大厅
+    who: int = 0                                   # other 时点开的是第几个人（1~7），0 是没点开谁：选秀
+    theirs: TraitPanel = TraitPanel(())            # 他的羁绊栏
+    order: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 7) # 玩家列表里别人从上到下是第几个人
+    twins: tuple[int, ...] = ()                    # 这几个人的小小英雄一样
+    pointer: bool = False                          # 鼠标还压在点开的那个人的头像上
     cards: tuple[str, ...] = ()                    # 三选一的三张海克斯，或者面板上的几件装备（id）
     damage: tuple[int, ...] = ()                   # 每回合打完那几秒，右边换成伤害统计
     team: tuple[str, ...] = ()                     # 伤害统计里从上到下是哪些英雄
@@ -144,6 +149,15 @@ class Screen:
     lit: tuple[int, ...] = ()                      # 商店里哪几格带高亮
     place: int = 0                                 # 出局画面和结算页：第几名
     final: tuple[str, ...] = ()                    # 结算页上自己最后的棋盘
+
+
+PEOPLE = ("", "Acorn lil", "Bumblebee lil", "Cat lil", "Dragonfly lil", "Elm lil", "Fishing Rod lil", "Goose lil")      # 玩家列表里别人的名字
+OPENED = 19                                        # 点开了谁，他那一行往左挪这么多个像素
+
+
+def two(s: Screen) -> bool:
+    """装备超过 10 件，装备栏开着两列。"""
+    return len(s.items) > H.BENCH_SLOTS
 
 
 @lru_cache(maxsize=None)
@@ -228,7 +242,8 @@ class Painter:
             self._text(d, 960, y - 42, "YOU FINISHED", 17, fill=(176, 171, 151))
             self._text(d, 960, y, f"{ordinal(s.place)} PLACE", 50, fill=(237, 228, 210))
             return np.asarray(image.convert("L").convert("RGB"))
-        self._traits(d, s.panel if s.away != "other" else TraitPanel(()))
+        self._looking(image, d, s)
+        self._traits(d, *((s.theirs, 0) if s.away == "other" else (s.panel, H.TRAITS_ASIDE * two(s))))
         if s.away:
             if s.away == "choice":
                 if s.cards and s.cards[0] in self.snap.items:      # 选装备：从屏幕底部滑上来的面板，盖住商店，装备栏还看得见
@@ -254,29 +269,61 @@ class Painter:
         return np.asarray(image)
 
     def _bench(self, image: Image.Image, d: ImageDraw.ImageDraw, s: Screen) -> None:
-        for k in range(H.BENCH_SLOTS):
-            y = H.BENCH_Y0 + k * H.BENCH_PITCH
+        """装备栏。超过 10 件时右边再打开一列，格子有亮一点的边框。"""
+        for k in range(H.BENCH_SLOTS * (1 + two(s))):
+            right, down = divmod(k, H.BENCH_SLOTS)
+            x, y = H.BENCH_X + right * H.BENCH_MORE, H.BENCH_Y0 + down * H.BENCH_PITCH
+            d.rectangle([x - 22, y - 22, x + 22, y + 22], fill=(16, 20, 26), outline=(92, 98, 88) if right else None)
             if k < len(s.items) and s.items[k]:
                 icon = Image.fromarray(pattern(s.items[k])[..., :3]).resize((38, 38), Image.LANCZOS)
-                paste(image, icon, H.BENCH_X - 19, y - 19)
-            else:
-                d.rectangle([H.BENCH_X - 22, y - 22, H.BENCH_X + 22, y + 22], fill=(16, 20, 26))
+                paste(image, icon, x - 19, y - 19)
+
+    def _rows(self, s: Screen) -> list[int]:
+        """玩家列表从上到下是第几个人，自己是 0。"""
+        rows = list(s.order)
+        rows.insert(s.health[1] - 1, 0)
+        return rows[:H.PLAYERS]
 
     def _players(self, d: ImageDraw.ImageDraw, s: Screen) -> None:
-        """右边的玩家列表：自己的血量字大；别人的血量在更右边，框里只有名字的几个字母。或者几秒伤害统计。"""
+        """右边的玩家列表：自己的血量字大；别人的血量在更右边，框里只有名字的几个字母，点开了的那一行整行往左挪一点。或者几秒伤害统计。"""
         middle = (H.HEALTH.x0 + H.HEALTH.x1) / 2
         stats = bool(s.damage or s.team)
-        for k in range(H.PLAYERS):
+        for k, who in enumerate(self._rows(s)):
             y = (H.HEALTH.y0 + H.HEALTH.y1) / 2 + k * H.HEALTH_PITCH
-            d.rectangle([self._x(1700, "right"), y - 24, self._x(1915, "right"), y + 24], fill=(20, 28, 32))
+            d.rectangle([self._x(1700, "right"), y - 24, self._x(1920, "right"), y + 24], fill=(20, 28, 32))
             if k == (0 if stats else s.health[1] - 1):
                 self._digits(d, middle, y, s.health[0], 16, "right")
             elif stats:
                 if k == 1:
                     self._text(d, 1800, y, "Damage Dealt", 13, "right")
             else:
-                self._text(d, 1780, y, f"player {'abcdefgh'[k]}lil", 13, "right")
-                self._digits(d, 1842, y, 77 - 6 * k, 10, "right")
+                x = OPENED if s.away == "other" and who and who == s.who else 0
+                self._text(d, 1812 - x, y, PEOPLE[who], 13, "right", "rm")
+                self._digits(d, 1842 - x, y, 77 - 6 * k, 10, "right")
+
+    def _looking(self, image: Image.Image, d: ImageDraw.ImageDraw, s: Screen) -> None:
+        """玩家列表里每个人的头像。点开了谁，他那一行往左挪一点、多一圈亮边，屏幕最右边多一个朝左的三角；购买框换成一个蓝色的大按钮。"""
+        if s.damage or s.team:
+            return
+        for k, who in enumerate(self._rows(s)):
+            x, y = self._x(1880, "right"), (H.HEALTH.y0 + H.HEALTH.y1) / 2 + k * H.HEALTH_PITCH
+            if s.away == "other" and who and who == s.who:
+                x -= OPENED
+                d.ellipse([x - 24, y - 24, x + 24, y + 24], fill=(246, 236, 180))
+                tip, end = self._x(1898, "right"), self._x(1920, "right")
+                d.polygon([(tip, y), (end, y - 22), (end, y + 22)], fill=(185, 157, 93))
+                d.polygon([(tip + 9, y), (end, y - 13), (end, y + 13)], fill=(123, 95, 38))
+                d.polygon([(tip, y), (tip + 4, y - 4), (tip + 4, y + 4)], fill=(213, 204, 176))
+            elif not who:          # 自己的头像大一圈，外面是金圈；连胜时圈外还冒着火：都伸到三角那一条里，也是金色
+                d.polygon([(x + r * np.cos(a), y + r * np.sin(a)) for a, r in zip(np.linspace(0, 2 * np.pi, 41), [29, 39] * 21)], fill=(236, 170, 62))
+                d.ellipse([x - 31, y - 31, x + 31, y + 31], fill=(20, 28, 32), outline=(226, 182, 78), width=6)
+            face = Image.fromarray(pattern(f"tactician{s.twins[0] if who in s.twins else who}")[..., :3]).resize((40, 40), Image.LANCZOS)
+            image.paste(face, (round(x - 20), round(y - 20)))
+            if s.pointer and s.away == "other" and who and who == s.who:
+                hand = [(-5, -9), (-5, 13), (0, 9), (6, 19), (12, 16), (7, 7), (15, 7)]
+                d.polygon([(x + dx, y + dy) for dx, dy in hand], fill=(232, 222, 196), outline=(40, 34, 28))
+        if s.away == "other":
+            d.rounded_rectangle([self._x(831, "center"), 939, self._x(1089, "center"), 1020], 8, fill=(26, 84, 140))
 
     def _damage(self, image: Image.Image, d: ImageDraw.ImageDraw, s: Screen) -> None:
         """伤害统计：每个英雄一行，头像（边框的颜色说明几星，下沿压着星星）和伤害。"""
@@ -358,20 +405,22 @@ class Painter:
             self._text(d, 330, 32, "RANK 36  4.5 AVG. PLACE", 24)
         return np.asarray(image)
 
-    def _traits(self, d: ImageDraw.ImageDraw, panel: TraitPanel) -> None:
+    def _traits(self, d: ImageDraw.ImageDraw, panel: TraitPanel, aside: float = 0) -> None:
         for r, row in enumerate(panel.rows):
             y = H.TRAIT_Y0 + r * H.TRAIT_PITCH
-            d.rectangle([60, y - 22, 300, y + 26], fill=(22, 28, 34))
-            x = H.TRAIT_ACTIVE_X if row.active else H.TRAIT_IDLE_X
+            d.rectangle([60 + aside, y - 22, 300 + aside, y + 26], fill=(22, 28, 34))
+            d.regular_polygon((87 + aside, y + 3, 21), 6, 30, fill=(96, 70, 40) if row.active else (52, 58, 62),
+                              outline=(150, 128, 92) if row.active else (112, 118, 120), width=2)        # 羁绊图标，边框亮一点
+            x = aside + (H.TRAIT_ACTIVE_X if row.active else H.TRAIT_IDLE_X)
             self._text(d, x, y, self.snap.name(row.trait), 17, "left", "lm")
             points = self.snap.traits[row.trait].breakpoints
             if row.active:
-                d.rectangle([108, y - 14, 133, y + 24], fill=(120, 80, 30))
-                self._digits(d, 121, y + 7, row.count, 13, "left")
+                d.rectangle([108 + aside, y - 14, 133 + aside, y + 24], fill=(120, 80, 30))
+                self._digits(d, 121 + aside, y + 7, row.count, 13, "left")
             else:
                 self._text(d, x, y + 18, f"{row.count}/{points[0]}", 15, "left", "lm")
         if panel.hidden:
-            self._text(d, 85, 759, f"{panel.hidden}+", 20, "left")
+            self._text(d, 85 + aside, 759, f"{panel.hidden}+", 20, "left")
 
     def _bar(self, d: ImageDraw.ImageDraw, s: Screen) -> None:
         def box(b: H.Box, fill) -> None:

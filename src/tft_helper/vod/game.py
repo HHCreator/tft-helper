@@ -18,7 +18,7 @@ from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.follow import emblem_traits
 from tft_helper.vod.board import BoardGuess, Clue, TraitCount, TraitPanel, TraitTable, solve_game
 from tft_helper.vod.hud import TEAM_ROWS, TRAIT_ROWS
-from tft_helper.vod.icons import UNSURE
+from tft_helper.vod.icons import ALIKE, UNSURE
 from tft_helper.vod.reader import Reading, clearness
 from tft_helper.vod.unlock import Errand, errands
 
@@ -631,7 +631,10 @@ def benches(readings: Sequence[Reading], end: float) -> list[Span]:
 
 
 def _sure(found: list[Span], seen: Callable[[float, float], float]) -> list[Span]:
-    """没把握的图标：前后连着看到 SURE_AFTER 秒以上的才算，不然当没认出来。鼠标压在空格子上，一眼就过去了。"""
+    """没把握的图标：前后连着看到 SURE_AFTER 秒以上，其中有一眼认得清清楚楚的才算，不然当没认出来。
+
+    鼠标压在空格子上，一眼就过去了。可是有的窗口里空格子自己就像某件装备，一像就是几分钟，只是从来没有把握；
+    真的装备没被压着时都有把握（图标太像的几种除外，见 ALIKE）。"""
     plain = [[i.removeprefix(UNSURE) for i in span.value] for span in found]
 
     def lasts(k: int, item: str) -> bool:
@@ -640,7 +643,8 @@ def _sure(found: list[Span], seen: Callable[[float, float], float]) -> list[Span
             first -= 1
         while last + 1 < len(found) and plain[last + 1].count(item) >= count:
             last += 1
-        return seen(found[first].t0, found[last].t1) >= SURE_AFTER
+        clear = ALIKE.search(item) or any(span.value.count(item) >= count for span in found[first:last + 1])
+        return bool(clear) and seen(found[first].t0, found[last].t1) >= SURE_AFTER
 
     return [Span(span.t0, span.t1, tuple(item if raw == item or lasts(k, item) else "" for raw, item in zip(span.value, plain[k])))
             for k, span in enumerate(found)]
@@ -901,7 +905,8 @@ def final_comp(game: Game, snap: Snapshot) -> tuple[str, int, tuple[str, ...], i
     return "", 0, boards[-1][1] if boards else (), end
 
 
-def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: float) -> list[Game]:
+def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: float, live: float | None = None) -> list[Game]:
+    """live：正打到第几秒（now.py）。看完整局再算的不给。"""
     readings = sorted(readings, key=lambda r: r.t)
     covered = _covered(spans(readings, "traits", end))
     games = []
@@ -915,7 +920,7 @@ def build(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, end: f
             timeline = [s for s in timeline if s.t0 < over] or timeline[:1]
             stop = over
             part = [r for r in part if r.kind == "result" or r.t <= over + AFTERMATH]
-        games.append(_build_one(timeline, part, snap, table, stop, over is not None, covered))
+        games.append(_build_one(timeline, part, snap, table, stop, over is not None, covered, live))
     return games
 
 
@@ -991,7 +996,7 @@ def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]
     return out
 
 
-def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float, over: bool, covered: bool) -> Game:
+def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float, over: bool, covered: bool, live: float | None) -> Game:
     level = levels(readings, end)
     health, traits, bar = healths(readings, end), spans(readings, "traits", end), spans(readings, "bar", end)
     after_fight = teams(readings, timeline)
@@ -1060,8 +1065,11 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
         r.size = max(count or (r.level + extra if r.level else 0), len(r.fought)) or None
         last_change = max((s.t0 for s in traits if t0 <= s.t0 < t1), default=t0)
         r.set_at = max(t0 + PLANNING, last_change + 1)
-        pending += Counter(e.unit for e in r.bought if e.t <= r.set_at)
-        maybe += [e for e in trades if e.kind == "maybe" and e.t <= r.set_at]
+        placed = r.set_at
+        if live is not None and t0 <= live < t0 + PLANNING:      # 这回合还在备战：羁绊栏、人数最后一次变了以后才买的，还没上场
+            placed = max([last_change, *(x.t for x in readings if x.kind == "units" and t0 <= x.t < t1)]) + 1
+        pending += Counter(e.unit for e in r.bought if e.t <= placed)
+        maybe += [e for e in trades if e.kind == "maybe" and e.t <= placed]
         if panels and r.size:
             clues.append(Clue(panels, r.size, dict(pending), tuple(worn.elements()),
                               tuple(u for e in maybe for u in e.options),
@@ -1069,8 +1077,8 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
             pending, maybe = Counter(), []
         else:
             clues.append(None)
-        pending += Counter(e.unit for e in r.bought if e.t > r.set_at)
-        maybe += [e for e in trades if e.kind == "maybe" and e.t > r.set_at]
+        pending += Counter(e.unit for e in r.bought if e.t > placed)
+        maybe += [e for e in trades if e.kind == "maybe" and e.t > placed]
         rounds.append(r)
 
     previous: BoardGuess | None = None

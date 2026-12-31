@@ -20,7 +20,6 @@ from tft_helper.data.models import Comp, comp_tier
 from tft_helper.data.snapshot import MIN_SHARE, Snapshot
 from tft_helper.data.tactics import GAP, MATCH, SITE, SIZE_STEP, SiteError, StatComp, StatSite, closest, doublings, load_site, pair_stats, similarity
 from tft_helper.data.tactics import disagree as too_far
-from tft_helper.data.tactics import place_gaps as place_gaps      # dev/routes_load.py 从这里取
 from tft_helper.kit.cli import Kit, build_label, emit_json, find_comp, pct
 from tft_helper.kit.sites import ACADEMY, Guide, SiteClient, parse_academy
 

@@ -30,6 +30,7 @@ def boxes(hud: Hud, frame: Frame) -> list[tuple[str, Box]]:
             for k in range(H.TEAM_ROWS)]
     x, y = H.AUGMENT_CENTER
     out.append(("augments", Box(x - 1.5 * H.AUGMENT_PITCH, y - 22, x + 1.5 * H.AUGMENT_PITCH, y + 22)))
+    out.append(("", H.ARROW))
     return out
 
 
@@ -44,7 +45,7 @@ def values(frame: Frame, reader: HudReader) -> dict[str, Any]:
         "shop": reader.shop_names(frame, costs), "costs": costs, "traits": reader.traits(frame),
         "items": reader.items.read(hud, frame) if reader.items else None,
         "augments": reader.augments.read(hud, frame) if reader.augments else None,
-        "team": reader.team(frame),
+        "team": reader.team(frame), "row": reader.looking_at(frame),
     }
 
 
@@ -81,8 +82,11 @@ def describe(frame: Frame, v: dict[str, Any], snap: Snapshot) -> str:
     traits = v["traits"]
     rows = UNREAD if traits is None else "，".join(
         f"{name(t)}{'' if a else '（没激活）'} {'?' if c is None else c}" for t, c, a in traits["rows"])
+    bar = "看得见" if v["bar"] else "看不见（在看别人、三选一，或者没对准）"
+    if v["row"]:
+        bar = f"看不见，点开了玩家列表里高 {v['row']:.0f} 的那一行：下面的羁绊和装备是他的"
     lines = [
-        f"{int(frame.t // 60)}:{int(frame.t % 60):02d}  底部那一条{'看得见' if v['bar'] else '看不见（在看别人、三选一，或者没对准）'}",
+        f"{int(frame.t // 60)}:{int(frame.t % 60):02d}  底部那一条{bar}",
         f"  回合 {show(v['stage'])}，等级 {show(v['level'])}，经验 {show(v['xp'])}，金币 {show(v['gold'])}，"
         f"人数 {show(v['6/6'])}，血量和名次 {show(v['hp'])}",
         "  商店 " + "，".join("空" if u == "" else UNREAD if u is None else name(u) for u in v["shop"]),
