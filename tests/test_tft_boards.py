@@ -95,6 +95,19 @@ def test_what_would_make_the_board_stronger(table):
     assert table.look("芸阿娜 吉格斯 塔里克 凯南", best="芸阿娜").better == ()                              # 吉格斯换成巴德：1 费换成 3 费，别的没变
 
 
+def test_one_more_card_and_he_stays(table):
+    """正要换下 1 星的吉格斯，手里有他两张：再来一张不比换上巴德差，就算好得不多也列着，商店里正好有时说“就不用换下他”。"""
+    about = dict(best="芸阿娜", pair="吉格斯")
+    found = table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", **about)
+    (stays,) = found.better
+    assert found.swap.out == ("吉格斯",) and stays.unit == "吉格斯" and stays.star == 2 and lineup.EFFORT <= stays.gain < lineup.WORTH
+    assert table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", at=(4, 2), **about).better == ()                    # 四阶段一费的 2 星也不如三费的
+    late = lambda **more: table.look("芸阿娜 吉格斯 韦鲁斯 塔里克", "凯南 佐伊", best="芸阿娜", at=(4, 2), **more)  # noqa: E731
+    before = late(pair="韦鲁斯")
+    assert before.swap.out == ("韦鲁斯",) and "韦鲁斯" in {f.unit for f in before.better}
+    assert "韦鲁斯" in late(two="韦鲁斯", then=True).units                                                  # 真买了：升了星重新比，不抱着刚才那套不放
+
+
 def test_cards_the_shop_cannot_give_are_not_looked_for(table, snap):  # noqa: F811
     """这一级见不到的、还没解锁的不写。"""
     board = "芸阿娜 卢锡安 塔里克 凯南"                                                                   # 巴德一来，两个羁绊都开

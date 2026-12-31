@@ -112,7 +112,7 @@ class Smeech:
         """换谁：到了等级就换，差一级的先把人留着。"""
         him, level, at, team = self.snap.units[SMEECH], now.level or 0, now.hand.now, found.team
         into, out = tuple(u for u in team.units if u not in board), [u for u in board if u not in team.units]
-        text = (f"换下 {self._names(out)}，" if out else "") + "换上 " + "、".join(self._whence(now, team, u) for u in into) + self._wear(now, found)
+        text = "临时" + (f"换下 {self._names(out)}，" if out else "") + "换上 " + "、".join(self._whence(now, team, u) for u in into) + self._wear(now, found)
         if level < him.unlock_level:
             return Nine(f"{why}{him.unlock_level} 级时场上开 {self._many(team.traits)}才解锁。到时候{text}，先把人留着", into, team=team.units)
         when = "这回合打野怪，正好换" if at[1] == CREEPS else f"最好赶在打野怪的 {round_text((at[0], CREEPS))}"

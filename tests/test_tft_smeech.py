@@ -42,8 +42,8 @@ def ask(planner):  # noqa: F811
 def test_one_level_before_and_at_the_level(ask):
     """8 级先说要留谁，9 级说换谁、什么时候换，换下来的留着。"""
     early, now = ask("5-1", 8), ask("5-1", 9)
-    assert early.text == "首选最后常上 史密奇：9 级时场上开 9 个羁绊才解锁。到时候换下 梅尔，换上 凯南（1 费）、约里克（4 费，也可以是 布隆、古拉加斯），先把人留着"
-    assert now.text == ("换下 梅尔，换上 凯南（1 费）、约里克（4 费，也可以是 布隆、蔚），场上就开 9 个羁绊，能解锁 史密奇。"       # 商店里谁多见，照等级来
+    assert early.text == "首选最后常上 史密奇：9 级时场上开 9 个羁绊才解锁。到时候临时换下 梅尔，换上 凯南（1 费）、约里克（4 费，也可以是 布隆、古拉加斯），先把人留着"
+    assert now.text == ("临时换下 梅尔，换上 凯南（1 费）、约里克（4 费，也可以是 布隆、蔚），场上就开 9 个羁绊，能解锁 史密奇。"       # 商店里谁多见，照等级来
                         "最好赶在打野怪的 5-7；换下来的先留着，再留 7 块买他")
     assert early.units == now.units == units("Kennen Yorick") and not (early.ready or now.ready)
     assert "这回合打野怪，正好换" in ask("5-7", 9).text
@@ -70,7 +70,7 @@ def test_an_emblem_counts_as_one_more(ask):
     trait, item = "DA_Bodyguard19", "DA_Bodyguard19_Emblem"
     worn, loose, no_use = ask("5-1", 9, worn=(trait,)), ask("5-1", 9, bench=(item,)), ask("5-1", 9, bench=("DA_KDA19_Emblem",))
     assert worn.units == loose.units == units("Annie") and no_use.units == ask("5-1", 9).units == units("Kennen Yorick")
-    assert worn.text.startswith("换上 安妮（2 费），场上就开 9 个") and loose.text.startswith("换上 安妮（2 费），戴上 护卫纹章，场上就开 9 个")
+    assert worn.text.startswith("临时换上 安妮（2 费），场上就开 9 个") and loose.text.startswith("临时换上 安妮（2 费），戴上 护卫纹章，场上就开 9 个")
     assert "纹章" not in no_use.text
 
 
@@ -125,7 +125,7 @@ def test_an_emblem_worth_crafting(ask):
     """散件合得出、能省一个人的纹章，说合哪个；省不了人的不说。"""
     parts = ("DA_Component_FryingPan", "DA_Component_ChainVest")
     text = ask("5-1", 9, eager=True, bench=parts).text
-    assert text.startswith("换上 安妮（2 费），合 护卫纹章，场上就开 9 个羁绊") and "纹章" not in ask("5-1", 9, bench=parts).text
+    assert text.startswith("临时换上 安妮（2 费），合 护卫纹章，场上就开 9 个羁绊") and "纹章" not in ask("5-1", 9, bench=parts).text
     assert "纹章" not in ask("5-1", 9, eager=True, bench=("DA_Component_NeedlesslyLargeRod", "DA_Component_Spatula")).text
 
 
