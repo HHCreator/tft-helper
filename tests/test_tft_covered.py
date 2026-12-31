@@ -3,6 +3,8 @@
 只在 Windows 上、设置了 TFT_HELPER_WINDOWS_E2E=1 时跑，而且要单独跑这一个文件（别的测试把 Qt 设成了不显示窗口）：
 GitHub Actions 的 Windows 机器上是单独的一步。把 python.exe 复制成 TFTClient-Win64-Shipping.exe，用它开一个画着三张海克斯的
 窗口当游戏，再开真的小窗，用鼠标点它、把它挪到卡片上。
+
+反过来也看一下：小窗是置顶的，它自己弹出来的对话框、更新窗口不能被它盖住。
 """
 
 from __future__ import annotations
@@ -185,3 +187,59 @@ def test_reads_the_cards_with_our_window_open_clicked_and_on_top(game):
         controller.shutdown()
         window.close()
     assert max(took.values()) < 3
+
+
+def test_our_dialogs_open_in_front_of_our_window():
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from tft_helper import update
+    from tft_helper.settings import Settings
+    from tft_helper.ui.controller import Dialogs
+    from tft_helper.ui.overlay import Overlay
+    from tft_helper.ui.store import DataStore
+    from tft_helper.ui.updater import UpdateDialog
+
+    app = QApplication.instance() or QApplication([])
+    if app.platformName() != "windows":
+        pytest.skip("要真的窗口：单独跑这个文件")
+    window = Overlay(DataStore(), settings=Settings(None), on_quit=lambda: None)
+    window.resize(420, 680)
+    window.move(60, 20)
+    window.show()
+    dialogs = Dialogs(window)
+    front = {}
+
+    def look(name: str, box) -> None:
+        """box 是不是在小窗前面；点两下露在外面的小窗标题栏，每点一下再看一次。"""
+        def order() -> bool:
+            until = time.monotonic() + 0.4
+            while time.monotonic() < until:
+                app.processEvents()
+                time.sleep(0.01)
+            found = screen._win32().top_windows()                # 从最前面的开始
+            return found.index(int(box.winId())) < found.index(int(window.winId()))
+
+        front[name], dpr = [order()], window.devicePixelRatioF()
+        for _ in range(2):
+            click((window.x() + 120) * dpr, (window.y() + 18) * dpr)
+            front[name].append(order())
+
+    def look_and_close(name: str) -> None:
+        box = app.activeModalWidget()
+        look(name, box)
+        box.reject()
+
+    try:
+        QTimer.singleShot(500, lambda: look_and_close("说一句"))
+        dialogs.info("已经是最新版本。")
+        QTimer.singleShot(500, lambda: look_and_close("问一句"))
+        assert dialogs.ask("没查到最新版本。", "打开下载页", "关闭", warning=True) is False
+        dialog = UpdateDialog(update.Release("99.0.0", "v99.0.0", "https://github.com/x"), parent=window)
+        dialog.show()
+        look("更新窗口", dialog)
+        assert app.activeWindow() is window                       # 不是模态的：更新时小窗照样能用
+        dialog.close()
+    finally:
+        window.close()
+    assert front == {name: [True] * 3 for name in ("说一句", "问一句", "更新窗口")}

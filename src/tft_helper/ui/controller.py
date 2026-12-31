@@ -4,7 +4,7 @@
   “海克斯”页、“装备”页的装备榜最上面也列出来；菜单里可以关掉（记在设置里），关掉时线程停下、放掉文字识别引擎；
 - 小窗盖住了海克斯的名字时认不出来：小窗先缩成小按钮让开，选完 BACK_MS 毫秒以后再展开（菜单里可以关掉）；
 - 保存识别截图：等 CAPTURE_DELAY_S 秒（先切回游戏）再截，存到 %LOCALAPPDATA%\\tft-helper\\captures，排查认不出来时用；
-- 检查更新：后台线程问 GitHub，结果用对话框告诉用户，有新版本时可以打开下载页；
+- 检查更新、提示新版本、点一下更新：交给 ui/updater.py；
 - 卸载（只有打包后的程序才有）：问一下，确定就交给 uninstall.ps1，程序马上退出。
 - 开发者功能（认装备推荐阵容、选路，tft_helper.dev）：打开了开发者模式时才有，平时关着（ui/app.py 的 load_dev）。
 """
@@ -12,21 +12,21 @@
 from __future__ import annotations
 
 import logging
-import threading
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QRect, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QRect, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
-from tft_helper import __version__, update
+from tft_helper import update
 from tft_helper import uninstall as uninstaller
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.settings import data_dir
 from tft_helper.ui.badges import AugmentBadges, ItemBadges
 from tft_helper.ui.live import AugmentWorker
 from tft_helper.ui.overlay import Overlay
+from tft_helper.ui.updater import Updater
 from tft_helper.vision.titles import SLOTS, title_rect
 from tft_helper.vision.watcher import AugmentView, save_capture
 
@@ -45,12 +45,18 @@ class Dialogs:
     def __init__(self, parent: QWidget | None = None) -> None:
         self.parent = parent
 
+    def _box(self, icon: QMessageBox.Icon, text: str) -> QMessageBox:
+        box = QMessageBox(icon, TITLE, text, QMessageBox.StandardButton.NoButton, self.parent)
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)      # 小窗是置顶的，不加这个会被它盖住
+        return box
+
     def info(self, text: str) -> None:
-        QMessageBox.information(self.parent, TITLE, text)
+        box = self._box(QMessageBox.Icon.Information, text)
+        box.addButton(QMessageBox.StandardButton.Ok)
+        box.exec()
 
     def ask(self, text: str, yes: str, no: str = "取消", *, warning: bool = False) -> bool:
-        box = QMessageBox(QMessageBox.Icon.Warning if warning else QMessageBox.Icon.Question, TITLE, text,
-                          QMessageBox.StandardButton.NoButton, self.parent)
+        box = self._box(QMessageBox.Icon.Warning if warning else QMessageBox.Icon.Question, text)
         yes_button = box.addButton(yes, QMessageBox.ButtonRole.AcceptRole)
         box.addButton(no, QMessageBox.ButtonRole.RejectRole)
         box.exec()
@@ -62,8 +68,6 @@ def open_url(url: str) -> None:
 
 
 class Controller(QObject):
-    _update_done = Signal(object, str)   # Release | None, 出错时的说明
-
     def __init__(
         self,
         window: Overlay,
@@ -87,14 +91,12 @@ class Controller(QObject):
         self.badges = badges or AugmentBadges()
         self.item_badges = item_badges or ItemBadges(window.store, window.icons)
         self.dialogs = dialogs or Dialogs(window)
-        self._check_update = check_update
         self._app_folder = app_folder
         self._launch_uninstall = launch_uninstall
         self._open_url = open_url
         self.captures = captures or (data_dir() / "captures")
         self._quit = quit or QApplication.quit
         self.dev = dev                       # 开发者功能（tft_helper.dev 里的认装备），没有时是 None
-        self.checking = False
         self.capture_delay = capture_delay
         self.capture_left = 0                # 保存识别截图还剩几秒
         self.capture_timer = QTimer(self)
@@ -109,23 +111,23 @@ class Controller(QObject):
 
         window.badges_toggled.connect(self.set_badges)
         window.save_capture.connect(self.save_capture)
-        window.check_update.connect(self.check_update)
         window.open_download.connect(lambda: self._open_url(update.DOWNLOAD_PAGE))
         window.uninstall.connect(self.uninstall)
         window.store.loaded.connect(self._on_loaded)
         self.worker.changed.connect(self._on_view)
-        self._update_done.connect(self._on_update_done)
+        self.updater = Updater(window, self.dialogs, check=check_update, app_folder=app_folder, open_url=self._open_url, leave=self._leave)
         window.uninstall_action.setVisible(self._app_folder() is not None)
         if dev is not None:
             window.dev_action.setVisible(True)
             window.dev_items_toggled.connect(dev.set_enabled)
 
     # ---- 局内海克斯、装备评级 ----
-    def start(self) -> None:
-        """程序启动时：开着就开始看游戏画面（找不到游戏窗口时只是每半秒问一下窗口在不在）。"""
+    def start(self, updated_from: str | None = None) -> None:
+        """程序启动时：开着就开始看游戏画面（找不到游戏窗口时只是每半秒问一下窗口在不在），再查一次有没有新版本。"""
         if self.window.badges_enabled:
             self.worker.start()
         self.window.set_live(self.worker.view)
+        self.updater.start(updated_from)
 
     def set_badges(self, on: bool) -> None:
         if on:
@@ -196,48 +198,6 @@ class Controller(QObject):
         if self.dialogs.ask(text, "打开文件夹", "关闭"):
             self._open_url(QUrl.fromLocalFile(str(result.png.parent)).toString())
 
-    # ---- 检查更新 ----
-    def check_update(self) -> None:
-        if self.checking:
-            return
-        self.checking = True
-        self.window.update_action.setEnabled(False)
-        self.window.update_action.setText("正在检查更新…")
-        threading.Thread(target=self._check_in_background, name="tft-update", daemon=True).start()
-
-    def _check_in_background(self) -> None:
-        try:
-            release = self._check_update()
-        except update.UpdateError as exc:
-            self._update_done.emit(None, str(exc))
-        except Exception as exc:  # noqa: BLE001
-            self._update_done.emit(None, f"{type(exc).__name__}: {exc}")
-        else:
-            self._update_done.emit(release, "")
-
-    def _on_update_done(self, release: update.Release | None, error: str) -> None:
-        self.checking = False
-        self.window.update_action.setEnabled(True)
-        self.window.update_action.setText("检查更新…")
-        if error:
-            if self.dialogs.ask(f"{error}\n\n可以打开下载页看看有没有新版本。", "打开下载页", "关闭", warning=True):
-                self._open_url(update.DOWNLOAD_PAGE)
-            return
-        if release is None:
-            self.dialogs.info(f"现在用的是 {__version__}，还没有发布过新版本。")
-            return
-        if not release.newer_than(__version__):
-            self.dialogs.info(f"已经是最新版本（{__version__}）。")
-            return
-        when = f"，{release.published} 发布" if release.published else ""
-        notes = update.notes_text(release.notes)
-        text = (f"有新版本 {release.version}{when}（你现在用的是 {__version__}）。\n\n"
-                + (notes + "\n\n" if notes else "")
-                + "在下载页下载新的 zip，解压到新的文件夹，关掉旧版本以后把旧的文件夹删掉就行；"
-                  "选的段位和图标缓存会接着用。")
-        if self.dialogs.ask(text, "打开下载页", "以后再说"):
-            self._open_url(release.page_url)
-
     # ---- 卸载 ----
     def uninstall(self) -> None:
         folder = self._app_folder()
@@ -254,11 +214,15 @@ class Controller(QObject):
         except OSError as exc:
             self.dialogs.info(f"卸载程序没能启动：{exc}\n可以双击程序文件夹里的“卸载.bat”。")
             return
+        self._leave()
+
+    def _leave(self) -> None:
         self.shutdown()
         self._quit()
 
     def shutdown(self) -> None:
-        """退出前：停下局内识别的线程（放掉文字识别引擎）、收起游戏上的标签。"""
+        """退出前：停下局内识别的线程（放掉文字识别引擎）、收起游戏上的标签，正在下载新版本的话停下来。"""
+        self.updater.close()
         if self.worker.running:
             self.worker.stop(timeout=2.0)
         self._hide_badges()

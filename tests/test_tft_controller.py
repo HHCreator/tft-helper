@@ -1,5 +1,5 @@
 """⋯ 菜单和它背后的事：局内海克斯、装备评级（后台线程、游戏上的标签、“海克斯”页和装备榜）、保存识别截图、
-检查更新、卸载、开发者功能的开关。对话框、联网、卸载脚本都换成假的。
+卸载、开发者功能的开关（检查更新、点一下更新在 test_tft_updater.py）。对话框、联网、卸载脚本都换成假的。
 
 用 Qt 的 offscreen 模式跑。
 """
@@ -125,14 +125,7 @@ def setup(qapp, fake, snap, tmp_path):
     launched: list[Path] = []
     quits: list[bool] = []
     folder = {"value": None}
-    checks = {"result": None, "error": None}
-
-    def check():
-        if checks["error"]:
-            raise update.UpdateError(checks["error"])
-        return checks["result"]
-
-    c = Controller(window, worker=worker, badges=badges, item_badges=item_badges, dialogs=dialogs, check_update=check,
+    c = Controller(window, worker=worker, badges=badges, item_badges=item_badges, dialogs=dialogs, check_update=lambda: None,
                    app_folder=lambda: folder["value"], launch_uninstall=launched.append, open_url=opened.append,
                    captures=tmp_path / "captures", quit=lambda: quits.append(True))
     store.loaded.emit(snap)
@@ -140,7 +133,7 @@ def setup(qapp, fake, snap, tmp_path):
     qapp.processEvents()
     yield type("Setup", (), dict(window=window, worker=worker, badges=badges, item_badges=item_badges, store=store,
                                  dialogs=dialogs, opened=opened, launched=launched, quits=quits, folder=folder,
-                                 checks=checks, controller=c, settings=settings, tmp=tmp_path))
+                                 controller=c, settings=settings, tmp=tmp_path))
     badges.close()
     item_badges.close()
     window.close()
@@ -376,33 +369,6 @@ def test_save_capture_counts_down_then_reports_what_it_saved(setup, monkeypatch)
     monkeypatch.setattr(controller_mod, "save_capture", broken)
     window.capture_action.trigger()
     assert setup.dialogs.shown[-1] == ("info", "没能保存识别截图：拿不到屏幕的大小")
-
-
-def run_check(setup, qapp):
-    count = len(setup.dialogs.shown)
-    setup.window.update_action.trigger()
-    assert wait_until(qapp, lambda: len(setup.dialogs.shown) > count)
-    assert setup.window.update_action.isEnabled() and setup.window.update_action.text() == "检查更新…"
-    return setup.dialogs.shown[-1]
-
-
-def test_check_update_paths(setup, qapp):
-    setup.checks["result"] = update.Release("99.0", "v99.0", "https://github.com/HHCreator/tft-helper/releases/tag/v99.0",
-                                            notes="## 新版本\n- 更好用", published="2027-01-01")
-    kind, text = run_check(setup, qapp)
-    assert kind == "打开下载页" and "有新版本 99.0，2027-01-01 发布" in text and "更好用" in text
-    assert setup.opened[-1] == "https://github.com/HHCreator/tft-helper/releases/tag/v99.0"
-
-    setup.checks["result"] = update.Release(__version__, f"v{__version__}", "https://github.com/x")
-    assert run_check(setup, qapp) == ("info", f"已经是最新版本（{__version__}）。")
-
-    setup.checks["result"] = None
-    assert "还没有发布过新版本" in run_check(setup, qapp)[1]
-
-    setup.checks["error"] = "没查到最新版本（api.github.com：HTTP 500）"
-    kind, text = run_check(setup, qapp)
-    assert kind == "打开下载页" and "HTTP 500" in text
-    assert setup.opened[-1] == update.DOWNLOAD_PAGE
 
 
 def test_download_page(setup):
