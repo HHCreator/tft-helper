@@ -52,7 +52,9 @@ from tft_helper.vod.hud import (
     LEVEL,
     NAME,
     PLACE,
+    PLACE_FIRST,
     PLAYERS,
+    RESULT_BACK,
     RESULT_ITEM_DY,
     RESULT_MORE,
     RESULT_PITCH,
@@ -97,11 +99,11 @@ from tft_helper.vod.hud import (
 from tft_helper.vod.icons import AugmentIcons, ItemIcons, UnitIcons
 from tft_helper.vod.text import NameIndex, TextReader, glyphs, negative
 
-VERSION = 13                  # 认法变了就加一：以前认过的录像可以用 --again 重认
+VERSION = 14                  # 认法变了就加一：以前认过的录像可以用 --again 重认
 # 这一版只改了哪些的认法：旧读数只重看用得着的那几段，不用全部重认。
 # team 是伤害统计里几星，照存下来的时间重看那几帧；away 是底部那一条看不见时看的那些（AWAY_KINDS），重看那几段；
 # result 是结算页上的头像，重看每一局打完以后的那一段
-ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",), 11: ("result",), 12: ("result",), 13: ("away",)}
+ONLY = {7: ("team",), 8: ("away",), 9: ("away",), 10: ("result",), 11: ("result",), 12: ("result",), 13: ("away",), 14: ("result",)}
 AWAY_KINDS = ("choice", "items", "health", "foe", "result")
 MAX_LEVEL, MAX_GOLD, MAX_HEALTH = 11, 400, 150
 RESULT_XS = tuple(RESULT_X0 + k * RESULT_PITCH for k in range(RESULT_SLOTS))      # 结算页上一行头像的中心
@@ -118,6 +120,10 @@ PAGE_FIRST, PAGE_REACH = 4, 6         # 一个个试的时候只看前几个头�
 PAGE_NEAR = 0.02                      # 页面滑进来的时候量的大小会偏一点：有头像认不出来时，在这么大的范围里再试一遍
 PAGE_LEAST = 3                        # 至少认出这么多个不同的英雄，才算找对了大小
 PAGE_RETRY = 0.5                      # 秒：试遍了也没找到（还在淡入、切到了别的页），过这么久再试，一次比一次久一倍。有人不到两秒就关掉
+PAGE_USUAL = (1.0, 0.948, 0.939, 0.855, 0.668)     # 见过的几种大小
+OWN_GOLD = 45                         # 结算页上只有自己那一行的底是金色：红和绿都比蓝多这么多以上。量到自己的 57 到 115，别人的最多 39
+OWN_FACES, OWN_BLANK = 5, 1           # 那一行至少几格头像、最多几格认不出是谁。量过 120 页真的：119 页都认得出，1 页有一格不认得，见过 6 到 8 格；
+                                      # 被弄混的别的画面，要么两格以上认不出，要么一共才 4 格
 PAGE_GONE, PAGE_CLOSED = 60.0, 5.0    # 秒：这么久没见过结算页，再见到的就是另一局的了；认出来以后这么久没再见到，就是关掉了
 ARROW_LIKE, ARROW_GOLD = 0.85, 30.0   # 点开别人时右边那个三角：形状有多像才算（自己头像的金圈、连胜的火圈不到），三角里平均要有多金
 ARROW_DARK = 45.0                     # 三角外面是暗的底，中位的亮度不超过这么多（量到最高 42）；游戏大厅那团火光的外面最低 51
@@ -202,7 +208,7 @@ class HudReader:
     def _stage(self, frame: Frame, box: Box) -> str | None:
         text, score = self.text.texts([self.hud.crop(frame, box)])[0]
         found = re.fullmatch(r"\D*(\d)\D{0,2}(\d)\D*", text)
-        if not found or score < STAGE_SCORE:
+        if not found or score < STAGE_SCORE or re.search(r"\(\d+\)", text):        # “(41)”是切去看网页，标签上写的几条通知
             return None
         stage, rnd = int(found[1]), int(found[2])
         return f"{stage}-{rnd}" if 1 <= stage <= 9 and 1 <= rnd <= STAGE_ROUNDS.get(stage, 7) else None
@@ -300,12 +306,18 @@ class HudReader:
 
     # ---- 打完了 ----
 
+    def finish(self, frame: Frame) -> dict[str, Any] | None:
+        """刚打完时画面中间的大字：第几名。"""
+        low, high = (place_of(text) for text, _ in self.text.texts([self.hud.crop(frame, box) for box in (PLACE, PLACE_FIRST)]))
+        place = low or (1 if high == 1 else None)
+        return {"place": place} if place else None
+
     def result(self, frame: Frame) -> dict[str, Any] | None:
-        """出局画面、结算页上写的第几名；结算页上还有最后场上的英雄。"""
-        place = next(filter(None, (place_of(line.text) for line in self.text.lines(self.hud.crop(frame, RESULT_TOP)))), None)
+        """刚打完时、结算页上写的第几名；结算页上还有最后场上的英雄。"""
+        title = next(filter(None, (place_of(line.text) for line in self.text.lines(self.hud.crop(frame, RESULT_TOP)))), None)
+        place = title or self._own_row(frame)
         if place is None:
-            middle = place_of(self._text(frame, PLACE))
-            return {"place": middle} if middle else None
+            return self.finish(frame)
         y = RESULT_Y0 + (place - 1) * RESULT_ROW
         page = self._page(frame, y)
         if page is None:
@@ -315,11 +327,31 @@ class HudReader:
         if found[-1] is None:       # 最后一格不是头像：可能写着“+3”
             digits = re.search(r"\d+", self.text.texts([page.crop(frame, RESULT_MORE.moved(dy=y - RESULT_Y0))])[0][0])
             more = int(digits[0]) if digits and int(digits[0]) <= MAX_LEVEL else 0
-        xs = RESULT_XS[:RESULT_SLOTS - 1 if more else max((k + 1 for k, unit in enumerate(found) if unit), default=0)]
+        xs = RESULT_XS[:RESULT_SLOTS - 1 if more else _shown(found)]
         return {
             "place": place, "units": [unit or "" for unit, _ in zip(found, xs)], "stars": [_result_stars(page, frame, x, y) for x in xs],
             "items": [list(self.worn.worn(page, frame, x, y + RESULT_ITEM_DY)) if self.worn else [] for x in xs], "more": more,
         }
+
+    def _own_row(self, frame: Frame) -> int | None:
+        """结算页上自己是第几行，也就是第几名：只有自己那一行的底是金色的。左上角的“6TH PLACE”常被主播自己的战绩卡压住，这时靠它。
+
+        还在打的画面缩小了看，也会碰巧有一行是金的、有几格像谁的头像。真的结算页上没有回合号，量准大小以后头像一个挨一个都认得出。"""
+        for size in dict.fromkeys((self._size, *PAGE_USUAL)) if self.units else ():
+            page = self.hud.zoomed(size)
+            backs = [np.median(page.crop(frame, RESULT_BACK.moved(dy=k * RESULT_ROW)), axis=(0, 1)) for k in range(PLAYERS)]
+            own = [k for k, (r, g, b) in enumerate(backs) if min(r, g) - b >= OWN_GOLD]
+            if len(own) != 1:
+                continue
+            spots = [(x, RESULT_Y0 + own[0] * RESULT_ROW) for x in RESULT_XS]
+            if len({self.units.match(page, frame, *spot) for spot in spots} - {None}) < PAGE_LEAST or self.stage(frame):
+                continue
+            size = self._closest(frame, _around(size), spots)
+            found = [self.units.match(self.hud.zoomed(size), frame, *spot) for spot in spots]
+            if _shown(found) >= OWN_FACES and found[:_shown(found)].count(None) <= OWN_BLANK:
+                self._size = size
+                return own[0] + 1
+        return None
 
     def _page(self, frame: Frame, y: float) -> Hud | None:
         """结算页是按多大画的：上次的大小对得上就用它，不然从小到大试一遍，看哪种大小认得出 y 那一行的头像。没找到是 None。"""
@@ -340,9 +372,7 @@ class HudReader:
         missed = known and now[1] < sum(self.units.drawn(self.hud.zoomed(self._size), frame, *spot) for spot in spots)
         if (missed or not known) and frame.t >= self._try_at:
             # 认出来几个、还有几格认不出来的，多半是第一眼看的时候页面正滑进来，量偏了一点，越往右偏得越多：只在附近试
-            near = np.arange(self._size - PAGE_NEAR, self._size + PAGE_NEAR, PAGE_SIZES[2])
-            sizes, few = (near, spots) if known else (np.arange(*PAGE_SIZES), spots[:PAGE_FIRST])
-            size = self._exact(frame, max(sizes.tolist(), key=lambda size: self.units.score(self.hud.zoomed(size), frame, few)), spots)
+            size = self._closest(frame, _around(self._size), spots) if known else self._closest(frame, np.arange(*PAGE_SIZES), spots, PAGE_FIRST)
             found = seen(size)
             if found > now and found[0] >= PAGE_LEAST:
                 self._size, known = size, True
@@ -352,6 +382,11 @@ class HudReader:
             # 页面滑进来的时候量的，偏得少时头像照样认得出，下面几行的星星和装备却对不上了：每看一眼都再量准一点
             self._size = self._exact(frame, self._size, spots)
         return self.hud.zoomed(self._size) if known else None
+
+    def _closest(self, frame: Frame, sizes: np.ndarray, spots: Sequence[tuple[float, float]], first: int | None = None) -> float:
+        """这些大小里，哪一种看这几处（只看前 first 处）的头像最像，再量准一点。"""
+        best = max(sizes.tolist(), key=lambda size: self.units.score(self.hud.zoomed(size), frame, spots[:first]))
+        return self._exact(frame, best, spots)
 
     def _exact(self, frame: Frame, size: float, spots: Sequence[tuple[float, float]]) -> float:
         """大小差不多对了以后，照每个头像还偏多少，算出准确的大小。"""
@@ -511,6 +546,16 @@ def stale(version: int) -> tuple[str, ...] | None:
     """第 version 版的读数，后来哪几种的认法改过。None 是改得多，要全部重认。"""
     later = range(version + 1, VERSION + 1)
     return tuple(dict.fromkeys(kind for v in later for kind in ONLY[v])) if all(v in ONLY for v in later) else None
+
+
+def _around(size: float) -> np.ndarray:
+    """差不多是 size 的几种大小。"""
+    return np.arange(size - PAGE_NEAR, size + PAGE_NEAR, PAGE_SIZES[2])
+
+
+def _shown(found: Sequence[str | None]) -> int:
+    """结算页上一行显示了几个头像：从左往右排，到最后一个认得出的为止。"""
+    return max((k + 1 for k, unit in enumerate(found) if unit), default=0)
 
 
 def _result_stars(page: Hud, frame: Frame, x: float, y: float) -> int:
@@ -844,12 +889,11 @@ class Scanner:
         # 最后一下扣血时，底部那一条已经没了。没有回合数的是回了大厅，那时右边的数字不是血量
         if not self._over and self._is_due("health", frame.t) and self.reader.stage(frame):
             self._health(frame)
-        if not self._is_due("result", frame.t):
-            return
-        found = self.reader.result(frame)
+        before = self._last.get("result")
+        # 画面中间的大字有人马上点掉，最短只亮 0.6 秒：还不知道第几名时每一眼都看。结算页要停好几秒，隔一会儿看一眼就行
+        found = self.reader.result(frame) if self._is_due("result", frame.t) else None if before else self.reader.finish(frame)
         if not found:
             return
-        before = self._last.get("result")
         if before and clearness(found) < clearness(before):
             return
         self._over = self._over or self._last.get("stage") or "9-9"

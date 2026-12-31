@@ -85,11 +85,13 @@ NAME = Box(1660, -13, 1800, 13, "right")         # 他的名字，靠右写，�
 
 # ---- 打完了 ----
 PLACE = Box(760, 304, 1160, 356)                 # 出局时画面中间的大字“6TH PLACE”
+PLACE_FIRST = Box(760, 153, 1160, 205)           # 得了第一名的写得高一截
 RESULT_TOP = Box(140, 0, 480, 56)                # 结算页左上角：“6TH PLACE”在这里面
 # 结算页每人一行，第几名就是第几行：头像从左往右，超过 8 个时只显示 7 个，后面写“+3”。
 # 有的录像里整页朝左上角缩小了（量到过 0.94、0.86 倍），“6TH PLACE”不一定跟着缩，所以看头像在哪儿对得上（见 HudReader._page）
 RESULT_X0, RESULT_PITCH, RESULT_SLOTS = 709.0, 86.3, 8
 RESULT_Y0, RESULT_ROW = 130.5, 100.7
+RESULT_BACK = Box(747, 113, 757, 148)            # 第一行前两个头像中间，露出这一行的底色
 RESULT_MORE = Box(1322, 114, 1372, 147)          # 第一行的“+3”
 RESULT_ITEM_DY, RESULT_ITEM_PITCH = 29.0, 21.6   # 装备在头像中心往下这么多，几件一起居中排
 RESULT_STAR_DY, RESULT_STAR_PITCH = -31.8, 16.6  # 星星在头像上沿，也是居中排；一星不画

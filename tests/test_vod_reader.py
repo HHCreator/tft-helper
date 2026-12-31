@@ -364,6 +364,39 @@ def test_the_last_page_can_be_drawn_smaller(en, reader, screen):
             assert seen["items"] == [list(w) for w in worn] + [[]] * 3 and seen["more"] == 3
 
 
+@pytest.mark.parametrize("size", [1.0, 0.948, 0.855, 0.668])
+def test_place_is_the_golden_row_when_the_title_is_covered(en, reader, screen, size):
+    """主播自己的战绩卡压住了左上角写的第几名：只有自己那一行的底是金色的，在第几行就是第几名。棋盘上、大字的画面上没有这样的一行。"""
+    board, worn = units("Thresh Jhin Mel Galio KSante"), (("DA_InfinityEdge", "DA_LastWhisper"), ("DA_SunfireCape",))
+    paint, plain = (Painter(en, page=size, page_title=False, card=card) for card in (True, False))
+    for place in (1, 4, 8):
+        fresh = HudReader(reader.names, reader.text, reader.hud, units=reader.units, worn=reader.worn)
+        page = replace(screen, away="result", place=place, final=board, stars=(2, 3), worn=worn)
+        seen = fresh.result(Frame(paint(page)))
+        assert (seen["place"], seen["units"], seen["stars"]) == (place, list(board), [2, 3, 1, 1, 1])
+        assert fresh.result(Frame(plain(page), 1.0)) == seen
+    for other in (screen, replace(screen, away="other"), replace(screen, away="lobby")):
+        assert reader.result(Frame(paint(other))) is None
+    empty = replace(screen, away="result", place=4)                    # 一个英雄都没有的那一行认不出是不是结算页
+    assert HudReader(reader.names, reader.text, reader.hud, units=reader.units).result(Frame(paint(empty))) is None
+
+
+def test_a_golden_row_while_still_fighting_is_not_the_last_page(en, reader, screen):
+    """还在打的画面缩小了看，也会碰巧有一行是金的、有几格像谁：两格认不出的、一共才四格的不算，还写着回合号的也不算。"""
+    paint = Painter(en, page=0.668, page_title=False, card=True)
+
+    def seen(names: str, stage: bool = False) -> int | None:
+        image = np.array(paint(replace(screen, away="result", place=8, final=tuple(unit(n) for n in names.split()))))
+        if stage:
+            x0, y0, x1, y1 = (round(v) for v in reader.hud.where(Frame(image), H.STAGE))
+            image[y0:y1, x0:x1] = Painter(en)(screen)[y0:y1, x0:x1]
+        found = HudReader(reader.names, reader.text, reader.hud, units=reader.units).result(Frame(image))
+        return found and found["place"]
+
+    assert seen("Thresh Jhin 谁 Mel Galio") == 8 and seen("Thresh Jhin 谁 Mel 谁 Galio") is seen("Thresh Jhin 谁 Mel") is None
+    assert seen("Thresh Jhin Mel Galio KSante") == 8 and seen("Thresh Jhin Mel Galio KSante", stage=True) is None
+
+
 def test_a_page_without_faces_is_not_searched_again_and_again(en, reader, screen, monkeypatch):
     """左上角写着第几名，下面却没有认得出的头像（还在淡入、切到了别的页）：试遍各种大小很慢，一次比一次隔得久。"""
     fresh = HudReader(reader.names, reader.text, reader.hud, units=reader.units)
@@ -422,6 +455,12 @@ def test_a_dim_recording(en, reader, screen):
     assert [unit for unit, _ in reader.team(frame)] == list(team) and reader.health(frame) == (62, None)
     calm = Frame(dim(replace(screen, health=(62, 1))))
     assert reader.team(calm) == [] and reader.health(calm) == (62, 1)
+
+
+def test_a_browser_tab_is_not_a_round():
+    """切去看网页：标签上写着“(41) 某某的频道”，正好落在回合数的框里。"""
+    said = lambda text: HudReader(None, SimpleNamespace(texts=lambda crops: [(text, 0.9)] * len(crops)), Hud()).stage(Frame(np.zeros((1080, 1920, 3), np.uint8)))  # noqa: E731
+    assert [said(text) for text in ("4-1", "41", "D 4-1", "(41)", "D (41)")] == ["4-1", "4-1", "4-1", None, None]
 
 
 def test_place_is_read_in_both_languages():
@@ -717,6 +756,17 @@ def test_a_number_in_the_lobby_is_not_health(en, zh, table, text, icons):
     assert (game.place, game.last_rank, game.over) == (1, 2, True)
 
 
+@pytest.mark.parametrize("place", [1, 5])
+def test_the_place_is_seen_even_if_it_only_flashes(en, text, icons, place):
+    """打完马上点了退出：第几名的大字只亮 0.6 秒，前后都没有别的写着第几名。不管正好在哪一眼中间亮，都看得到。"""
+    g = Script(en, table=None, stage="6-2", level=8, gold=20, health=(38, place), shop=units("Senna Draven Yone Taric Sett"))
+    for late in (0, 0.1, 0.2, 0.3):
+        g.steps.clear()
+        g.wait(1, away="").wait(3 + late, away="other").wait(0.6, away="out", place=place).wait(4, away="lobby")
+        readings = scan(FakeVideo(g.steps, Painter(en)), HudReader(Names(en), text, Hud(), *icons))
+        assert [r.value for r in readings if r.kind == "result"] == [{"place": place}]
+
+
 def test_the_last_page_fading_out_does_not_count(en, zh, table, text, icons, tmp_path):
     """结算页淡出的时候头像还认得出，星星和装备已经看不清了：照看得最清楚的那一眼。看结算页的时候断了，接着认也一样。"""
     board, worn = units("Thresh Jhin Mel Galio KSante"), (("DA_InfinityEdge", "DA_LastWhisper"), ("DA_SunfireCape",))
@@ -982,7 +1032,7 @@ def test_only_the_frames_that_changed_are_read_again(offline, en, screen, tmp_pa
     assert cli.main([str(path)]) == 0 and "用存下来的读数\n" in capsys.readouterr().err       # 已经是新的了
 
     # 再旧的什么都改了；录像不在了的也没法重看
-    assert stale(VERSION) == () and stale(12) == ("away",) and stale(9) == ("result", "away") and stale(8) == stale(7) == ("away", "result")
+    assert stale(VERSION) == () and stale(13) == ("result",) and stale(9) == ("result", "away") and stale(12) == stale(8) == stale(7) == ("away", "result")
     assert stale(6) == ("team", "away", "result") and stale(5) is None
     cli.save_readings(saved, wrong, {**meta, "version": 5})
     assert cli.main([str(path)]) == 0 and "要重认加 --again" in capsys.readouterr().err
@@ -1055,6 +1105,8 @@ def test_faces_on_the_last_page_are_looked_for_again(offline, en, screen, tmp_pa
     assert cli.main([str(path)]) == 0 and "只重看用得着的那几段" in capsys.readouterr().err
     again, meta = cli.load_readings(saved)
     assert results(again) == results(readings) and {r.value for r in again if r.kind == "gold"} == {99} and meta["version"] == VERSION
+    cli.save_readings(saved, [r for r in old if r.kind != "result"], {**meta, "version": 12})       # 连第几名都没看到的，也补得上
+    assert cli.main([str(path)]) == 0 and results(cli.load_readings(saved)[0]) == results(readings)
 
 
 def test_every_finished_game_is_looked_at_again():
@@ -1096,6 +1148,7 @@ def test_what_was_true_after_the_gap_is_still_true():
 
         fake = SimpleNamespace(hud=None, stage=lambda f: "3-1", health=lambda f: health, result=lambda f: None, choosing=lambda f: "item", looking_at=lambda f: None,
                                choice=lambda f, kind: Choice(kind, ("X", "Y")), items=SimpleNamespace(read=lambda hud, f: items))
+        fake.finish = fake.result
         seen = [(r.kind, r.t >= 20, r.value) for r in look_away_again(rows, fake, 60, frames) if r.t > 0 and r.kind != "bar"]
         return [row for row in seen if row[0] != "choice"], [row for row in seen if row[0] == "choice"]
 
