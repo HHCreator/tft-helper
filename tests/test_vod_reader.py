@@ -1032,7 +1032,7 @@ def test_only_the_frames_that_changed_are_read_again(offline, en, screen, tmp_pa
     assert cli.main([str(path)]) == 0 and "用存下来的读数\n" in capsys.readouterr().err       # 已经是新的了
 
     # 再旧的什么都改了；录像不在了的也没法重看
-    assert stale(VERSION) == () and stale(12) == ("away",) and stale(9) == ("result", "away") and stale(8) == stale(7) == ("away", "result")
+    assert stale(VERSION) == () and stale(13) == ("result",) and stale(9) == ("result", "away") and stale(12) == stale(8) == stale(7) == ("away", "result")
     assert stale(6) == ("team", "away", "result") and stale(5) is None
     cli.save_readings(saved, wrong, {**meta, "version": 5})
     assert cli.main([str(path)]) == 0 and "要重认加 --again" in capsys.readouterr().err
@@ -1105,6 +1105,8 @@ def test_faces_on_the_last_page_are_looked_for_again(offline, en, screen, tmp_pa
     assert cli.main([str(path)]) == 0 and "只重看用得着的那几段" in capsys.readouterr().err
     again, meta = cli.load_readings(saved)
     assert results(again) == results(readings) and {r.value for r in again if r.kind == "gold"} == {99} and meta["version"] == VERSION
+    cli.save_readings(saved, [r for r in old if r.kind != "result"], {**meta, "version": 12})       # 连第几名都没看到的，也补得上
+    assert cli.main([str(path)]) == 0 and results(cli.load_readings(saved)[0]) == results(readings)
 
 
 def test_every_finished_game_is_looked_at_again():
