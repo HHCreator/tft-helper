@@ -125,6 +125,15 @@ def test_a_card_just_bought_is_on_the_bench(zh, table):  # noqa: F811
     assert seen.board == before and unit("Zac") not in seen.board and seen.hand.copies[unit("Zac")] == 1
 
 
+def test_a_card_is_new_for_a_few_seconds(zh, table):  # noqa: F811
+    """刚买的几秒里算新来的，以前就有的再买一张不算；到时候会再算一次。"""
+    log = Log(zh, table)(0, bar=True, stage="3-1", level=4, gold=30).shop(1, "Nasus Olaf Taric Sett Zac", 30).board(3, "Olaf Sett Kennen Jhin")
+    log.shop(5, "- Olaf Taric Sett Zac", 29).shop(20, "Nasus Taric Zoe Annie Zac", 27).shop(21, "Nasus Taric Zoe Annie -", 26).shop(22, "- Taric Zoe Annie -", 25)
+    seen = lambda t: now(log.rows, zh, table, t)  # noqa: E731
+    assert seen(19).new == frozenset() and seen(21.5).new == seen(23).new == {unit("Zac")} and seen(23).soon == 26
+    assert seen(26).new == frozenset() and [seen(26).hand.copies[unit(u)] for u in ("Nasus", "Zac")] == [2, 1]
+
+
 def test_it_knows_when_to_look_again(zh, table):  # noqa: F811
     """还没看够的，说得出到第几秒就看够了：那时再算一次就行，不用一直算，也不会晚几秒才跟上。"""
     log = Log(zh, table)(0, bar=True, stage="3-1", level=5, health=[80, 2]).board(3, "Draven Braum Olaf Illaoi Taric")
@@ -134,6 +143,8 @@ def test_it_knows_when_to_look_again(zh, table):  # noqa: F811
     assert soon(20.5) == 23 and soon(22) == 23 and soon(23) == 23.5 and soon(23.5) == math.inf          # 场上 3 秒，血量 2.5 秒
     log.shop(30, "Ashe Olaf - - -", 20)(31.5, items=["", "?DA_ChainVest"])(40, health=[40, 8])
     assert soon(30.5) == math.inf and soon(33) == 33.5 and soon(34) == math.inf and soon(41) == 100
+    log.shop(130, "- Olaf - - -", 19)
+    assert soon(131) == 135 and soon(135) == math.inf                                                   # 刚买的那张留不留
 
 
 def test_the_winner_is_seen_by_the_shop_being_gone(zh, table):  # noqa: F811

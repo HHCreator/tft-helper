@@ -71,14 +71,14 @@ class Table:
         self.lineup = Lineup(self.planner, TraitTable.from_snapshot(snap, quick=True), pairs)
         self.name = snap.short_name
 
-    def now(self, board: str, bench: str = "", *, at=(2, 5), level: int = 0, best: str = "", two: str = "", pair: str = "", sealed: str = "", emblems=(), t: float = 0.0):
+    def now(self, board: str, bench: str = "", *, at=(2, 5), level: int = 0, best: str = "", two: str = "", pair: str = "", sealed: str = "", emblems=(), t: float = 0.0, new: str = ""):
         on = tuple(board.split())
         copies = Counter((*on, *bench.split(), *two.split(), *two.split(), *pair.split()))                    # 一人一张；two 三张，pair 两张
         last = Round("%d-%d" % at, 0, 30, level=level or len(on), size=len(on))
         last.board = BoardGuess(on, {u: 1.0 for u in on}, tuple(emblems))
         last.fought = {u: 1 for u in best.split()}
         hand = Hand(copies=copies, on=frozenset(on), now=at, sealed=frozenset(sealed.split()))
-        return SimpleNamespace(rounds=(last,), hand=hand, level=level or len(on), last={}, t=t, unlocked=frozenset())
+        return SimpleNamespace(rounds=(last,), hand=hand, level=level or len(on), last={}, t=t, unlocked=frozenset(), new=frozenset(new.split()))
 
     def look(self, *args, routes=(), then=False, **more):
         """then：接着上一次看的，刚才说过的还算数。"""

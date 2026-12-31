@@ -20,7 +20,7 @@ import numpy as np
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.boards import combinations_of
 
-BUYS = 4                      # 最多还差几个；再多就还早
+BUYS = 3                      # 最多还差几个；再多就还早
 MINE = 16                     # 手里的人太多时，只从最该留的这么多个里挑
 ROWS = 60_000                 # 一次一起数这么多种挑法，再多就分几次
 

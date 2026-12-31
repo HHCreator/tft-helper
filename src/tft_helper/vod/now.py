@@ -46,6 +46,7 @@ DIVE, DIVES = 25, 60.0        # 血一下掉这么多以上：输一次掉不了
 NEARLY, DROPS = 1, 15.0       # 认成 1 的最多：掉到 1 以下，要看到这么久；一下掉 DIVE 以上还掉到 1 以下的，多久都不信
 FALL, BLINK = 10, 1.5         # 金币一下少这么多以上、又不是刚升了级，常常是少认了一位（55 认成 5），下一眼就对了：要看到这么久才信
 FROM_START = "2-1"            # 最晚从这回合开始看的，一次都没见过的英雄才当还没解锁；半路才看的说不准
+STAYS = 5.0                   # 刚买进来的英雄，过这么久还在手里，才说他留不留：搜牌的时候买了马上又卖掉的很多
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,7 @@ class Now:
     over: bool = False                              # 打完了
     unlocked: frozenset[str] = frozenset()          # 见过的要解锁的英雄：在商店里、场上出现过，就是解锁了
     opened: tuple[str, ...] = ()                    # 其中这回合、上回合才第一次见到的：刚解锁
+    new: frozenset[str] = frozenset()               # 刚买进来的英雄（STAYS），以前手里没有
     foes: tuple[Foe, ...] = ()                      # 点开看过谁的棋盘，最近看的在前
     t: float = 0.0                                  # 现在是第几秒
     soon: float = math.inf                          # 到第几秒，还在等的那样东西就看够了：没有新的读数，那时也要再算一次
@@ -133,8 +135,11 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
     # 有格子看不清时（正开着四选一的面板），benches() 要等看清楚了才把用掉的去掉，这时叫人合就晚了：最后那一眼里还有的才算
     glance = Counter(i.removeprefix(UNSURE) for i in last.get("items", ()))
     bench = tuple((Counter(next((span.value for span in reversed(benches(settled, until, t))), ())) & glance).elements())
+    just = [e for r in rounds[-2:] for e in r.bought if e.t > t - STAYS]
+    new = frozenset(u for u, n in Counter(e.unit for e in just).items() if (hand.copies or {}).get(u, 0) <= n)
+    stays = min((e.t + STAYS for e in just if e.unit in new), default=math.inf)
     out = Now(current.value, current.t0, hand, held[-1], rounds, tuple(game.picks), last, beats_of(game)[-2].streak, bench, whole,
-              unlocked=frozenset(met), opened=fresh, foes=foes(seen), t=t, soon=min(unsure, moving, paid))
+              unlocked=frozenset(met), opened=fresh, new=new, foes=foes(seen), t=t, soon=min(unsure, moving, paid, stays))
     return replace(out, hand=replace(hand, now=stage_key(current.value), on=frozenset(out.board), sealed=hand.sealed if whole else frozenset()))
 
 

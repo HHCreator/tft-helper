@@ -217,6 +217,7 @@ class _Case:
     points: Weights = EARLY
     coming: tuple[tuple[str, int, float], ...] = ()               # 再来一张就不一样的：(谁, 那时几星, 每批商店里见到他的机会)
     pairs: frozenset[str] = frozenset()  # 差一张就升星的
+    new: frozenset[str] = frozenset()    # 备战席上刚买进来几秒的
 
     @cached_property
     def star(self) -> dict[str, int]:
@@ -337,7 +338,7 @@ class Lineup:
                      frozenset(pick.units) if pick else frozenset(), *self._ahead(likely or ([(pick, 1.0)] if pick else ()), everyone),
                      paying, self._heirs(pick, leads, everyone, points), up, points)
         coming = tuple(self._coming(now, level, stars))
-        return replace(case, spare=self._worth_trying(case), coming=coming, pairs=frozenset(u for u, star, _ in coming if star > 1))
+        return replace(case, spare=self._worth_trying(case), coming=coming, pairs=frozenset(u for u, star, _ in coming if star > 1), new=now.new.intersection(spare))
 
     def _coming(self, now: Now, level: int, stars: Mapping[str, int]) -> Iterator[tuple[str, int, float]]:
         """这一级的商店里见得到、再来一张就不一样的：手里没有的，差一张就升星的。还没解锁的见不到。"""
@@ -493,8 +494,8 @@ class Lineup:
 
     def _bench(self, case: _Case, plan: _Plan, finds: Sequence[Find]) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """备战席上的：(值得留的, 用不上的)。升一级、多一个位置就上得了的，过渡的时候都留；四阶段起多半等不到那时候，最后也有点机会用得上的才留。
-        说过先别卖的，这一回合里不改口。"""
-        bench, later = [u for u, _ in case.stars if u not in (*plan.units, *case.board)], case.later
+        说过先别卖的，这一回合里不改口；刚买进来几秒的先不说，搜牌的时候买了马上又卖掉的很多。"""
+        bench, later = [u for u, _ in case.stars if u not in (*plan.units, *case.board, *case.new)], case.later
         if not bench:
             return (), ()
         wider = set(self._plan(replace(case, free=case.free + 1), plan.heirs).units)

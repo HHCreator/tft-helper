@@ -80,9 +80,19 @@ def test_told_early_when_asked_for(ask):
     assert early.text == "到 9 级上这 9 个，就开 9 个羁绊，能解锁他：还差 布隆（3 费，也可以是 古拉加斯、拉克丝）、凯南（商店里有）。赛娜 先别卖"
     assert early.units == units("Braum Kennen") and set(early.team) == set(units(f"{on} Senna Braum Kennen")) and not early.ready
     assert ask("2-7", 6, on, eager=True) is None and ask("3-5", 6, on) is None and ask("3-5", 6, on, eager=True, health=8) is None
-    assert ask("4-2", 7, on, eager=True, routes=[DRAVEN]).text.startswith("到 9 级上这 9 个")              # 首选最后不带他
+    assert ask("3-7", 7, on, eager=True, routes=[DRAVEN], copies={"Senna": 1}).text.startswith("到 9 级上这 9 个")        # 首选最后不带他
     assert ask("4-2", 7, on, eager=True, sealed=()).text == ask("4-2", 7, on, eager=True).text             # 从半路看起的：不到 9 级，一定还没解锁
     assert ask("5-1", 9, eager=True).text == ask("5-1", 9).text and ask("5-2", 8, WIDE, eager=True).text.startswith("场上已经开着 9 个羁绊，升到 9 级")
+
+
+def test_not_while_it_is_out_of_reach(ask):
+    """还差的人太多，或者首选停在低等级搜牌、到不了 9 级：先不说。首选常带他的，值得专门去凑，差得多一点也说。"""
+    few, on = "Thresh Jhin Lucian Galio Sett Taric", "Thresh Jhin Galio KSante Lucian Ekko"                # 差 4 个；差 3 个
+    lacks = lambda stage, level, board, **more: len(x.units) if (x := ask(stage, level, board, eager=True, **more)) else None  # noqa: E731
+    assert lacks("3-5", 6, few) is None and lacks("3-5", 6, on) == lacks("3-7", 7, on) == lacks("4-3", 8, on) == 3
+    other = lambda stage, level, board=on: lacks(stage, level, board, routes=[DRAVEN])  # noqa: E731
+    assert other("3-5", 6) == other("5-1", 9) == 3 and other("3-7", 7) is None                            # 6 级后面还会多出三个位置
+    assert other("3-7", 7, f"{on} Senna") == other("4-1", 8, f"{on} Senna") == 2 and other("4-1", 7, f"{on} Senna") is None
 
 
 def test_who_else_will_do_is_said_once(planner):  # noqa: F811

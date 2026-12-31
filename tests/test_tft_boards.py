@@ -142,6 +142,13 @@ def test_the_one_for_the_next_place_is_kept_early(table):
     assert look((4, 2)).keep == () and look((4, 2), (some, .2)).keep == ("奥拉夫",)
 
 
+def test_a_card_bought_seconds_ago_is_not_talked_about(table):
+    """刚买进来几秒的，还不知道他留不留：备战席那句先不提；该上场的照样马上说。"""
+    look = lambda **more: table.look("芸阿娜 吉格斯 塔里克 凯南", "奥拉夫 奇亚娜", best="芸阿娜", two="芸阿娜 吉格斯 塔里克 凯南", **more)  # noqa: E731
+    assert look(new="奇亚娜").keep == ("奥拉夫",) and look(new="奇亚娜").spare == () and look(new="奥拉夫 奇亚娜").keep == ()
+    assert table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜 吉格斯", new="巴德").swap.into == ("巴德",)
+
+
 def test_how_it_is_worded(table, snap):  # noqa: F811
     """一行写手里最能打的一套开着什么，一行写先换谁，一行写最该找哪几张，一行写备战席上留谁。"""
     board, planner = "芸阿娜 吉格斯 塔里克 凯南", SimpleNamespace(snap=snap, name=lambda i: snap.traits[i].name if i in snap.traits else i)
