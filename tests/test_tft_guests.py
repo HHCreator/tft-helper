@@ -148,12 +148,13 @@ def way(into: str, out: str = "", loss: float = 0.5, on: str = "Nasus") -> Openi
 @pytest.fixture
 def says(planner):
     """says("3-2", 场上, ways, ……) → {哪一种: 怎么说}。"""
-    def make(at: str, on: str, ways: Ways = Ways(), *, band: str = BAND, shown: int | None = None, stand=None, nine=None, chances=(), routes=(THRESH, DRAVEN), rounds=(), **more):
+    def make(at: str, on: str, ways: Ways = Ways(), *, band: str = BAND, whole: bool = True, shown: int | None = None, stand=None, nine=None, chances=(), routes=(THRESH, DRAVEN),
+             rounds=(), **more):
         s = scene(planner, at, on=on, routes=list(routes), **{"health": 80, "level": 6, **more})
         last = s.now.rounds[-1]
         last.panel = None if shown is None else TraitPanel((TraitCount(COLLAB, shown, shown >= 3),))
         found = Guests(planner)
-        found.band, found.joined = Band(units(band), True), joined(planner, units(band))
+        found.band, found.joined = Band(units(band), whole), joined(planner, units(band))
         s = replace(s, stand=stand, chances=chances, now=replace(s.now, rounds=(*rounds, last)))
         return {t.kind: t for t in found.rows(s, nine, ways)}
 
@@ -184,6 +185,18 @@ def test_who_to_wait_for(says):
     assert says("2-3", "Nasus Olaf", level=4, shop="Yone Sett")["合奏"].text.startswith("再来 3 个就能开：留意 永恩（4 费，商店里有）、凯南（1 费）")
     assert "合奏" not in says("4-1", "Nasus Olaf", copies={"Kennen": 1}) and "合奏" not in says("2-3", "Nasus Olaf", health=8)
     assert "购买框里见到一两个" in says("2-3", "Nasus Olaf", band="")["合奏"].text and "合奏" not in says("4-1", "Nasus Olaf", band="")
+
+
+def test_when_only_some_of_them_are_known(says, planner):
+    """整组还没推出来：说另外几个还不知道，不留半句话。照羁绊栏推出来过的，有一眼对不上不当成没推出来。"""
+    half = lambda band: says("2-3", "Nasus Olaf", band=band, whole=False, copies={"Kennen": 1}, level=4)["合奏"].text  # noqa: E731
+    assert half("Kennen") == "凯南 先别卖，再来 2 个就能开：另外几个还不知道是谁，购买框里写着合奏的就是"
+    assert half("Kennen Yone") == "凯南 先别卖，再来 2 个就能开：留意 永恩（4 费）；另外几个还不知道是谁，购买框里写着合奏的就是"
+    found, now, seen = Guests(planner), lambda *rounds: SimpleNamespace(rounds=rounds), Met(units("Kennen"), (units(BAND),))
+    rounds = [fought("2-1", "Karthus Olaf", 1), fought("2-2", "Olaf Sett", 2)]
+    assert found.meet(now(*rounds[:1]), Met()) is found.joined is found.meet(now(*rounds), Met()) and found.band.units == units("Karthus")
+    assert found.meet(now(), seen) is found.joined and found.band.whole
+    assert found.meet(now(), Met()) is planner and not found.band.units                                  # 购买框那边清空了：换了一局
 
 
 def test_it_agrees_with_the_board_we_suggest(says):

@@ -14,6 +14,7 @@ from tft_fake import DRAVEN, THRESH, details, planner, snap  # noqa: F401
 from tft_helper import wide
 from tft_helper.dev import tips as T
 from tft_helper.dev.coach import Coach
+from tft_helper.dev.nine import Team
 from tft_helper.dev.routes import Planner
 from tft_helper.dev.smeech import SMEECH, Nine, Smeech
 from tft_helper.vod import asif
@@ -82,6 +83,14 @@ def test_told_early_when_asked_for(ask):
     assert ask("4-2", 7, on, eager=True, routes=[DRAVEN]).text.startswith("到 9 级上这 9 个")              # 首选最后不带他
     assert ask("4-2", 7, on, eager=True, sealed=()).text == ask("4-2", 7, on, eager=True).text             # 从半路看起的：不到 9 级，一定还没解锁
     assert ask("5-1", 9, eager=True).text == ask("5-1", 9).text and ask("5-2", 8, WIDE, eager=True).text.startswith("场上已经开着 9 个羁绊，升到 9 级")
+
+
+def test_who_else_will_do_is_said_once(planner):  # noqa: F811
+    """一个人能顶还差的好几个里随便哪个：只写在最贵的那个后面，写两遍像是一个顶两个。"""
+    team = Team(units("Ezreal Jhin Braum"), units("Ezreal Jhin Braum"), (), {unit("Ezreal"): units("Neeko"), unit("Jhin"): units("Neeko Lucian"), unit("Braum"): units("Lucian Lux Annie Olaf")})
+    said = lambda *shop: Smeech(planner)._others(SimpleNamespace(shop=units(" ".join(shop))), team)  # noqa: E731
+    assert said() == {unit("Jhin"): [*units("Neeko Lucian")], unit("Braum"): [*units("Lux Annie")], unit("Ezreal"): []}
+    assert said("Jhin")[unit("Ezreal")] == [unit("Neeko")]                                            # 商店里有的，不用换
 
 
 def test_an_emblem_worth_crafting(ask):

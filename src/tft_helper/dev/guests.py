@@ -84,12 +84,16 @@ class Guests:
 
     def forget(self) -> None:
         """新的一局。"""
-        self.band, self.joined, self._smeech = Band(), self.planner, self._plain
+        self.band, self.joined, self._smeech, self._met = Band(), self.planner, self._plain, Met()
 
     def meet(self, now: Now, met: Met) -> Planner:
-        """认一认这一局的合奏是哪几个。返回场上怎么摆该照哪份数据算。"""
-        band = find_band(self.snap, self.groups, now.rounds, met)
-        if band != self.band:
+        """认一认这一局的合奏是哪几个。返回场上怎么摆该照哪份数据算。
+
+        照羁绊栏推出来过的，后来有一眼对不上，不当成没推出来；购买框那边清空了的是换了一局，跟着清空。
+        """
+        band, before = find_band(self.snap, self.groups, now.rounds, met), self._met
+        self._met = met
+        if band != self.band and (band.units or before.seen):
             self.band, self.joined = band, joined(self.planner, band.units)
             self._smeech = Smeech(self.joined, self.starred)
         return self.joined
@@ -144,7 +148,9 @@ class Guests:
             lack = [u for u in band if u not in mine]
             if late or len(mine) >= first or not mine and s.at >= SOME:         # 人够了，是场上没那么多位置
                 return None
-            return Tip(name, (f"{s.names(mine)} 先别卖，" if mine else "") + f"再来 {first - len(mine)} 个就能开：留意 {self._seek(s, lack)}", band)
+            who = [f"留意 {self._seek(s, lack)}"] if lack else []
+            who += [] if self.band.whole else [f"另外几个还不知道是谁，购买框里写着{name}的就是"]
+            return Tip(name, (f"{s.names(mine)} 先别卖，" if mine else "") + f"再来 {first - len(mine)} 个就能开：{'；'.join(who)}", band)
         change = self._change(s, way)
         if way.loss < EVEN:
             return Tip(name, f"{change}，就开 {first} 个：场上差不多强，打着打着还会送他们的牌", band)

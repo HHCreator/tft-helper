@@ -136,8 +136,16 @@ class Smeech:
             return f"{self._names([unit])}（手里有）"
         if unit in now.shop:
             return f"{self._names([unit])}（商店里有）"
-        others = team.instead.get(unit, ())[:OTHERS]
+        others = self._others(now, team)[unit]
         return f"{self._names([unit])}（{self.snap.unit_cost(unit)} 费{f'，也可以是 {self._names(others)}' if others else ''}）"
+
+    def _others(self, now: Now, team: Team) -> dict[str, list[str]]:
+        """还差的人换成谁也行。换得了好几个的，只写在最贵的那个后面：写两遍像是一个顶两个。"""
+        out, told = {}, set()
+        for unit in sorted((u for u in team.buy if u not in now.shop), key=lambda u: (-self.snap.unit_cost(u), u)):
+            out[unit] = [u for u in team.instead.get(unit, ()) if u not in told][:OTHERS]
+            told.update(out[unit])
+        return out
 
     def _wear(self, now: Now, found: _Found) -> str:
         """还要戴上哪个纹章才够。"""
