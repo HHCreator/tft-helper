@@ -6,7 +6,7 @@
 
 - 首选不能喊来喊去：新的那条要比原来的高出 MARGIN 分才换，这一局每换过一次再多要 GROW 分；一回合最多换一次。
   刚拿到指路的纹章、原来那条已经来不及了的例外；
-- 只在新的一回合、来了四费五费、凑出两星、选完海克斯、拿到指路的纹章、看到有人在抢时看要不要换。买了便宜牌、掉了散件不看；
+- 只在新的一回合、来了四费五费、凑出两星、选完海克斯、拿到指路的纹章和神器、看到有人在抢时看要不要换。买了便宜牌、掉了散件不看；
   场上换了谁，等这回合打完再看：搜牌的时候场上换来换去，还没定；
 - 已经列着的路，别的要高出 STAY 分才顶得掉；
 - 过了最晚的回合只列已经在走的。看到过一次在走就一直算，不会因为场上换了两个人又说来不及；
@@ -23,7 +23,7 @@ from typing import Collection, NamedTuple
 
 from tft_helper.data.models import Comp
 from tft_helper.dev.economy import Spend, spend
-from tft_helper.dev.follow import ARTIFACTS, LATE, OPEN, Line, best, follow, going_on, held, in_time, lean, lines, points, same_line, side, telling
+from tft_helper.dev.follow import ARTIFACTS, LATE, OPEN, Line, best, chances, follow, going_on, held, in_time, lean, lines, points, same_line, side, telling
 from tft_helper.dev.lineup import Lineup, Stand
 from tft_helper.dev.picks import Choice, Picks
 from tft_helper.dev.rivals import Rivals, Scouting
@@ -83,6 +83,7 @@ class Cue(NamedTuple):
     led: frozenset[str]                          # 指路的纹章、海克斯
     augments: frozenset[str]                     # 选了的海克斯
     crowded: frozenset[str]                      # 有人抢的关键牌
+    special: frozenset[str]                      # 神器、光明装备
 
 
 class Coach:
@@ -134,7 +135,7 @@ class Coach:
             return Seen(found)
         rivals = self.scouting.look(found.foes, found.level or len(found.board), found.stage, found.rounds, found.hand.copies)
         found = replace(found, hand=replace(found.hand, rivals=rivals.count))
-        hand, comps = found.hand, self.planner.comps
+        hand, comps = found.hand, self.planner.within(found.hand)
         late = tuple(c for c in comps if any(u in hand.sealed and closed(self.planner, u, hand.now) for u in self.planner.main(c)))
         return Seen(found, tuple(lines(self.planner, hand, [c for c in comps if c not in late])), late, rivals)
 
@@ -150,14 +151,14 @@ class Coach:
         quiet, self.cue = cue == self.cue or hand.now == self._switched_at, cue      # quiet：没发生值得换路的事，或者这回合已经换过了
         hold = math.inf if quiet else self._more
         stay = [(c, hold if self._pick and same_line(c, self._pick) else self.stay) for c in self._listed]
-        self.going |= {c.id for c in self.planner.comps if hand.now > OPEN[self.planner.level(c)][1] and going_on(self.planner, hand, c)}
+        self.going |= {c.id for c in self.planner.within(hand) if hand.now > OPEN[self.planner.level(c)][1] and going_on(self.planner, hand, c)}
         advice = follow(self.planner, hand, seen.found, stay, self.going)
         pick = self._choose(advice, hand, quiet)
         routes = tuple(sorted(advice.routes, key=lambda r: r is not pick))
         self._listed = tuple(r.comp for r in routes)
         if not talk:
             return View(seen.now, routes, self._why, self._since, late=seen.late, rivals=seen.rivals)
-        scene = Scene(self.planner, seen.now, routes, seen.rivals)
+        scene = Scene(self.planner, seen.now, routes, seen.rivals, chances=chances(advice.ranked))
         of = hand.now, pick.comp.id if pick else ""
         money = spend(scene, self.lineup.more(seen.now, routes), self._spent[1] if self._spent and self._spent[0] == of else None)
         if money and seen.now.t - seen.now.since >= PAID:
@@ -205,7 +206,12 @@ def _cue(planner: Planner, hand: Hand) -> Cue:
     copies = hand.copies or {}
     stars = frozenset((u, star_guess(n)) for u, n in copies.items() if n >= 3)
     dear = frozenset(u for u, n in copies.items() if n and planner.snap.unit_cost(u) >= DEAR)
-    return Cue(hand.now, stars, dear, hand.led, hand.augments, planner.crowded(hand))
+    return Cue(hand.now, stars, dear, hand.led, hand.augments, planner.crowded(hand), frozenset(_special(planner, hand)))
+
+
+def _special(planner: Planner, hand: Hand) -> list[str]:
+    """手里的神器、光明装备。"""
+    return [i for i, n in hand.built.items() if n and i in planner.snap.items and planner.snap.items[i].kind in ARTIFACTS]
 
 
 def because(planner: Planner, before: Hand | None, hand: Hand, old: Comp | None, new: Route, going: Collection[str] = ()) -> str:
@@ -239,9 +245,13 @@ def because(planner: Planner, before: Hand | None, hand: Hand, old: Comp | None,
         gives = "、".join(dict.fromkeys(why for a in picked for why in lean(a).why))
         return f"选了 {'、'.join(a.name for a in picked)}{f'（{gives}）' if gives else ''}，更合{'打到后期的' if side(planner, new.comp) == LATE else '低费追三星的'}"
     if name == "神器":
-        item = max((i for i, n in hand.built.items() if n and i in snap.items and snap.items[i].kind in ARTIFACTS), key=lambda i: planner.suits(new.comp, i))
+        item = max(_special(planner, hand), key=lambda i: planner.lift(new.comp, i))
         who = planner.holder(new.comp, item)
-        return f"{snap.name(item)} 正合{f' {snap.short_name(who)} 带' if who else '它用'}"
+        return f"有 {snap.name(item)}{f' 给 {snap.short_name(who)} 带' if who else ''}，这条路强很多"
+    if name == "用不上的装备":
+        fine = {i for i, _ in planner.wasted(new.comp, hand.built)}
+        stuck = [i for i, _ in planner.wasted(old, hand.built) if i not in fine] if old is not None else []
+        return f"合好的 {'、'.join(map(snap.name, dict.fromkeys(stuck)))} 在 {old.name} 里用不上，它用得上" if stuck else "合好的装备它都用得上"
     if name == "同行":
         taken = [k.unit for k in planner.keys(old) if k.unit in planner.crowded(hand)] if old is not None else []
         return f"{'、'.join(map(snap.short_name, taken))} 有人抢" if taken else "没什么人抢它的牌"

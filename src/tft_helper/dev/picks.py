@@ -9,8 +9,9 @@
 - 点名的羁绊几条路都不玩，扣分。二阶段还没定，扣得少，说清楚选了要改走哪个阵容；
 - 看现在的局面：4-2 才拿、要攒好多回合的赚不到多少；血不多了，先要马上能打的；正在连赢，要输才给的用不上。
 
-选装备也照列着的几条路比，首选算足，别的少算，再看一点装备本身的档位：神器、光明装备、纹章看走那条路的人带着它合不合、多半给谁
-（gear.py），成装看推荐出装里还缺不缺，散件看再拿一个能合出什么。
+选装备不只看列着的几条路，照每条路走成的机会一起比（forge.py），再看一点装备本身的档位：神器、光明装备看有了它这条路强多少、
+多半给谁带（gear.py），有的阵容就靠某一件，拿了就值得改走；成装看用不用得上、补不补得上还没有的破甲重伤；散件看消化不消化得了、
+再拿一个能合出什么。
 
 只写档位、分类和理由，不写胜率、平均名次。不联网、不碰界面。
 """
@@ -21,21 +22,21 @@ import re
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
-from tft_helper import itemplan
 from tft_helper.data.augtags import ECON, GEAR, POWER
 from tft_helper.data.models import Augment, Comp
 from tft_helper.dev import gear
 from tft_helper.dev.economy import WEAK, lives
-from tft_helper.dev.follow import LATE, lean, pointers, side
+from tft_helper.dev.follow import LATE, lean, pointers, same_line, side
+from tft_helper.dev.forge import Want, crown
 from tft_helper.dev.routes import MAX_AVG, SPECIAL, Planner, Route
-from tft_helper.dev.tips import Scene, wanted_parts
+from tft_helper.dev.tips import Scene, too_many
 
 TIERS = {"S": 1.2, "A": 0.8, "B": 0.4, "C": 0.0, "D": -0.4}
 UNKNOWN = 0.4                 # 不在榜上的
 PLAIN = 0.25                  # 装备的档位只算这么多成：带在谁身上比它本身要紧
-SUITS = 2.0                   # 神器、光明装备、纹章在那条路里每好一名
-LATER = 0.2                   # 散件：最想要的那个 1 分，往后一个少这么多
-CROWN, ROOM = "Tacticians", 3.0               # 金铲铲冠冕这几件：推荐出装里没有，可是走哪条路都要，场上能多上一个人
+BETTER = 2.0                  # 神器、光明装备、纹章：有了它每好一名
+RESCUES = 0.4                 # 让没列出来的路好这么多名，才说可以改走
+ROOM = 3.0                    # 金铲铲冠冕这几件：场上能多上一个人
 OTHERS, FAR = 0.4, 1.5        # 不是首选的路：比首选低 FAR 分的话一点都不算，可是最少算这么多
 LISTED, NAMED, LEANING = 1.5, 1.2, 1.0        # MetaTFT 给那个阵容推荐的，点名了那个阵容的，偏那种路的
 STRANGE, TURNING = -1.5, -0.7                 # 点名的几条路都不玩；二阶段，还来得及改走别的
@@ -156,13 +157,13 @@ class Picks:
         """选哪件装备。"""
         if not shown or not s.routes:
             return None
-        parts = {part: (k, item, routes) for k, (part, item, routes) in enumerate(wanted_parts(s))} if any(self.snap.items[i].kind == "component" for i in shown) else {}
+        parts = {w.part: w for w in s.forge.wants} if any(self.snap.items[i].kind == "component" for i in shown) else {}
         cards = []
         for item in shown:
             kind = self.snap.items[item].kind
             if kind == "component":
                 worth, text = self._part(s, parts.get(item))
-            elif CROWN in item:
+            elif crown(item):
                 worth, text = ROOM, "场上多一个位置，走哪条路都要"
             else:
                 worth, text = (self._special if kind in SPECIAL else self._whole)(s, item)
@@ -170,31 +171,35 @@ class Picks:
         return Choice(tuple(cards), max(cards, key=lambda c: c.score).id, kind="装备")
 
     def _special(self, s: Scene, item: str) -> tuple[float, str]:
-        """神器、光明装备、纹章：几条路里谁带、合不合。"""
-        score = SUITS * sum(share * self.planner.suits(r.comp, item) for share, r in shares(s.routes))
-        said = []
+        """神器、光明装备、纹章：几条路里谁带、合不合。有的路没列出来，可是就靠这件，也说。"""
+        said, turn = [], s.forge.turn(item)
         for w in gear.wearers(self.planner, s.routes, item):
             who = f"{s.called((w.route,))}的 {s.name(w.unit)}"
             said.append(f"正合{who}" if w.worth >= gear.GOOD else f"{who} 也能带" if w.worth >= gear.FINE else f"{who} 能带，不太合")
+        if turn is not None and not any(same_line(turn, r.comp) for r in s.routes) and self.planner.lift(turn, item) >= RESCUES:
+            said.append(f"选了可以改走 {turn.name}，它有了这件强很多")
         now = gear.opens(s, item)
-        return score, "，".join([*said, *([f"现在戴上就能开 {now}"] if now else [])])
+        return BETTER * s.forge.boost(item), "，".join([*said, *([f"现在戴上就能开 {now}"] if now else [])])
 
     def _whole(self, s: Scene, item: str) -> tuple[float, str]:
-        """成装：推荐出装里还缺不缺这一件。"""
-        score, said = 0.0, []
-        for (share, route), plan in zip(shares(s.routes), s.ready):
-            wants = [n for n in itemplan.comp_needs(self.snap, route.comp, self.planner.generic) if n.item == item][sum(n.item == item for n in plan.done):]
-            if wants:
-                score += share * (wants[0].value + wants[0].core)
-                said.append(f"{s.called((route,))}{f'的 {s.name(wants[0].unit)}' if wants[0].unit else ''} 要")
-        return score, "，".join(said)
+        """成装：用不用得上，补不补得上还没有的破甲、重伤。已经有了的那种，再拿一件白费。"""
+        worth = s.forge.worth(item)
+        if worth.spare:
+            return 0.0, f"已经有{worth.spare}了，再拿一件白费"
+        said = [f"还没有{worth.lacks}，先补上"] if worth.lacks else []
+        for route in s.wanting(item):
+            unit = next((n.unit for n in self.planner.needs(route.comp) if n.item == item and n.unit), "")
+            said.append(f"{s.called((route,))}{f'的 {s.name(unit)}' if unit else ''} 要")
+        return worth.value, "，".join(said)
 
-    def _part(self, s: Scene, found: tuple[int, str, tuple[Route, ...]] | None) -> tuple[float, str]:
-        """散件：再拿一个以后能合出什么，几条路加起来最值钱的在前。"""
-        if found is None:
+    def _part(self, s: Scene, want: Want | None) -> tuple[float, str]:
+        """散件：最后用不用得上，再拿一个能合出什么。"""
+        if want is None or not want.item:
             return 0.0, ""
-        rank, item, routes = found
-        return 1 - LATER * rank, f"合 {s.name(item)}，{s.called(routes)}要"
+        if want.part in s.forge.poor:
+            return want.score, too_many(s, (want.part,))
+        routes = s.wanting(want.item)
+        return want.score, f"合 {s.name(want.item)}" + (f"，{s.called(routes)}要" if routes else "")
 
 
 def shares(routes: Sequence[Route]) -> list[tuple[float, Route]]:

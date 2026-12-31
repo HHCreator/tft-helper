@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 COMMON = 24                  # 没点“全部英雄”时，列这个等级场上最常见的几个
 MOST_COPIES, MAX_RIVALS = 9, 7
 MATCHES = 6                  # 搜海克斯时最多列几个
+STRONG, USELESS = 0.4, 0.6   # 手里的神器让一条路好这么多名以上、合好的装备有这么多用不上，才写在卡片上
 ROUNDS: tuple[tuple[str, Round], ...] = (
     ("3-2 前", (2, 1)), ("3-2", (3, 2)), ("3-5", (3, 5)), ("4-2", (4, 2)), ("5-1 后", (5, 1)),
 )
@@ -217,7 +218,7 @@ class RouteCard(ClickableRow):
         row.setSpacing(3)
         for item, _ in route.items:
             row.addWidget(ItemTile(icons, planner.snap, item, size=20))
-        self.why = rich_label(card_why_html(planner, mine, route))
+        self.why = rich_label(card_why_html(planner, hand, route))
         self.why.setContentsMargins(3 if route.items else 0, 0, 0, 0)
         row.addWidget(self.why, 1, Qt.AlignmentFlag.AlignVCenter)
         self.box.addLayout(row)
@@ -249,15 +250,19 @@ def card_title_html(route: Route, *, picked: bool) -> str:
     return f"<b>{route.comp.name}</b>　{what}"
 
 
-def card_why_html(planner: Planner, mine: frozenset[str], route: Route) -> str:
-    """手里的什么指着它，平时第几、同行让它变多少。"""
+def card_why_html(planner: Planner, hand: Hand, route: Route) -> str:
+    """手里的什么指着它，平时第几、同行让它变多少；手里的神器正合它用、合好的装备它用不上，也写。"""
     clues = dict(zip(follow.FACTORS, route.clues))
+    items, mine = planner.snap.items, follow.held(hand)
     stay = [u for u in route.comp.units if u in mine]
     parts = [f"手里 {len(stay)} 个留到最后（{'、'.join(planner.snap.short_name(u) for u in stay)}）"] if stay else []
     if clues.get("海克斯和纹章"):
         parts.append(f"海克斯、纹章指着它 {clues['海克斯和纹章']:.0f} 样")
     crowd = "" if abs(route.crowd) < 0.05 else "，" + span(f"同行让它{'好' if route.crowd < 0 else '差'} {abs(route.crowd):.2f}", GOOD if route.crowd < 0 else WARN)
-    return "，".join([*parts, dim(f"平时第 {route.comp.avg:.2f}")]) + crowd
+    strong = [i for i, n in hand.built.items() if n and i in items and items[i].kind in follow.ARTIFACTS and planner.lift(route.comp, i) >= STRONG]
+    gear = "，" + span(f"有 {'、'.join(map(planner.snap.name, strong))}，强很多", GOOD) if strong else ""
+    wasted = "、".join(map(planner.snap.name, dict.fromkeys(i for i, part in planner.wasted(route.comp, hand.built) if part >= USELESS)))
+    return "，".join([*parts, dim(f"平时第 {route.comp.avg:.2f}")]) + crowd + gear + ("，" + span(f"合好的 {wasted} 它用不上", WARN) if wasted else "")
 
 
 def card_keys_html(planner: Planner, hand: Hand, route: Route, unlocked: frozenset[str] = frozenset()) -> str:

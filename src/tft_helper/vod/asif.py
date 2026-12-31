@@ -195,8 +195,9 @@ class _Paper:
     def _listen(self, t: float, view: View) -> None:
         """和刚才说的不一样，就是改口。"""
         spend, stand = view.spend, view.stand
+        crafts = tuple(sorted(i for tip in view.tips if tip.kind == "合装备" for i in tip.items))
         for kind, now in (("升级", spend and spend.up), ("搜牌", spend and spend.rolling), ("场上换谁", stand and stand.swap and (stand.swap.into, stand.swap.out)),
-                          ("临时主 C 主坦", stand and (stand.carry, stand.tank))):
+                          ("临时主 C 主坦", stand and (stand.carry, stand.tank)), ("能合什么", crafts)):
             told = self._words.setdefault(kind, [(t, now)])
             if told[-1][1] != now:
                 self.out.turns[kind] += 1
@@ -212,7 +213,7 @@ def _why(before: Cue | None, after: Cue | None, old: Comp, three: Sequence[Comp]
         return "别的"
     if not any(same_line(old, c) for c in three):
         return "原来那条挤下去了" if old.id in coach.going or in_time(coach.planner, view.now.hand, old) else "原来那条来不及了"
-    changed = [name for name, a, b in zip(("新的一回合", "凑出两星", "四费五费", "纹章", "选完海克斯", "有人抢"), before, after) if a != b]
+    changed = [name for name, a, b in zip(("新的一回合", "凑出两星", "四费五费", "纹章", "选完海克斯", "有人抢", "神器"), before, after) if a != b]
     return changed[-1] if changed else "别的"
 
 

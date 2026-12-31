@@ -43,7 +43,7 @@ from tft_helper.vod.store import READINGS
 
 SETTING = "live_advice"
 RETRY_MS = 30_000                        # 阵容详情没下载下来，隔这么久再试一次
-KIND_COLORS = {"买": GOOD, "换下": LINK, "解锁": "#dc96ff", "选秀": STAR, "合装备": "#62b0f5", "给谁带": "#62b0f5", "攒钱": GOOD, "搜牌": WARN, "先拿着": DIM,
+KIND_COLORS = {"买": GOOD, "换下": LINK, "解锁": "#dc96ff", "选秀": STAR, "合装备": "#62b0f5", "缺": WARN, "给谁带": "#62b0f5", "攒钱": GOOD, "搜牌": WARN, "先拿着": DIM,
                "升级": "#4da3ff", "场上": LINK, "交装备": "#62b0f5", "同行": "#ff9f43"}
 MOST_PICTURES = 3                        # 一句提醒前面最多画几个图标
 WAITING = "进了对局会自己开始看：前三条路从 2-1 起列，要开着游戏的“窗口化”。"
@@ -237,7 +237,7 @@ class LivePage(QWidget):
             return None
         hand = view.now.hand
         mine = follow.held(hand)
-        return planner, [(r.comp.id, r.items, r.ready, card_why_html(planner, mine, r), card_keys_html(planner, hand, r, view.now.unlocked), card_augments_html(planner, hand, r),
+        return planner, [(r.comp.id, r.items, r.ready, card_why_html(planner, hand, r), card_keys_html(planner, hand, r, view.now.unlocked), card_augments_html(planner, hand, r),
                           [(u, u in mine) for u in follow.fillers(planner, hand, r.comp)]) for r in view.routes]
 
     def _cards(self, view: View, planner: Planner | None) -> list[RouteCard]:

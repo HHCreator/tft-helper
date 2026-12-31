@@ -249,5 +249,20 @@ def test_after_the_keys_at_nine_the_rest_is_finished(at, planner):  # noqa: F811
     assert at("5-5", THRESH, 8, 50, 40, (0, 68), copies=done).roll == 0                          # 8 级先攒着升 9
 
 
+def test_nothing_is_saved_for_the_grave(at, planner):  # noqa: F811
+    """再输一次就出局：关键牌齐了也不叫人攒钱升 9，场上的、最后要上的没两星的都去搜；升得起、又有人可上的就升。"""
+    keys = {k.unit.removeprefix("DA_").removesuffix("19"): k.need for k in planner.keys(planner.snap.comp(THRESH))}
+    on = " ".join(keys) + " Nasus"
+    dying = at("5-3", THRESH, 8, 41, 8, (12, 68), on=on, copies=keys | {"Nasus": 2})
+    assert dying.level_text == "先不升 9：先在 8 级把 内瑟斯 凑到 2 星" and dying.units[0] == unit("Nasus")
+    assert dying.all_in and dying.roll == 40 and dying.roll_text.startswith("全搜，再输一次就出局，利息没用了：找 内瑟斯（2/3）")
+    up = at("5-3", THRESH, 8, 60, 8, (12, 68), better(2.0), on=on, copies=keys | {"Nasus": 2})
+    assert up.up and up.level_text == "升 9 级（56 块）：快出局了，关键牌也齐了，多上一个人" and up.roll == 4
+    healthy = at("5-5", THRESH, 8, 41, 60, (12, 68), on=on, copies=keys | {"Nasus": 2})
+    assert not healthy.rolling and "攒到" in healthy.level_text
+    calm = at("5-7", THRESH, 8, 41, 8, (12, 68), on=on, copies=keys)
+    assert not calm.rolling and calm.level_text == "先不升：还差 15 块，快出局了，别再攒" and "这回合不掉血" in calm.roll_text
+
+
 def test_reroll_with_two_star_keys_rolls_at_six(at):
     assert at("3-5", ASHE, 6, 62, 80, (6, 36), copies={"Ashe": 6}).roll == 12

@@ -701,12 +701,16 @@ def test_the_exam_counts_what_he_crafted_and_why_it_switched(planner, zh, table)
 
 
 def test_changing_its_mind_is_counted(planner):  # noqa: F811
-    """升不升级、搜不搜、场上换谁说得不一样了，就是改口；又说回刚才那句的、几秒里就说回去的另外数。"""
+    """升不升级、搜不搜、场上换谁、能合什么说得不一样了，就是改口；又说回刚才那句的、几秒里就说回去的另外数。"""
     paper = asif._Paper(Coach(planner), {}, True)
-    says = lambda up, tank="": SimpleNamespace(spend=SimpleNamespace(up=up, rolling=False), stand=Stand("", tank, ()))  # noqa: E731
-    for t, view in ((0, says(False)), (10, says(True)), (13, says(False)), (20, says(False, "甲")), (40, says(True, "乙")), (60, says(False, "甲"))):
+
+    def says(up: bool, tank: str = "", *items: str) -> SimpleNamespace:
+        return SimpleNamespace(spend=SimpleNamespace(up=up, rolling=False), stand=Stand("", tank, ()), tips=(T.Tip("合装备", "", items=items), T.Tip("缺", "", items=("重伤",))))
+
+    for t, view in ((0, says(False)), (10, says(True)), (13, says(False)), (20, says(False, "甲")), (40, says(True, "乙", EDGE)), (60, says(False, "甲", EDGE))):
         paper._listen(t, view)
-    assert paper.out.turns == {"升级": 4, "临时主 C 主坦": 3} and paper.out.returns == {"升级": 3, "临时主 C 主坦": 1} and +paper.out.quick == {"升级": 1}
+    assert paper.out.turns == {"升级": 4, "临时主 C 主坦": 3, "能合什么": 1}
+    assert +paper.out.returns == {"升级": 3, "临时主 C 主坦": 1} and +paper.out.quick == {"升级": 1}
 
 
 def test_updates_wait_for_things_to_settle(zh):  # noqa: F811

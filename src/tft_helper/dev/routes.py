@@ -70,6 +70,10 @@ SPECIAL = ("artifact", "radiant", "emblem")      # 推荐出装里没有的几�
 # 名次平常好 LIKED；带的人只有平均的四分之一以下、和一局都没有的，都当差 STRANGE；只有 FEW 局的，这样猜的和它自己的平均名次各算一半
 FEW, LIKED, STRANGE = 80, 0.1, 0.3
 HOLDS = 0.15             # 这件装备有这么多成在他身上，才算多半是他带
+ENOUGH = 0.3             # 一件成装平均每局出这么多件的阵容，手里有它就用得上；再少就是越来越用不上
+THIN = 150               # 神器让一个阵容好几名：只有这么多局的只信一半
+RESCUE = 0.4             # 手里的神器让它好这么多名以上，平时没什么人玩的阵容也列
+MOST_PARTS = 8           # 一个阵容里同一种散件最多数到几个
 SLOW_UNLOCK = re.compile("秒|次|伤害")      # 解锁条件里有这些的要打几回合才攒得够；别的（上几个谁、带几件装备）当回合就能凑
 
 
@@ -126,6 +130,8 @@ class Worn:
 
     better: float                                        # 比带同一种别的平均好几名，负数是差
     holders: tuple[str, ...]                             # 多半谁带，最常带的在前
+    count: int = 0                                       # 几局
+    avg: float = 0.0                                     # 这几局平均第几
 
 
 @dataclass(frozen=True)
@@ -141,6 +147,7 @@ class CompStats:
     early: dict[int, dict[str, float]] = field(default_factory=dict)      # 几级 → 这时候场上的英雄 → 出场率（每级最常见的十套过渡阵容合起来）
     levels: dict[int, Round] = field(default_factory=dict)                # 几级 → 平时哪回合升到
     gear: dict[str, Worn] = field(default_factory=dict)                   # 神器、光明装备、纹章 → 带着它怎么样
+    made: Counter[str] = field(default_factory=Counter)                   # 成装 → 平均每局几件，通用装备也算，光明的算普通的
 
     @property
     def boards(self) -> int:
@@ -164,11 +171,15 @@ def parse_stats(raw: Mapping[str, Any], snap: Snapshot, generic: Mapping[str, st
         if unit:
             rates[unit] = float(row.get("pcnt") or 0)
             stars[unit] = {int(t["tier"]): (float(t.get("pcnt") or 0), float(t.get("avg") or 0)) for t in row.get("tiers") or [] if t.get("tier")}
+    made: Counter[str] = Counter()
     items: Counter[str] = Counter()
     for row in res.get("itemNames") or []:
         item = snap.items.get(row.get("itemNames") or "")
         if item is not None and item.kind == "craftable" and item.id not in generic:
             items[item.id] += float(row.get("pcnt") or 0)
+        plain = snap.items.get(itemplan.ordinary(row.get("itemNames") or ""))
+        if plain is not None and plain.kind == "craftable":
+            made[plain.id] += float(row.get("pcnt") or 0)
     early: dict[int, dict[str, float]] = {}
     for level, rows in (res.get("early_options") or {}).items():
         boards = [(str(row.get("unit_list") or "").split("&"), int(row.get("count") or 0)) for row in rows]
@@ -190,6 +201,7 @@ def parse_stats(raw: Mapping[str, Any], snap: Snapshot, generic: Mapping[str, st
         early=early,
         levels=levels,
         gear=_gear(res.get("itemNames") or [], snap),
+        made=made,
     )
 
 
@@ -207,7 +219,7 @@ def _gear(rows: Sequence[Mapping[str, Any]], snap: Snapshot) -> dict[str, Worn]:
         usual = sum(count * avg for _, count, avg, _ in same) / total
         for item, count, avg, holders in same:
             guess = max(-STRANGE, LIKED * (min(3.0, math.log2(count * len(same) / total)) - 1))
-            out[item] = Worn((count * (usual - avg) + FEW * guess) / (count + FEW), holders)
+            out[item] = Worn((count * (usual - avg) + FEW * guess) / (count + FEW), holders, count, avg)
     return out
 
 
@@ -275,6 +287,7 @@ class Advice:
     pick: Route | None               # 现在最该走的那条
     doubted: tuple[Comp, ...]        # 接得上、但两家网站的数据对不上，所以没列
     sealed: tuple[Comp, ...] = ()    # 接得上、定阵的回合也到了，但主要英雄还没解锁，来不及了，所以没列
+    ranked: tuple[tuple[Comp, float], ...] = ()      # 还走得了的每条路各几分（follow.py），没列出来的也在
 
     @property
     def worth(self) -> bool:
@@ -315,6 +328,11 @@ class Planner:
         self._mains = {c.id: itemplan.main_units(snap, c, self.generic) for c in self.all}      # (主 C, 主坦)
         self._keys = {c.id: self._find_keys(c) for c in self.all}
         self.comps = [c for c in self.all if c.share >= MIN_SHARE and self._keys[c.id]]
+        self.effects = itemplan.effects(snap)                 # 成装 → 破甲、破魔抗、重伤，这些不叠加
+        self._bonus = self._usual_bonus()                     # 有一件神器（光明装备、纹章）平时就会好几名
+        self.recipes = {tuple(sorted(i.composition)): i.id for i in snap.items.values() if i.kind in ("craftable", "emblem") and len(i.composition) == 2}
+        self._takes: dict[tuple[str, str], tuple[float, ...]] = {}
+        self._needs: dict[str, tuple[itemplan.Need, ...]] = {}
         # 平时你大搜的时候，同桌另外 7 家一共拿走几张
         self.usual: Counter[str] = Counter()
         for c in self.all:
@@ -350,6 +368,66 @@ class Planner:
         """这个阵容里多半谁带它，说不准是空。"""
         worn = self.stats[comp.id].gear.get(item)
         return next(iter(worn.holders), "") if worn else ""
+
+    def _usual_bonus(self) -> dict[str, float]:
+        total, better = Counter(), Counter()
+        for comp in self.all:
+            for item, worn in self.stats[comp.id].gear.items():
+                kind = self.snap.items[item].kind
+                total[kind] += worn.count
+                better[kind] += worn.count * (comp.avg - worn.avg)
+        return {kind: better[kind] / n for kind, n in total.items() if n}
+
+    def lift(self, comp: Comp, item: str) -> float:
+        """手里有这件神器（光明装备、纹章），这个阵容比它平时好几名：局数少的打个折，再去掉多一件装备本来就会好的那一点。没什么人带的是负的。
+
+        和 suits 不一样：suits 是在这个阵容里比哪件神器更好，这里是有了这件神器，阵容本身强了多少。"""
+        worn, usual = self.stats[comp.id].gear.get(item), self._bonus.get(self.snap.items[item].kind, 0.0)
+        return ((comp.avg - worn.avg) * worn.count / (worn.count + THIN) if worn else 0.0) - usual
+
+    def lifted(self, comp: Comp, hand: Hand) -> float:
+        """手里的神器、光明装备里，让这个阵容好得最多的那件好几名；都不帮忙是 0。"""
+        return max((0.0, *(self.lift(comp, i) for i, n in hand.built.items() if n and i in self.snap.items and self.snap.items[i].kind in ("artifact", "radiant"))))
+
+    def within(self, hand: Hand) -> list[Comp]:
+        """能走的阵容：平时玩的人够多的，加上手里正好有它要的神器、一下子强很多的冷门。"""
+        return self.comps + [c for c in self.all if c.share < MIN_SHARE and self._keys[c.id] and self.lifted(c, hand) >= RESCUE]
+
+    def use(self, comp: Comp, item: str, copy: int = 0) -> float:
+        """这件成装（光明的算普通的）在这个阵容里用不用得上，0 到 1。copy：前面已经有几件一样的。"""
+        return min(1.0, max(0.0, self.stats[comp.id].made[itemplan.ordinary(item)] - copy) / ENOUGH)
+
+    def wasted(self, comp: Comp, built: Mapping[str, int]) -> list[tuple[str, float]]:
+        """合好的成装里，这个阵容用不上的：[(装备, 有几成用不上)]，最用不上的在前。"""
+        items = self.snap.items
+        mine = Counter(i for i, n in built.items() for _ in range(n) if itemplan.ordinary(i) in items and items[itemplan.ordinary(i)].kind == "craftable")
+        rows = [(i, 1 - self.use(comp, i, k)) for i, n in mine.items() for k in range(n)]
+        return sorted((x for x in rows if x[1] > 0), key=lambda x: (-x[1], x[0]))
+
+    def having(self, comp: Comp, effect: str) -> float:
+        """走这个阵容的人，有几成出了带这种效果（破甲、破魔抗、重伤）的装备。"""
+        return min(1.0, sum(n for i, n in self.stats[comp.id].made.items() if self.effects.get(i) == effect))
+
+    def needs(self, comp: Comp) -> tuple[itemplan.Need, ...]:
+        """这个阵容想要的成装，主 C、主坦推荐出装里的在前（itemplan.comp_needs）。"""
+        if comp.id not in self._needs:
+            self._needs[comp.id] = tuple(itemplan.comp_needs(self.snap, comp, self.generic))
+        return self._needs[comp.id]
+
+    def takes(self, comp: Comp, part: str) -> tuple[float, ...]:
+        """这个阵容最后的成装，用得上 1 个、2 个……这种散件的机会各多大。照每件平均每局出几件算，当作互不相干。"""
+        key = comp.id, part
+        if key not in self._takes:
+            count = [1.0] + [0.0] * MOST_PARTS                        # 用了几个 → 机会
+            for item, rate in self.stats[comp.id].made.items():
+                uses = self.snap.items[item].composition.count(part)
+                while uses and rate > 0:
+                    chance, rate, was = min(1.0, rate), rate - 1, count
+                    count = [(1 - chance) * x for x in was]
+                    for n, x in enumerate(was):
+                        count[min(MOST_PARTS, n + uses)] += chance * x
+            self._takes[key] = tuple(sum(count[n:]) for n in range(1, MOST_PARTS + 1))
+        return self._takes[key]
 
     def tank(self, comp: Comp) -> str:
         """主坦；看不出是空。"""
@@ -456,10 +534,10 @@ class Planner:
 
         通用装备谁都要，纹章和神器哪个阵容都出得少，看不出方向，都不算。"""
         rates = self.stats[comp.id].items
-        built = {re.sub("_?Radiant$", "", i): None for i, n in hand.built.items() if n}
+        built = {itemplan.ordinary(i): None for i, n in hand.built.items() if n}
         mine = [i for i in built if i in self.telling]
         if any(hand.parts.values()):
-            plan = itemplan.plan_comp(self.snap, comp, hand.parts, hand.built, self.generic)
+            plan = itemplan.plan_comp(self.snap, comp, hand.parts, hand.built, self.generic, self.effects)
             mine += [need.item for need in plan.craft if need.key]
         return tuple((i, rates[i]) for i in mine)
 

@@ -8,7 +8,9 @@
 - 选秀前一回合（几-3）和选秀时，列最想要的散件和英雄，各给哪条路；
 - 首选的主要英雄还没解锁的，写条件、凑到多少、谁凑得上，赶在打野怪的几-7；别的路要的，手里的人已经够凑齐条件时才说。
   解锁了，只为凑条件上的可以换下来；
-- 装备栏里合得出、列出来的路要的装备才说，有几件就列几件，挑哪件自己定；二阶段连着输的时候不说，连赢三回合以上时说能多拿几块；
+- 装备栏里合得出、值得合的装备才说（forge.py）：走哪条路都用得上的在前，路还没定时，合了哪条路就用不上的写出来，挑哪件自己定；
+  二阶段连着输的时候不说，连赢三回合以上时说能多拿几块；
+- 走这些路的人大多带一件破甲、重伤，到了三阶段还没有的，提醒补一件；已经有了的不再叫人合；
 - 掉了散件、选完海克斯，只说合什么，不催换路；
 - 装备栏里的神器、光明装备、纹章，说给谁带（gear.py）；
 - 首选最后常带史密奇的，快到 9 级时说临时换谁解锁他（smeech.py）；
@@ -25,8 +27,10 @@ from typing import TYPE_CHECKING, Iterable, Iterator, Sequence
 
 from tft_helper import itemplan
 from tft_helper.advisor import unlock_text
+from tft_helper.data.models import Comp
 from tft_helper.dev import gear
-from tft_helper.dev.follow import OPEN, REROLL, fillers, held, side
+from tft_helper.dev.follow import OPEN, REROLL, chances, fillers, held, side
+from tft_helper.dev.forge import Forge, Worth
 from tft_helper.dev.lineup import Stand
 from tft_helper.dev.rivals import Rivals
 from tft_helper.dev.routes import COPIES, LOCK, Hand, Planner, Round, Route, round_text
@@ -42,6 +46,10 @@ DEAR = 4                      # 四费五费：不多见，来了就说
 PAIR = 3                      # 四费五费凑到两星就够了
 SETTLED = (4, 1)              # 从这回合起，只有别的路用得上的牌不喊买了
 CRAFTS = 3                    # 能合的装备最多列几件
+WORTHY = 0.35                 # 一件成装值这么多分才叫人合
+SURE = 0.8                    # 用得上的机会有这么大，就不用管路定没定
+HALF, HARDLY = 0.5, 0.25      # 一条路用得上几成以上算它要，几成以下算它用不上
+NAG = (3, 2)                  # 从这回合起，少了破甲、重伤的提醒
 CAROUSEL, CREEPS = 4, 7       # 每阶段第几回合选秀、打野怪
 WISHES, HEROES = 3, 3         # 选秀的愿望单列几件散件、几个英雄
 STREAK = ((6, 3), (5, 2), (3, 1))        # 连着赢（输）这么多回合以上，每回合多给几块。S19 和以前一样
@@ -58,7 +66,7 @@ MOST = 5                      # 一次最多说几句
 class Tip:
     """一句提醒。"""
 
-    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 给谁带 / 同行 / 先拿着
+    kind: str                            # 买 / 换下 / 解锁 / 选秀 / 合装备 / 缺 / 给谁带 / 同行 / 先拿着
     text: str
     units: tuple[str, ...] = ()          # 说的是哪几个英雄、装备：画图标用，也看得出是不是同一件事
     items: tuple[str, ...] = ()
@@ -78,6 +86,7 @@ class Scene:
     rivals: Rivals = field(default_factory=Rivals)       # 同桌别人多半在用谁
     stand: Stand | None = None                           # 场上的临时主 C、主坦，和该换成谁
     nine: Nine | None = None                             # 史密奇怎么解锁
+    chances: tuple[tuple[Comp, float], ...] = ()         # 最后走成每条路的机会，没列出来的也在；没给的照列出来的几条算
 
     @property
     def hand(self) -> Hand:
@@ -121,7 +130,8 @@ class Scene:
     @cached_property
     def plans(self) -> tuple[itemplan.CompPlan, ...]:
         """每条路里散件怎么分，带在英雄身上的也算。"""
-        return tuple(self.plan(r, self.hand.parts) for r in self.routes)
+        planner, hand = self.planner, self.hand
+        return tuple(itemplan.plan_comp(planner.snap, r.comp, hand.parts, hand.built, planner.generic, planner.effects) for r in self.routes)
 
     @cached_property
     def loose(self) -> Counter[str]:
@@ -130,12 +140,14 @@ class Scene:
         return Counter(i for i in self.now.bench if i in items and items[i].kind == "component")
 
     @cached_property
-    def ready(self) -> tuple[itemplan.CompPlan, ...]:
-        """只拿装备栏里的散件，每条路里怎么分。"""
-        return tuple(self.plan(r, self.loose) for r in self.routes)
+    def forge(self) -> Forge:
+        """散件怎么用。"""
+        likely = self.chances or chances([(r.comp, r.score) for r in self.routes])
+        return Forge(self.planner, likely, self.hand.built, self.hand.parts, self.loose, self.at)
 
-    def plan(self, route: Route, parts) -> itemplan.CompPlan:
-        return itemplan.plan_comp(self.planner.snap, route.comp, parts, self.hand.built, self.planner.generic)
+    def wanting(self, item: str) -> tuple[Route, ...]:
+        """哪几条路要这件装备。"""
+        return tuple(r for r in self.routes if self.forge.use(r.comp, item) >= HALF)
 
 
 def streak_gold(streak: int) -> int:
@@ -178,43 +190,33 @@ def _role(s: Scene, unit: str) -> str:
 
 
 def wishes(s: Scene) -> Iterator[Tip]:
-    """选秀想要什么：再拿到哪种散件，能合的装备最值钱；哪几个英雄最缺。"""
+    """选秀想要什么：哪种散件最后用得上、现在又能合出值钱的，哪种消化不了别去拿；哪几个英雄最缺。"""
     choosing = s.at[1] == CAROUSEL and not s.now.last.get("bar")          # 正在选：自己的购买框看不见。选完回来就不说了
     if s.at[0] < 2 or not (s.at[1] == CAROUSEL - 1 or choosing):
         return
-    parts, heroes = wanted_parts(s), wanted_heroes(s)
+    parts, heroes = wanted_parts(s)[:WISHES], wanted_heroes(s)
     if parts:
-        yield Tip("选秀", "散件想要 " + "、".join(f"{s.name(part)}（合 {s.name(item)}{_whose(s, routes)}）" for part, item, routes in parts[:WISHES]),
-                  items=tuple(p for p, _, _ in parts[:WISHES]))
+        poor = s.forge.poor[:WISHES - 1]
+        yield Tip("选秀", "散件想要 " + "、".join(f"{s.name(part)}（合 {s.name(item)}{_whose(s, routes)}）" for part, item, routes in parts)
+                  + (f"；别拿 {s.names(poor)}，{too_many(s, poor)}" if poor else ""), items=tuple(p for p, _, _ in parts))
     if heroes:
         yield Tip("选秀", "英雄想要 " + "、".join(s.name(u) + (f"（有 {s.have(u)} 张）" if s.have(u) else "") for u in heroes[:HEROES]), units=tuple(heroes[:HEROES]))
 
 
 def _whose(s: Scene, routes: Sequence[Route]) -> str:
     """首选要的不用说；几条路都要的、首选不要的才写。"""
-    return "" if s.routes[0] in routes and len(routes) < max(2, len(s.routes)) else f"，{s.called(routes)}要"
+    return "" if not routes or s.routes[0] in routes and len(routes) < max(2, len(s.routes)) else f"，{s.called(routes)}要"
+
+
+def too_many(s: Scene, parts: Sequence[str]) -> str:
+    """为什么别拿这几种散件。"""
+    whose = "这几条路" if len(s.routes) > 1 else "首选"
+    return f"{'合掉的也算，已经够多了' if all(s.forge.got[p] for p in parts) else f'{whose}用不上几个'}，后面还会再掉"
 
 
 def wanted_parts(s: Scene) -> list[tuple[str, str, tuple[Route, ...]]]:
-    """[(散件, 拿它合什么, 哪几条路要)]：多拿一个以后，各条路装备的分数加起来涨得最多的在前。首选的算双份。
-
-    拿了马上合得出的涨得多；装备栏空着时，是最想要的那件要用、先留着的。"""
-    out = []
-    for part in (i.id for i in s.planner.snap.components()):
-        gains, items = {}, Counter()
-        for k, (route, before) in enumerate(zip(s.routes, s.ready)):
-            after = s.plan(route, s.loose + Counter([part]))
-            gain = (after.score - before.score) * (2 if k == 0 else 1)
-            made = Counter(n.item for n in after.craft if not n.generic) - Counter(n.item for n in before.craft)
-            saved = Counter(r.need.item for r in after.keep if r.have == part and not r.need.generic) - Counter(r.need.item for r in before.keep)
-            item = next((i for new in (made, saved) for i in new.elements() if part in s.planner.snap.items[i].composition), "")
-            if gain > 0 and item:
-                gains[route.comp.id] = gain
-                items[item] += gain
-        if gains:
-            best = items.most_common(1)[0][0]
-            out.append((sum(gains.values()), part, best, tuple(r for r in s.routes if r.comp.id in gains)))
-    return [x[1:] for x in sorted(out, key=lambda x: (-x[0], x[1]))]
+    """[(散件, 拿它合什么, 哪几条路要)]：最想要的在前，消化不了的不算（forge.py）。拿了马上合得出的说合哪件，合不出的说最值的那件。"""
+    return [(w.part, w.item, s.wanting(w.item)) for w in s.forge.wants if w.item and w.part not in s.forge.poor] if s.routes else []
 
 
 def wanted_heroes(s: Scene) -> list[str]:
@@ -283,33 +285,44 @@ def swapping(s: Scene) -> Iterator[Tip]:
 
 
 def crafting(s: Scene) -> Iterator[Tip]:
-    """装备栏里合得出的里面，这几条路要哪几件、先给谁带。二阶段连着输的时候不急着合。"""
+    """装备栏里合得出的，哪几件值得合、先给谁带。二阶段连着输的时候不急着合。"""
     streak = s.now.streak
     if not s.routes or (s.at[0] == 2 and streak < 0):
         return
-    worth: Counter[str] = Counter()
-    users: dict[str, list[Route]] = {}
-    final: dict[str, str] = {}
-    for route, plan in zip(s.routes, s.ready):
-        for need in {n.item: n for n in plan.craft}.values():
-            worth[need.item] += need.value
-            users.setdefault(need.item, []).append(route)
-            final.setdefault(need.item, need.unit)
-    if not worth:
+    made = [w for w in s.forge.best(s.loose) if w.value >= WORTHY][:CRAFTS]
+    if not made:
         return
-    items = sorted(worth, key=lambda i: (users[i][0] is s.routes[0], len(users[i]), worth[i], i), reverse=True)[:CRAFTS]
-
-    def one(item: str) -> str:
-        who = bearer(s, item, final[item])
-        give = f"，{'' if who == final[item] else '先'}给 {s.name(who)} 带" if who else ""
-        return f"{s.name(item)}（{s.called(tuple(users[item]))}要{give}）"
-
-    text = "能合 " + "、".join(map(one, items))
+    text = "能合 " + "、".join(_craft(s, w) for w in made)
+    solid = [w for w in made if w.fits >= SURE]
+    if len(solid) < len(made):
+        text += f"。路还没定，{f'先合 {s.name(solid[0].item)}' if solid else '不缺战力就先等等'}"
     if streak >= HOT:
         text = f"连赢 {streak} 回合，" + text
         if s.at[1] not in (CAROUSEL, CREEPS):            # 选秀不打，打野怪不算连胜
             text += f"。这回合再赢，下回合多拿 {streak_gold(streak + 1)} 块"
-    yield Tip("合装备", text, items=tuple(items))
+    yield Tip("合装备", text, items=tuple(w.item for w in made))
+
+
+def _craft(s: Scene, w: Worth) -> str:
+    """一件装备：为什么合它，给谁带，合了哪条路用不上。"""
+    users = s.wanting(w.item)
+    final = next((n.unit for r in users for n in s.planner.needs(r.comp) if n.item == w.item and n.unit), "")
+    who = bearer(s, w.item, final)
+    lost = tuple(r for r in s.routes if s.forge.use(r.comp, w.item) < HARDLY) if w.fits < SURE else ()
+    said = [f"还没有{w.lacks}" if w.lacks else f"{s.called(users)}要" if users else "", f"{'' if who == final else '先'}给 {s.name(who)} 带" if who else "",
+            f"{s.called(lost)}用不上" if lost and len(lost) < len(s.routes) else ""]
+    return s.name(w.item) + (f"（{'，'.join(filter(None, said))}）" if any(said) else "")
+
+
+def lacking(s: Scene) -> Iterator[Tip]:
+    """走这些路的人大多带一件破甲（破魔抗）、重伤，还没有、装备栏里也合不出的：差什么散件。三种都只要一件。"""
+    if not s.routes or s.at < NAG:
+        return
+    found = [(effect, *s.forge.short(effect)) for effect in s.forge.missing]
+    found = [x for x in found if x[2] and (len(x[2]) == 1 or s.at >= SETTLED)]            # 合得出的 crafting 会说；还差两个散件的，晚一点再说
+    if found:
+        yield Tip("缺", "；".join(f"还没有{effect}：{'再来' if len(lack) == 1 else '差'} {s.names(lack)} 就能合 {s.name(item)}" for effect, item, lack in found),
+                  items=tuple(item for _, item, _ in found))
 
 
 def bearer(s: Scene, item: str, final: str = "") -> str:
@@ -362,7 +375,7 @@ def contested_units(planner: Planner, route: Route) -> tuple[str, ...]:
     return tuple(k.unit for k in keys if k.weight > 1 or k.unit == tank)
 
 
-RULES = (buying, swapping, unlocking, widening, wishes, crafting, wearing, scouting, holding)      # 急的在前
+RULES = (buying, swapping, unlocking, widening, wishes, crafting, lacking, wearing, scouting, holding)      # 急的在前
 
 
 def tips(scene: Scene) -> tuple[Tip, ...]:
