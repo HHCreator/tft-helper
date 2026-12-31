@@ -36,6 +36,7 @@ from urllib.parse import unquote
 import httpx
 
 from tft_helper import __version__
+from tft_helper.settings import SWITCH, SWITCH_LINE, switched_on
 from tft_helper.uninstall import EXE_NAME, _allow_foreground, powershell_exe
 
 REPO = "HHCreator/tft-helper"
@@ -55,7 +56,6 @@ SCRIPT_NAME = "update.ps1"
 ENV_UPDATED_FROM = "TFT_HELPER_UPDATED_FROM"
 # 发布的 zip 里所有文件都在这一层文件夹下面（见 build.yml 的 release）
 ZIP_ROOT = "TftHelper"
-SWITCH = Path("_internal", "dev.txt")
 
 CONNECT_TIMEOUT_S = 10.0
 READ_TIMEOUT_S = 20.0
@@ -411,10 +411,8 @@ def self_test(exe: Path, report: Path, *, timeout: float = SELF_TEST_TIMEOUT_S,
 
 def keep_switch(app_dir: Path, staged: Path) -> None:
     """现在这一版的 _internal\\dev.txt 写着打开，就把新版本那份的第一行也改成打开。新版本没有这个文件就算了。"""
-    from tft_helper.ui.app import SWITCH_LINE, switched_on
-
-    path = staged / SWITCH
-    if not switched_on((app_dir / SWITCH).parent) or not path.is_file():
+    path = staged / "_internal" / SWITCH
+    if not switched_on(app_dir / "_internal") or not path.is_file():
         return
     text = path.read_bytes().decode("utf-8-sig")
     path.write_bytes(re.sub(rf"^{SWITCH_LINE}=0", f"{SWITCH_LINE}=1", text, count=1).encode("utf-8-sig"))

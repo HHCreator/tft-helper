@@ -75,8 +75,8 @@ def _check_dev(report: list[str]) -> None:
     import importlib.util
 
     from tft_helper.dev.features import DevFeatures
-    from tft_helper.settings import Settings
-    from tft_helper.ui.app import SWITCH, load_dev, switched_on
+    from tft_helper.settings import SWITCH, Settings, switched_on
+    from tft_helper.ui.app import load_dev
     from tft_helper.ui.icons import IconCache
     from tft_helper.ui.overlay import Overlay
     from tft_helper.ui.store import DataStore

@@ -20,6 +20,7 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets", reason="没有可用的 Qt"
 
 from tft_helper import __main__ as entry  # noqa: E402
 from tft_helper import selftest  # noqa: E402
+from tft_helper.settings import SWITCH, switched_on  # noqa: E402
 from tft_helper.ui import app as tft_app  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,7 +95,7 @@ def test_developer_features_are_off_in_the_package(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     assert tft_app.load_dev([]) is None                                          # 没有这个文件
     shipped = (ROOT / "packaging" / "dev.txt").read_bytes()
-    switch = tmp_path / tft_app.SWITCH
+    switch = tmp_path / SWITCH
     switch.write_bytes(shipped)
     assert shipped.startswith("\ufeff开发者功能=0\r\n".encode()) and tft_app.load_dev([]) is None
     switch.write_bytes(shipped.replace(b"=0", b"=1", 1))
@@ -108,14 +109,14 @@ def test_developer_features_are_off_in_the_package(tmp_path, monkeypatch):
 ])
 def test_what_counts_as_on(tmp_path, text, on):
     for encoding in ("utf-8", "utf-8-sig", "gbk"):                               # 记事本可能存成哪一种
-        (tmp_path / tft_app.SWITCH).write_bytes(text.encode(encoding))
-        assert tft_app.switched_on(tmp_path) is on, encoding
+        (tmp_path / SWITCH).write_bytes(text.encode(encoding))
+        assert switched_on(tmp_path) is on, encoding
 
 
 def test_the_switch_file_does_nothing_from_source(tmp_path, monkeypatch):
     monkeypatch.delenv("TFT_HELPER_DEV", raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
-    (tmp_path / tft_app.SWITCH).write_text("开发者功能=1", encoding="utf-8")
+    (tmp_path / SWITCH).write_text("开发者功能=1", encoding="utf-8")
     assert tft_app.load_dev([]) is None
 
 

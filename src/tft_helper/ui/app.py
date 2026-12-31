@@ -9,7 +9,6 @@ import getpass
 import hashlib
 import os
 import sys
-import unicodedata
 from importlib import resources
 from pathlib import Path
 
@@ -21,15 +20,13 @@ from tft_helper import update
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.tactics import TacticsClient
 from tft_helper.priority import take_turns, yield_to_game
-from tft_helper.settings import Settings, data_dir
+from tft_helper.settings import Settings, data_dir, switched_on
 from tft_helper.ui.controller import Controller
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.overlay import Overlay
 from tft_helper.ui.store import DataStore
 
 APP_NAME = "TftHelper"
-SWITCH = "dev.txt"                     # 打包的程序里 _internal 文件夹中的开关文件（packaging/dev.txt）
-SWITCH_LINE = "开发者功能"
 
 
 def app_icon() -> QIcon:
@@ -66,27 +63,6 @@ def bring_to_front(window: Overlay) -> None:
     window.expand()
     window.show()
     window.raise_()
-
-
-def switched_on(folder: Path | None = None) -> bool:
-    """打包的程序里，开关文件写着“开发者功能=1”。没有这个文件、写的是别的，都算关着；从源码运行时不看它。"""
-    if folder is None:
-        if not getattr(sys, "frozen", False):
-            return False
-        folder = Path(getattr(sys, "_MEIPASS", ""))
-    try:
-        raw = (folder / SWITCH).read_bytes()
-    except OSError:
-        return False
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:          # 记事本存成了 ANSI
-        text = raw.decode("gbk", "replace")
-    for line in unicodedata.normalize("NFKC", text).splitlines():      # 全角的“＝１”也认
-        name, _, value = line.partition("=")
-        if name.strip() == SWITCH_LINE:
-            return value.strip().lower() in ("1", "开", "on", "true")
-    return False
 
 
 def load_dev(argv: list[str]) -> object | None:

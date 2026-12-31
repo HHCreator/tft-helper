@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QRect, QTimer, QUrl
+from PySide6.QtCore import QObject, QRect, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -45,12 +45,18 @@ class Dialogs:
     def __init__(self, parent: QWidget | None = None) -> None:
         self.parent = parent
 
+    def _box(self, icon: QMessageBox.Icon, text: str) -> QMessageBox:
+        box = QMessageBox(icon, TITLE, text, QMessageBox.StandardButton.NoButton, self.parent)
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)      # 小窗是置顶的，不加这个会被它盖住
+        return box
+
     def info(self, text: str) -> None:
-        QMessageBox.information(self.parent, TITLE, text)
+        box = self._box(QMessageBox.Icon.Information, text)
+        box.addButton(QMessageBox.StandardButton.Ok)
+        box.exec()
 
     def ask(self, text: str, yes: str, no: str = "取消", *, warning: bool = False) -> bool:
-        box = QMessageBox(QMessageBox.Icon.Warning if warning else QMessageBox.Icon.Question, TITLE, text,
-                          QMessageBox.StandardButton.NoButton, self.parent)
+        box = self._box(QMessageBox.Icon.Warning if warning else QMessageBox.Icon.Question, text)
         yes_button = box.addButton(yes, QMessageBox.ButtonRole.AcceptRole)
         box.addButton(no, QMessageBox.ButtonRole.RejectRole)
         box.exec()

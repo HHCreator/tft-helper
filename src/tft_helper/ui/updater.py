@@ -47,6 +47,7 @@ class UpdateDialog(QDialog):
         self.working = False
         self._speed_from: tuple[float, int] | None = None
         self.setWindowTitle("云顶之弈助手 - 更新")
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)     # 小窗是置顶的，不加这个会被它盖住
 
         layout = QVBoxLayout(self)
         when = f"（{release.published} 发布）" if release.published else ""

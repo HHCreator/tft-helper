@@ -38,6 +38,12 @@ def windows(but: int = 0) -> list[screen.WindowInfo]:
             if w.exe.lower() == "tfthelper.exe" and w.pid != but and w.visible and w.rect and w.rect.height > 500]
 
 
+def dialog_on_top() -> bool:
+    """更新窗口开着，而且在小窗前面（系统列窗口是从最前面的开始列的）。"""
+    ours = [w.title for w in screen._win32().windows() if w.exe.lower() == "tfthelper.exe" and w.rect and w.rect.height > 200]
+    return "云顶之弈助手 - 更新" in ours[:1]
+
+
 def update_button() -> tuple[int, int]:
     """提示上的“更新”在小窗里的位置：照同样的代码在旁边开一个一样的，量一下。"""
     from PySide6.QtWidgets import QApplication
@@ -102,6 +108,7 @@ def test_one_click_updates_the_packaged_app(tmp_path):
         assert not (folder / "_update").exists() and len(github.requests) == 1      # 没点以前什么都不下载
         click(window.rect.left + spot[0], window.rect.top + spot[1])
         wait("开始下载", lambda: (folder / "_update").exists(), 10)
+        wait("更新窗口在小窗前面", dialog_on_top, 5)
         shoot("2-更新中")
         assert app.wait(120) == 0, "旧版本应该是自己退出的，不是被更新脚本关掉的"
         new = wait("新版本自己打开", lambda: windows(but=app.pid), 60)[0]
