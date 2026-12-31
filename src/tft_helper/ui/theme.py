@@ -63,6 +63,15 @@ QPushButton#rank::menu-indicator {{ subcontrol-position: right center; subcontro
 QPushButton#level {{ padding: 2px 0; font-size: 11px; min-width: 38px; }}
 QPushButton#level[main="true"] {{ color: {STAR}; border-color: rgba(255, 209, 102, 110); }}
 QPushButton#level:disabled {{ color: rgba(255, 255, 255, 70); }}
+QFrame#update {{ background: rgba(255, 209, 102, 28); border: 1px solid rgba(255, 209, 102, 110); border-radius: 6px; }}
+QPushButton#update {{ background: rgba(255, 138, 61, 150); border-color: rgba(255, 138, 61, 220); padding: 2px 12px; font-weight: bold; }}
+QPushButton#update:disabled {{ background: rgba(255, 255, 255, 18); border-color: rgba(255, 255, 255, 26); }}
+QPushButton#update:hover {{ background: rgba(255, 138, 61, 200); }}
+QDialog {{ background: #1b2130; }}
+QTextBrowser {{ background: rgba(0, 0, 0, 90); border: 1px solid rgba(255, 255, 255, 40); border-radius: 5px; padding: 2px 4px; }}
+QProgressBar {{ background: rgba(0, 0, 0, 90); border: 1px solid rgba(255, 255, 255, 40); border-radius: 5px; height: 12px; }}
+QProgressBar::chunk {{ background: #ff8a3d; border-radius: 4px; }}
+QPushButton:disabled {{ color: rgba(255, 255, 255, 70); }}
 QMenu {{ background: #1b2130; border: 1px solid #3a4256; padding: 4px 0; }}
 QMenu::item {{ padding: 4px 20px 4px 24px; }}
 QMenu::item:selected {{ background: rgba(255, 138, 61, 70); }}

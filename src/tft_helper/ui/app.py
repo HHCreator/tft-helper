@@ -17,6 +17,7 @@ from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
+from tft_helper import update
 from tft_helper.data import ranks as rank_filter
 from tft_helper.data.tactics import TacticsClient
 from tft_helper.priority import take_turns, yield_to_game
@@ -119,9 +120,13 @@ def run(argv: list[str] | None = None) -> int:
     store = DataStore(ranks=settings.get("ranks") or rank_filter.DEFAULT_RANKS)
     icons = IconCache.online(data_dir() / "icons")
     app.aboutToQuit.connect(icons.shutdown)
-    window = Overlay(store, icons=icons, settings=settings, tactics=TacticsClient)
+
+    def leave() -> None:
+        app.exit(0)   # 不用 quit：quit 要每个窗口都答应关，正在更新的窗口会先当成取消，这一下就退不出去
+
+    window = Overlay(store, on_quit=leave, icons=icons, settings=settings, tactics=TacticsClient)
     window.setWindowIcon(app_icon())
-    controller = Controller(window, dev=dev_class(window) if dev_class else None)
+    controller = Controller(window, dev=dev_class(window) if dev_class else None, quit=leave)
     app.aboutToQuit.connect(controller.shutdown)
     yield_to_game()   # 低优先级 + 效率模式：游戏要用 CPU 时先让游戏跑
     take_turns()      # 界面、认画面、下载几个线程轮着跑时，别互相等太久
@@ -135,7 +140,7 @@ def run(argv: list[str] | None = None) -> int:
     window.place_default()
     window.show()
     store.refresh()
-    controller.start()
+    controller.start(update.take_updated_from())
     code = app.exec()
     server.close()
     return code

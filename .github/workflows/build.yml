@@ -1,9 +1,10 @@
 name: Build Windows app
 
 # 每次推送和 PR 都打包一次，并在 Windows 上运行 exe 自检（界面、卸载脚本、文字识别、开发者功能默认关着）、
-# 实际跑一遍卸载；推送 v 开头的标签（例如 v0.4.0）时，另外发布到 GitHub Releases
+# 实际跑一遍更新和卸载；推送 v 开头的标签（例如 v0.4.0）时，另外发布到 GitHub Releases
 # （zip 里是 TftHelper 文件夹：TftHelper.exe、卸载.bat、使用说明.txt；有 docs/releases/<标签>.md 时用它当发布说明；
-# zip 旁边再放一个 <zip>.sha256，方便手动核对）。程序里的“检查更新”读的就是这里最新的发布。
+# zip 旁边再放一个 <zip>.sha256）。程序里的更新读的就是这里最新的发布：下载这个 zip，和 .sha256 核对，
+# 所以这两个文件的名字、zip 里外面那层 TftHelper 文件夹都不能改。
 on:
   push:
     branches: [main]
@@ -51,6 +52,26 @@ jobs:
           if ($info.ProductVersion -ne $version) { throw "ProductVersion is '$($info.ProductVersion)', expected '$version'" }
           if ($info.FileVersion -ne $version) { throw "FileVersion is '$($info.FileVersion)', expected '$version'" }
           if ($info.OriginalFilename -ne 'TftHelper.exe') { throw "OriginalFilename is '$($info.OriginalFilename)'" }
+      - name: Test update script
+        # 在带中文、空格、括号的路径里真的换一次文件：成功、文件被占用时恢复旧版本、新版本不完整时什么都不动
+        shell: pwsh
+        run: ./packaging/test_update.ps1 -Dist dist/TftHelper
+      - name: Update the exe by clicking
+        # 打开打包好的程序，用鼠标点提示上的“更新”，一直到新版本自己打开（GitHub 是假的，不联网）
+        run: |
+          python -m pip install pytest trustme
+          python -m pytest -q -rs -s tests/test_tft_exe_update.py
+        env:
+          TFT_HELPER_EXE: ${{ github.workspace }}\dist\TftHelper\TftHelper.exe
+          TFT_HELPER_UPDATE_SHOTS: ${{ github.workspace }}\update-shots
+          PYTHONIOENCODING: utf-8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-shots
+          path: update-shots
+          retention-days: 3
+          if-no-files-found: ignore
       - name: Test uninstaller
         # 在带中文、空格、括号的路径里真的跑一遍“卸载.bat”和程序里的“卸载…”
         shell: pwsh
@@ -59,7 +80,6 @@ jobs:
         # 打开开发者功能，旁边放一个假的游戏窗口，看打包好的程序认不认得出这一局（要下载 MetaTFT 的数据，所以只在 PR 里跑）
         if: github.event_name == 'pull_request'
         run: |
-          python -m pip install pytest
           python -m pytest -q -rs -s tests/test_tft_exe.py
         env:
           TFT_HELPER_EXE: ${{ github.workspace }}\dist\TftHelper\TftHelper.exe
@@ -110,7 +130,8 @@ jobs:
                   z.write(path, Path("TftHelper") / path.relative_to(src))
           names = zipfile.ZipFile(sys.argv[1]).namelist()
           for need in ("TftHelper/TftHelper.exe", "TftHelper/卸载.bat", "TftHelper/使用说明.txt",
-                       "TftHelper/_internal/tft_helper/assets/uninstall.ps1", "TftHelper/_internal/dev.txt"):
+                       "TftHelper/_internal/tft_helper/assets/uninstall.ps1", "TftHelper/_internal/tft_helper/assets/update.ps1",
+                       "TftHelper/_internal/dev.txt"):
               assert need in names, need
           assert (src / "_internal/dev.txt").read_text("utf-8-sig").startswith("开发者功能=0\n"), "开发者功能要默认关着"
           print(f"{len(names)} entries")
