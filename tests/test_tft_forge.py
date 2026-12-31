@@ -19,7 +19,6 @@ from tft_helper.dev.coach import Coach, because
 from tft_helper.dev.forge import Forge
 from tft_helper.dev.picks import Picks
 from tft_helper.dev.routes import MIN_SHARE, Hand, Planner
-from tft_helper.dev.routes_page import card_why_html
 from vod_fake import item, unit, units
 
 EDGE, WHISPER, RAGEBLADE, SHROUD, HYDRA = "DA_InfinityEdge", "DA_LastWhisper", "DA_GuinsoosRageblade", "DA_Evenshroud", "DA_Artifact_TitanicHydra"
@@ -46,6 +45,12 @@ def outfits(details) -> dict[str, dict]:  # noqa: F811
 @pytest.fixture(scope="module")
 def forged(snap, outfits) -> Planner:  # noqa: F811
     return Planner(snap, outfits)
+
+
+@pytest.fixture(scope="module")
+def rare(snap, outfits) -> Planner:  # noqa: F811
+    """平时没什么人玩德莱文那个阵容。"""
+    return Planner(replace(snap, comps=tuple(replace(c, share=MIN_SHARE / 2) if c.id == DRAVEN else c for c in snap.comps)), outfits)
 
 
 @pytest.fixture
@@ -225,8 +230,6 @@ def test_the_route_that_cannot_use_them_drops_out(forged):
     assert before.routes[0].comp.id == QIYANA != after.routes[0].comp.id
     magic, physical = forged.snap.comp(QIYANA), next(r for r in after.routes if r.comp.id == DRAVEN)
     assert because(forged, hands[0], hands[1], magic, physical) in ("合好的 无尽之刃、最后的轻语 在 非主流 奇亚娜 里用不上，它用得上", "无尽之刃、最后的轻语 正合它用")
-    route = next((r for r in after.routes if r.comp.id == QIYANA), before.routes[0])
-    assert "合好的 无尽之刃、最后的轻语 它用不上" in card_why_html(forged, hands[1], route) and "用不上" not in card_why_html(forged, hands[1], physical)
 
 
 def test_chances_look_past_the_three_listed(forged):
@@ -245,15 +248,24 @@ def test_chances_look_past_the_three_listed(forged):
     assert F.chances(led.ranked)[0][0].id == led.routes[0].comp.id == ASHE
 
 
-def test_an_artifact_brings_in_a_route_few_play(outfits, snap):  # noqa: F811
+def test_an_artifact_brings_in_a_route_few_play(rare):
     """平时没什么人玩、不列的阵容，手里正好有它要的神器就列；预计名次也照好了以后的算。"""
-    rare = Planner(replace(snap, comps=tuple(replace(c, share=MIN_SHARE / 2) if c.id == DRAVEN else c for c in snap.comps)), outfits)
     comp, hand = rare.snap.comp(DRAVEN), Hand(on=frozenset(units("Draven Braum")), now=(3, 2))
     with_it = replace(hand, built=Counter([HYDRA]))
     assert rare.lift(comp, HYDRA) > .4 and comp not in rare.within(hand) and comp in rare.within(with_it)
     assert DRAVEN not in [r.comp.id for r in F.follow(rare, hand).routes]
     advice = F.follow(rare, with_it)
     assert advice.routes[0].comp.id == DRAVEN and advice.routes[0].place == pytest.approx(comp.avg + advice.routes[0].crowd - rare.lift(comp, HYDRA))
-    assert "有 巨型九头蛇，强很多" in card_why_html(rare, with_it, advice.routes[0])
     assert rare.lift(rare.snap.comp(THRESH), HYDRA) < 0                                                   # 没什么人带它的，多一件的好处也没有
+
+
+def test_the_card_says_what_the_items_mean(forged, rare):
+    """卡片上写合好的哪几件这条路用不上；手里有它刚需的神器，写强很多。"""
+    why = pytest.importorskip("tft_helper.dev.routes_page", reason="没有可用的 Qt", exc_type=ImportError).card_why_html
+    bare = Hand(on=frozenset(units("Qiyana Evelynn")), now=(3, 1))
+    dressed = replace(bare, built=Counter((EDGE, WHISPER)))
+    magic, physical = F.follow(forged, bare).routes[0], next(r for r in F.follow(forged, dressed).routes if r.comp.id == DRAVEN)
+    assert magic.comp.id == QIYANA and "合好的 无尽之刃、最后的轻语 它用不上" in why(forged, dressed, magic) and "用不上" not in why(forged, dressed, physical)
+    hand = Hand(on=frozenset(units("Draven Braum")), now=(3, 2), built=Counter([HYDRA]))
+    assert "有 巨型九头蛇，强很多" in why(rare, hand, F.follow(rare, hand).routes[0])
 
