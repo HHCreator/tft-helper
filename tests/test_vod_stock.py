@@ -49,6 +49,36 @@ def test_the_carousel_item_counts_from_the_start_of_the_round(held):
 def test_parts_that_leave_together_became_an_item(held):
     assert held((1, "BFSword SparringGloves"), (10, ""))["2-6"] == ("InfinityEdge", "", "")            # 一起带到一个英雄身上
     assert held((1, "BFSword SparringGloves"), (10, "InfinityEdge"))["2-6"] == ("InfinityEdge", "", "")   # 在装备栏里合
+    # 选海克斯、选秀的时候看不到装备栏，回来一下子少了好几件：少了两个散件，就是合成了一件
+    assert held((1, "BFSword SparringGloves Deathblade"), (10, ""))["2-6"] == ("Deathblade InfinityEdge", "", "")
+    assert held((1, "BFSword SparringGloves"), (10, "ChainVest"))["2-6"] == ("InfinityEdge", "ChainVest", "")
+
+
+def test_an_item_made_on_the_bench_is_seen_before_its_parts_are_gone(held):
+    """在装备栏里合：成装先看清楚，两个散件过几秒才没，可能还不是一起没的。只合了一件，也不剩散件。"""
+    want = ("InfinityEdge", "", "")
+    assert held((1, "BFSword SparringGloves"), (10, "BFSword SparringGloves InfinityEdge"), (13, "InfinityEdge"))["2-6"] == want
+    assert held((1, "BFSword SparringGloves"), (10, "BFSword SparringGloves InfinityEdge"), (12, "BFSword InfinityEdge"), (15, "InfinityEdge"))["2-6"] == want
+    assert held((1, "BFSword SparringGloves"), (10, "BFSword"), (11, "BFSword InfinityEdge"), (14, "InfinityEdge"))["2-6"] == want
+    # 过了很久才用掉的，是另一回事
+    late = held((1, "BFSword SparringGloves"), (10, "BFSword SparringGloves InfinityEdge"), (30, "InfinityEdge"))
+    assert late["2-6"][0] == "InfinityEdge InfinityEdge"
+
+
+def test_parts_worn_right_after_each_other_are_one_item(held):
+    """两秒里先后带上的大剑、拳套：带到同一个英雄身上，合成了。身上没有配得上的就还是散件。"""
+    found = held((1, "BFSword SparringGloves ChainVest"), (10, "SparringGloves ChainVest"), (12, "ChainVest"), (13, ""))
+    assert found["2-6"] == ("InfinityEdge", "ChainVest", "")
+
+
+def test_a_wrong_guess_is_taken_back(held):
+    """猜是合成了，后来看出来不是：散件自己回到装备栏；回来的是用着那件散件的别的成装；结算页上没有。"""
+    bars = (1, "BFSword SparringGloves"), (10, "SparringGloves"), (12, "")
+    assert held(*bars)["3-3"][:2] == ("InfinityEdge", "")
+    assert held(*bars, (170, "BFSword"))["3-3"][:2] == ("", "BFSword SparringGloves")                          # 3-2 卖了带大剑的，拳套还带着
+    assert held(*bars, (45, "ChainVest"), (90, ""), (170, "EdgeOfNight"))["3-3"][:2] == ("EdgeOfNight", "SparringGloves")
+    assert held(*bars, final="EdgeOfNight")["3-3"][:2] == ("", "BFSword SparringGloves")
+    assert held(*bars, final="InfinityEdge")["3-3"][:2] == ("InfinityEdge", "")
 
 
 def test_an_item_that_comes_back_was_made_when_its_second_part_went_on(held):
@@ -94,7 +124,7 @@ def test_the_reforger_can_change_a_component_first(held):
 
 def test_the_component_from_the_reforger_replaces_the_one_put_in(held):
     """换来的反曲看清楚了：锁子甲就没了，反曲不算新得到的；早就带着的反曲也不是拿回来的。"""
-    start = (1, "SparringGloves ChainVest RecurveBow DA_Reforger"), (10, "ChainVest RecurveBow DA_Reforger"), (12, "ChainVest DA_Reforger")
+    start = (1, "SparringGloves ChainVest RecurveBow DA_Reforger"), (10, "ChainVest RecurveBow DA_Reforger"), (30, "ChainVest DA_Reforger")
     reforge = (50, "DA_Reforger"), (51, "RecurveBow"), (53, "")
     found = held(*start, *reforge)
     assert found["2-6"][1:] == ("ChainVest RecurveBow SparringGloves", "")

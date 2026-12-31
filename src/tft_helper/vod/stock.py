@@ -1,13 +1,14 @@
 """每回合开始时手里有什么：合好的装备、还没合的散件、各有几张牌。
 
-装备：画面上看不到装备带在谁身上，只看得到装备栏里少了什么、多了什么。先后用掉两个能合的散件，不等于合成了一件：
-多半是带在两个英雄身上。所以只有看到证据才算合成：
+装备：画面上看不到装备带在谁身上，只看得到装备栏里少了什么、多了什么。看到证据就算合成：
 
 - 两个散件在同一时刻从装备栏里没了（game.ItemEvent 的 craft）；
 - 成装从英雄身上回到装备栏（卖了英雄，或者用了拆卸器），它的两个散件以前都带上去了；
 - 结算页上写着最后有哪些成装。
 
-后两种是事后才知道的，算在后一个散件带上去的那一刻合成。一直没有证据的还算散件：卖了英雄就能拿回来，也还能改合别的。
+后两种是事后才知道的，算在后一个散件带上去的那一刻合成。还没有证据的，一个英雄身上最多一个散件，再带一个就合成了，
+所以 TOGETHER 秒里先后带上去的两个散件先猜是合成了；隔得更久的多半在两个英雄身上，还算散件。
+猜错了的，散件自己回到装备栏、成装的散件不够的时候看得出来，再拆开。
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from tft_helper.vod.game import STAGE_LAG, Game, ItemEvent, Round, Sale, stage_k
 
 REFORGER, REMOVER = "reforger", "remover"
 TOOL_TIME = 3.0               # 用了重铸器、拆卸器以后这么多秒内回到装备栏的，就是换来的、拆下来的
+TOGETHER = 6.0                # 这么多秒里先后带上去的两个散件，猜是带到同一个英雄身上合成了
 WHOLE = ("craftable", "emblem", "artifact", "radiant")
 KEPT = 2                      # 没看出他卖了，但是过了这么多回合没上场、没再买，以后也一直没有的，也当卖了
 
@@ -44,13 +46,16 @@ class _Piece:
     t1: float = math.inf         # 什么时候没了：合成了别的，或者重铸掉了
     worn: float | None = None    # 什么时候带到英雄身上的；在装备栏里是 None
     new: bool = True             # 新得到的
+    guess: tuple[_Piece, ...] = ()        # 猜它是这两个散件合成的，没看到证据
 
 
 class Ledger:
     """照着装备栏的变化一件件记。pieces 里是出现过的每一件，各有从什么时候到什么时候。"""
 
-    def __init__(self, snap: Snapshot) -> None:
+    def __init__(self, snap: Snapshot, together: float = TOGETHER) -> None:
+        self.together = together
         self.recipe = {i.id: tuple(i.composition) for i in snap.items.values() if len(i.composition) == 2}
+        self.made = {tuple(sorted(parts)): item for item, parts in self.recipe.items()}
         self.whole = {i.id for i in snap.items.values() if i.kind in WHOLE}
         self.single = {i.id for i in snap.items.values() if i.kind == "component"}
         self.pieces: list[_Piece] = []
@@ -72,6 +77,7 @@ class Ledger:
                 piece = self._bench(e.item, t)
                 if e.item in self.whole or e.item in self.single:
                     piece.worn = t
+                    self._join(piece)
                 else:                      # 重铸器、拆卸器、英雄合约：用掉就没了
                     piece.t1 = t
                     if _tool(e.item):
@@ -105,10 +111,31 @@ class Ledger:
         """英雄身上的这种装备，早带上的在前。"""
         return sorted((p for p in self.pieces if p.item == item and p.worn is not None and p.t1 == math.inf), key=lambda p: p.worn)
 
+    def _join(self, piece: _Piece) -> None:
+        """刚带上去的散件，和前面几秒里带上去的那个合成了什么。"""
+        near = [p for p in self.pieces if p is not piece and p.item in self.single and p.worn is not None and p.t1 == math.inf
+                and piece.worn - p.worn <= self.together and tuple(sorted((p.item, piece.item))) in self.made]
+        if piece.item in self.single and near:
+            other = max(near, key=lambda p: p.worn)
+            other.t1 = piece.t1 = piece.worn
+            self.pieces.append(_Piece(self.made[tuple(sorted((other.item, piece.item)))], piece.worn, worn=piece.worn, new=False, guess=(other, piece)))
+
+    def _part(self, whole: _Piece) -> None:
+        """猜错了：它没合成过，两个散件还在。"""
+        whole.t1 = whole.t0
+        for part in whole.guess:
+            part.t1 = math.inf
+
+    def _guessed(self, item: str) -> list[_Piece]:
+        """猜出来的成装里，用着这种散件的，晚合的在后。"""
+        return sorted((p for p in self.pieces if p.guess and p.worn is not None and p.t1 == math.inf and any(x.item == item for x in p.guess)), key=lambda p: p.worn)
+
     def _take_off(self, item: str) -> bool:
+        if not self._worn(item) and self._guessed(item):          # 散件自己回来了：没合成，还是散件
+            self._part(self._guessed(item)[-1])
         worn = self._worn(item)
         if worn:
-            worn[-1].worn = None
+            worn[-1].worn, worn[-1].guess = None, ()
         return bool(worn)
 
     def _formed(self, items: list[str], t: float | None) -> None:
@@ -116,26 +143,31 @@ class Ledger:
 
         几件一起回来时，两个散件哪件先凑齐，就先认哪件。"""
         while items:
-            best: tuple[float, str, list[_Piece]] | None = None
-            for item in dict.fromkeys(items):
-                pair = self._pair(item)
-                if pair and (best is None or max(p.worn for p in pair) < best[0]):
-                    best = max(p.worn for p in pair), item, pair
-            if best is None:
+            found = [(bool(way[1]), max(p.worn for p in way[0]), item, way) for item in dict.fromkeys(items) if (way := self._pair(item))]
+            if not found:
                 return
-            since, item, pair = best
+            _, since, item, (pair, wrong) = min(found, key=lambda x: x[:2])
+            for whole in wrong:
+                self._part(whole)
             for part in pair:
                 part.t1 = since
             self.pieces.append(_Piece(item, since, worn=since if t is None else None, new=False))
             items.remove(item)
 
-    def _pair(self, item: str) -> list[_Piece] | None:
-        """英雄身上能合成它的两个散件。"""
-        a, b = self.recipe.get(item, ("", ""))
-        first, second = self._worn(a), self._worn(b)
-        if a == b:
-            return first[:2] if len(first) >= 2 else None
-        return [first[0], second[0]] if first and second else None
+    def _pair(self, item: str) -> tuple[list[_Piece], list[_Piece]] | None:
+        """英雄身上能合成它的两个散件，和为了凑出它们要拆开的、猜错了的成装。"""
+        pair: list[_Piece] = []
+        wrong: list[_Piece] = []
+        for part, n in Counter(self.recipe.get(item, ())).items():
+            found = self._worn(part)[:n]
+            for whole in self._guessed(part):
+                if len(found) < n and whole not in wrong:
+                    wrong.append(whole)
+                    found.append(next(x for x in whole.guess if x.item == part))
+            if len(found) < n:
+                return None
+            pair += found
+        return (pair, wrong) if pair else None
 
     def _new(self, item: str, t: float) -> None:
         when = self._used[REFORGER]
@@ -191,8 +223,15 @@ class Ledger:
     def finish(self, final: Iterable[str]) -> None:
         """final：结算页上看到的成装。"""
         final = [i for i in final if i in self.whole]
-        left = Counter(final) - Counter(p.item for p in self.pieces if p.t1 == math.inf)
-        self._formed(list(left.elements()), None)
+        alive = Counter(p.item for p in self.pieces if p.t1 == math.inf)
+        if final:                          # 猜出来的、结算页上又没有的，不是合成了；有的就不用再猜了
+            more = alive - Counter(final)
+            for whole in reversed([p for p in self.pieces if p.guess and p.t1 == math.inf]):
+                if more[whole.item] > 0:
+                    more[whole.item] -= 1
+                    self._part(whole)
+                whole.guess = ()
+        self._formed(list((Counter(final) - alive).elements()), None)
         for piece, when in self._reforged:
             for lost in self._source(piece, when, final):
                 lost.t1 = when
@@ -221,9 +260,9 @@ def _tool(ident: str) -> str:
     return REFORGER if "reforger" in plain else REMOVER if "remover" in plain else ""
 
 
-def stocks(game: Game, snap: Snapshot, kept: int = KEPT) -> list[Stock]:
-    """每回合开始时的家底。kept 见 hands()。"""
-    ledger = Ledger(snap)
+def stocks(game: Game, snap: Snapshot, kept: int = KEPT, together: float = TOGETHER) -> list[Stock]:
+    """每回合开始时的家底。kept 见 hands()，together 见 TOGETHER。"""
+    ledger = Ledger(snap, together)
     for r in game.rounds:
         for t, events in groupby(r.items, key=lambda e: e.t):
             events = list(events)

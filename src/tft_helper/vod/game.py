@@ -12,7 +12,7 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from itertools import combinations
-from typing import Any, Callable, Collection, Iterable, Sequence
+from typing import Any, Callable, Collection, Iterable, Mapping, Sequence
 
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.follow import emblem_traits
@@ -666,23 +666,59 @@ def _put_back(found: list[Span]) -> list[Span]:
 
 
 def item_events(readings: Sequence[Reading], snap: Snapshot, end: float) -> list[ItemEvent]:
-    made = {tuple(sorted(i.composition)): i.id for i in snap.items.values() if len(i.composition) == 2}
-    parts = {i.id for i in snap.items.values() if i.kind == "component"}
+    recipe = {i.id: tuple(sorted(i.composition)) for i in snap.items.values() if len(i.composition) == 2}
     out: list[ItemEvent] = []
     before: Counter[str] = Counter()
     for span in benches(readings, end):
         now = Counter(span.value)
-        gone, new = list((before - now).elements()), list((now - before).elements())
-        pair = tuple(sorted(gone))
-        result = made.get(pair) if len(pair) == 2 and set(pair) <= parts else None
-        if result and (not new or new == [result]):
-            out.append(ItemEvent(span.t0, "craft", result, pair, kept=bool(new)))
-            new = []
-        else:
-            out += [ItemEvent(span.t0, "use", i) for i in gone]
-        out += [ItemEvent(span.t0, "gain", i) for i in new]
+        gone, new = before - now, now - before
+        for item in _crafted(gone, new, recipe, snap):
+            out.append(ItemEvent(span.t0, "craft", item, recipe[item], kept=new[item] > 0))
+            gone.subtract(recipe[item])
+            new.subtract((item,) * out[-1].kept)
+        out += [ItemEvent(span.t0, "use", i) for i in gone.elements()]
+        out += [ItemEvent(span.t0, "gain", i) for i in new.elements()]
         before = now
+    return _seen_late(out, recipe)
+
+
+def _crafted(gone: Counter[str], new: Counter[str], recipe: Mapping[str, tuple[str, str]], snap: Snapshot) -> list[str]:
+    """一眼里少了 gone、多了 new：合成了哪几件。多出来的成装，两个散件正好少了，就是它；还少着两个以上散件的，也是合成了，
+    只是带到英雄身上了。少了三个以上，配法不止一种的，先配平时合得多的。"""
+    parts = Counter({i: n for i, n in gone.items() if i in snap.items and snap.items[i].kind == "component"})
+    out: list[str] = []
+    for item in new.elements():
+        if item in recipe and not Counter(recipe[item]) - parts:
+            out.append(item)
+            parts.subtract(recipe[item])
+    if any("reforger" in i.lower() for i in gone):         # 刚用了重铸器：少了的散件可能是拿去重铸了
+        return out
+    often = sorted(recipe, key=lambda i: (-(snap.item_stats[i].pick if i in snap.item_stats else 0.0), i))
+    while pair := next((i for i in often if not Counter(recipe[i]) - parts), None):
+        out.append(pair)
+        parts.subtract(recipe[pair])
     return out
+
+
+def _seen_late(events: list[ItemEvent], recipe: Mapping[str, tuple[str, str]]) -> list[ItemEvent]:
+    """在装备栏里合的，成装和两个散件常常不是同一眼看清楚的：成装先出现，散件过几秒才没。差不到 PUT_BACK 秒的合成一次。"""
+    out: list[ItemEvent | None] = list(events)
+    for k, e in enumerate(events):
+        if e.kind != "gain" or e.item not in recipe:
+            continue
+        near = [j for j, x in enumerate(out) if x is not None and x.kind in ("use", "craft") and abs(x.t - e.t) <= PUT_BACK]
+        again = next((j for j in near if out[j].kind == "craft" and out[j].item == e.item and not out[j].kept and out[j].t > e.t), None)
+        used: list[int] = []
+        for part in recipe[e.item]:
+            used += [j for j in near if out[j].kind == "use" and out[j].item == part and j not in used][:1]
+        if again is not None:
+            used = [again]
+        elif len(used) < 2:
+            continue
+        out[k] = ItemEvent(e.t, "craft", e.item, recipe[e.item], kept=True)
+        for j in used:
+            out[j] = None
+    return [e for e in out if e is not None]
 
 
 # ---- 三选一 ------------------------------------------------------------------
