@@ -303,7 +303,7 @@ def test_collab_counts_as_one_trait(planner):
     more, on = joined(planner, units(BAND)), "Kennen Draven Yone Braum Ekko Nasus Qiyana Samira"             # 算上合奏正好 9 个
     look = lambda level, on, data: G.Smeech(data).look((s := scene(planner, "4-2", on=on, routes=[THRESH], sealed=[SMEECH], level=level)).now, s.routes, None, eager=True)  # noqa: E731
     assert look(9, on, more).text.startswith("场上开着 9 个羁绊（算上合奏），够解锁 史密奇 了") and not look(9, on, planner).ready
-    assert "就开 9 个羁绊（算上合奏），能解锁他" in look(7, on.removesuffix(" Samira"), more).text
+    assert "开 9 个羁绊（算上合奏）解锁他" in look(7, on.removesuffix(" Samira"), more).text
 
 
 def test_collab_does_not_count_when_he_did_not_come(planner):

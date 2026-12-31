@@ -75,13 +75,13 @@ def test_an_emblem_counts_as_one_more(ask):
 
 
 def test_told_early_when_asked_for(ask):
-    """打开了“另外推荐”的，三阶段起就说到 9 级上哪几个、还差谁、备战席上谁先别卖，首选带不带他都说。"""
+    """打开了“另外推荐”的，三阶段起就说到 9 级临时上哪几个、还差谁、备战席上谁先别卖，首选带不带他都说。"""
     on = "Thresh Jhin Galio KSante Lucian Ekko"
     early = ask("3-5", 6, on, eager=True, copies={"Senna": 1}, shop="Kennen")
-    assert early.text == "到 9 级上这 9 个，就开 9 个羁绊，能解锁他：还差 布隆（3 费，也可以是 古拉加斯、拉克丝）、凯南（商店里有）。赛娜 先别卖"
+    assert early.text == "到 9 级先临时上这 9 个，开 9 个羁绊解锁他，再换回来：还差 布隆（3 费，也可以是 古拉加斯、拉克丝）、凯南（商店里有）。赛娜 先别卖"
     assert early.units == units("Braum Kennen") and set(early.team) == set(units(f"{on} Senna Braum Kennen")) and not early.ready
     assert ask("2-7", 6, on, eager=True) is None and ask("3-5", 6, on) is None and ask("3-5", 6, on, eager=True, health=8) is None
-    assert ask("3-7", 7, on, eager=True, routes=[DRAVEN], copies={"Senna": 1}).text.startswith("到 9 级上这 9 个")        # 首选最后不带他
+    assert ask("3-7", 7, on, eager=True, routes=[DRAVEN], copies={"Senna": 1}).text.startswith("到 9 级先临时上这 9 个")        # 首选最后不带他
     assert ask("4-2", 7, on, eager=True, sealed=()).text == ask("4-2", 7, on, eager=True).text             # 从半路看起的：不到 9 级，一定还没解锁
     assert ask("5-1", 9, eager=True).text == ask("5-1", 9).text and ask("5-2", 8, WIDE, eager=True).text.startswith("场上已经开着 9 个羁绊，升到 9 级")
 
@@ -94,6 +94,13 @@ def test_not_while_it_is_out_of_reach(ask):
     other = lambda stage, level, board=on: lacks(stage, level, board, routes=[DRAVEN])  # noqa: E731
     assert other("3-5", 6) == other("5-1", 9) == 3 and other("3-7", 7) is None                            # 6 级后面还会多出三个位置
     assert other("3-7", 7, f"{on} Senna") == other("4-1", 8, f"{on} Senna") == 2 and other("4-1", 7, f"{on} Senna") is None
+
+
+def test_dear_ones_are_not_counted_on_early(ask):
+    """5 费的 8 级以前几乎见不到：靠他才凑得齐的先不说，也不写“也可以是”他；手里已经有的照样算。"""
+    look = lambda level, *more: ask("3-5", level, "Senna Briar Yone Jhin Lux Galio Ziggs", eager=True, copies=dict.fromkeys(("KSante", "Nasus", *more), 1))  # noqa: E731
+    assert look(7) is None and unit("Zeri") in look(8).units and "泽丽（5 费）" in look(8).text
+    assert unit("Zeri") in look(7, "Zeri").team and len(look(7, "Zeri").units) == 2
 
 
 def test_nobody_about_to_be_sold_is_counted_on(planner):  # noqa: F811
