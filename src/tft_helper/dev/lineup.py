@@ -338,17 +338,15 @@ class Lineup:
         pick, points = routes[0].comp if routes else None, LATE if now.hand.now >= LATE_FROM else EARLY
         leads = self.leads(now.rounds, board, stars, points)
         core = {*self.planner.main(pick), *itemplan.main_units(self.snap, pick, self.planner.generic)} if pick else set()
-        fixed = {u for u in (*leads, *core) if u in board} | set(last.board.doubtful()) & set(board)       # 在不在场上都没把握的，也别叫人换下
-        for goal in self.planner.main(pick) if pick else ():
-            if goal in now.hand.sealed:                                               # 正在凑条件的，别拆
-                fixed |= set(wanted(units[goal], board, self.snap))
+        helping = {u for goal in (self.planner.main(pick) if pick else ()) if goal in now.hand.sealed for u in wanted(units[goal], board, self.snap)}     # 正在凑条件的，别拆
+        fixed = {u for u in (*leads, *core, *helping) if u in board} | set(last.board.doubtful()) & set(board)      # 在不在场上都没把握的，也别叫人换下
         level = (now.level or 0) + up
         free = min(MOST_FREE, max(0, level - max(last.size or 0, len(board))))
         everyone, emblems = {**spare, **stars}, tuple(last.board.emblems)
         paying = tuple(sorted((t, tier) for t, tier in self.tiers(board, stars, emblems).items() if self.perks[t].money))
         case = _Case(board, tuple(spare), tuple(sorted(everyone.items())), emblems, free, leads, frozenset(fixed),
                      frozenset(pick.units) if pick else frozenset(), *self._ahead(likely or ([(pick, 1.0)] if pick else ()), everyone),
-                     paying, self._heirs(pick, leads, everyone, points), up, points)
+                     paying, self._heirs(pick, leads, everyone, points, helping), up, points)
         coming = tuple(self._coming(now, level, stars))
         return replace(case, spare=self._worth_trying(case), coming=coming, pairs=frozenset(u for u, star, _ in coming if star > 1), new=now.new.intersection(spare))
 
@@ -415,11 +413,11 @@ class Lineup:
         return (min(carries, key=lambda u: (rank(u), -worth(u), u), default=""),
                 min(tanks, key=lambda u: (-worth(u), rank(u), u), default=""))
 
-    def _heirs(self, pick, leads: Leads, stars: Mapping[str, int], points: Weights) -> Heirs:
-        """首选的主 C、主坦已经在手里，而且不比现在带装备的差：装备可以交给他。装备不是一路的不算；现在带着的最后也要上的，卖不得。"""
+    def _heirs(self, pick, leads: Leads, stars: Mapping[str, int], points: Weights, helping: Collection[str]) -> Heirs:
+        """首选的主 C、主坦已经在手里，而且不比现在带装备的差：装备可以交给他。装备不是一路的不算；现在带着的最后也要上的、正在凑解锁条件的，卖不得。"""
         units, out = self.snap.units, []
         for old, new in zip(leads, itemplan.main_units(self.snap, pick, self.planner.generic) if pick else ()):
-            if old and new in stars and new != old and old not in pick.units and units[old].tank == units[new].tank:
+            if old and new in stars and new != old and old not in pick.units and old not in helping and units[old].tank == units[new].tank:
                 if (units[old].tank or units[old].role[:2] == units[new].role[:2]) and self._worth(new, stars, points) >= self._worth(old, stars, points):
                     out.append((old, new))
         return tuple(out)

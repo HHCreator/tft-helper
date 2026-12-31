@@ -178,6 +178,15 @@ def test_helpers_for_unlocking_stay(snap):
         assert found.swap.out == out
 
 
+def test_nobody_helping_to_unlock_is_sold_for_his_items(snap):
+    """带着装备的临时主 C 正好写在首选的解锁条件里：先不叫人卖掉他、交装备，解锁了再说。"""
+    snap.units["锤石"] = Unit("锤石", "锤石", 4, snap.units["锤石"].traits, "魔法坦克", unlock="1个【离子火花】弈子携带着2件装备。", range=1, tank=True)
+    end = route("德莱文", "卡莎", "锤石", carry="卡莎", tank="锤石")
+    heirs = lambda sealed: Table(snap, ("锤石",)).look("芸阿娜 吉格斯 塔里克 凯南", "卡莎", routes=(end,), best="芸阿娜",  # noqa: E731
+                                                    two="芸阿娜 吉格斯 塔里克 凯南 卡莎", sealed=sealed).heirs
+    assert heirs("") == (("芸阿娜", "卡莎"),) and heirs("锤石") == ()
+
+
 def test_a_trait_that_pays_is_kept_but_not_sought(table):
     """给钱的羁绊帮不上打架：开着的不叫人拆，没开的不叫人去开。"""
     assert table.look("芸阿娜 凯南 奇亚娜 塔里克", "艾克 布隆", level=5, best="芸阿娜").swap.gain == table.look("芸阿娜 凯南 奇亚娜 塔里克", "布隆", level=5, best="芸阿娜").swap.gain
