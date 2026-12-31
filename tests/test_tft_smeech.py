@@ -80,6 +80,7 @@ def test_told_early_when_asked_for(ask):
     assert early.units == units("Braum Kennen") and set(early.team) == set(units(f"{on} Senna Braum Kennen")) and not early.ready
     assert ask("2-7", 6, on, eager=True) is None and ask("3-5", 6, on) is None and ask("3-5", 6, on, eager=True, health=8) is None
     assert ask("4-2", 7, on, eager=True, routes=[DRAVEN]).text.startswith("到 9 级上这 9 个")              # 首选最后不带他
+    assert ask("4-2", 7, on, eager=True, sealed=()).text == ask("4-2", 7, on, eager=True).text             # 从半路看起的：不到 9 级，一定还没解锁
     assert ask("5-1", 9, eager=True).text == ask("5-1", 9).text and ask("5-2", 8, WIDE, eager=True).text.startswith("场上已经开着 9 个羁绊，升到 9 级")
 
 

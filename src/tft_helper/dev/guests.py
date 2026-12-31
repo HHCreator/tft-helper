@@ -15,14 +15,13 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Collection, Iterable, Iterator, Mapping, Sequence
 
-from tft_helper.advisor import unlock_text
-from tft_helper.data.models import Comp, Unit
+from tft_helper.data.models import Comp
 from tft_helper.dev.collab import Band, Met, collab_trait, find_band, groups_of, joined
 from tft_helper.dev.economy import WEAK, lives
 from tft_helper.dev.follow import held
 from tft_helper.dev.lineup import LATE_FROM, Lineup, Opening, Stand
 from tft_helper.dev.routes import POOL, Planner, Route, slot_chance
-from tft_helper.dev.smeech import Nine, Smeech
+from tft_helper.dev.smeech import Nine, Smeech, locked
 from tft_helper.dev.tips import CAROUSEL, CREEPS, Scene, Tip
 from tft_helper.vod.now import Now
 from tft_helper.wide import SMEECH
@@ -137,6 +136,8 @@ class Guests:
             return None
         if not band:
             return Tip(name, "还不知道这一局是哪几个英雄：购买框里见到一两个写着合奏的，就推得出来")
+        if s.stand and self._count(s.stand.units) >= first:
+            return Tip(name, f"照“现组”摆就开 {first} 个：打着打着还会送他们的牌", band)
         way = lineup.opening(self.trait.id, first)
         if way is None:
             mine = [u for u in band if u in held(s.hand)]
@@ -144,8 +145,6 @@ class Guests:
             if late or len(mine) >= first or not mine and s.at >= SOME:         # 人够了，是场上没那么多位置
                 return None
             return Tip(name, (f"{s.names(mine)} 先别卖，" if mine else "") + f"再来 {first - len(mine)} 个就能开：留意 {self._seek(s, lack)}", band)
-        if s.stand and set(way.units) == set(s.stand.units):
-            return Tip(name, f"照“现组”摆就开 {first} 个：打着打着还会送他们的牌", band)
         change = self._change(s, way)
         if way.loss < EVEN:
             return Tip(name, f"{change}，就开 {first} 个：场上差不多强，打着打着还会送他们的牌", band)
@@ -157,17 +156,19 @@ class Guests:
 
     def _people(self, now: Now) -> int:
         """场上几个合奏：羁绊栏写着的，和照场上是谁数出来的，取多的。"""
-        panel, units = next((r.panel for r in reversed(now.rounds) if r.panel), None), self.joined.snap.units
+        panel = next((r.panel for r in reversed(now.rounds) if r.panel), None)
         shown = next((x.count or 0 for x in panel.rows if x.trait == self.trait.id), 0) if panel else 0
-        return max(shown, self._count(units, now.board))
+        return max(shown, self._count(now.board))
 
-    def _count(self, units: Mapping[str, Unit], board: Iterable[str]) -> int:
+    def _count(self, board: Iterable[str]) -> int:
+        """这几个人里几个合奏。"""
+        units = self.joined.snap.units
         return sum(self.trait.id in units[u].traits for u in board if u in units)
 
     def _going(self, s: Scene, lineup: Lineup, on: int) -> str:
         """已经开着：拆不拆，再上谁。"""
         first = self.trait.breakpoints[0]
-        if s.stand and s.stand.swap and self._count(self.joined.snap.units, s.stand.units) < first:
+        if s.stand and s.stand.swap and self._count(s.stand.units) < first:
             return f"开着 {on} 个，不过手里已经有更能打的一套：照“现组”换，拆了不亏"
         text, more = f"开着 {on} 个，打着打着会送他们的牌，先别拆", next((n for n in self.trait.breakpoints if n > on), 0)
         way = lineup.opening(self.trait.id, more) if more else None
@@ -217,12 +218,13 @@ class Guests:
 
     def _need(self, s: Scene) -> str:
         """娑娜怎么解锁，凑到哪了。"""
-        if self.trait is None or SONA not in s.hand.sealed:
+        if self.trait is None or not locked(self.snap, s.now, SONA):
             return ""
         first = self.trait.breakpoints[0]
         rows = [next((x.count or 0 for x in r.panel.rows if x.trait == self.trait.id), 0) for r in s.now.rounds[:-1] if r.panel and r.key[1] not in (CAROUSEL, CREEPS)]
         fought = sum(n >= first for n in rows)
-        return f"。她要 {unlock_text(self.snap, SONA).replace('。', '')}" + (f"，已经开着合奏打过 {fought} 个玩家" if fought else "，得先开合奏")
+        her = self.snap.units[SONA]
+        return f"。她要 {her.unlock_level} 级，{her.unlock.rstrip('。')}" + (f"：已经开着合奏打过 {fought} 个玩家" if fought else "：得先开合奏")
 
     def _near(self, s: Scene, guest: str, mine: Collection[str]) -> tuple[Comp, Added, int] | None:
         """还走得成、用得上他的别的路里，手里现成的人最多的那条。"""

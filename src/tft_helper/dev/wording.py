@@ -37,7 +37,7 @@ def field(planner: Planner, view: View) -> tuple[Tip, ...]:
         return ()
     rows = [Tip(TEAM, _team(planner, view, stand), units=stand.units if stand.swap else ())]
     if stand.swap:
-        rows.append(Tip("场上", ("先" if stand.later else "") + swap_text(stand.swap, name, stand.up), units=stand.swap.into))
+        rows.append(Tip("场上", ("先 " if stand.later else "") + swap_text(stand.swap, name, stand.up), units=stand.swap.into))
     if stand.heirs:
         rows.append(Tip("交装备", heir_text(stand, name), units=tuple(new for _, new in stand.heirs)))
     if stand.no:

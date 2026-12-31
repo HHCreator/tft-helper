@@ -186,6 +186,13 @@ def test_who_to_wait_for(says):
     assert "购买框里见到一两个" in says("2-3", "Nasus Olaf", band="")["合奏"].text and "合奏" not in says("4-1", "Nasus Olaf", band="")
 
 
+def test_it_agrees_with_the_board_we_suggest(says):
+    """“现组”那一套本来就开得了的，照它摆；不管单独算要开的话弱几分。"""
+    on, best = "Nasus Olaf Taric Sett", Stand(unit("Nasus"), unit("Nasus"), units("Kennen Draven Yone Jhin"), Swap(units("Draven Yone"), units("Olaf Sett"), 3.0))
+    for ways in (Ways(), Ways(_3=way("Kennen Draven Yone", "Olaf Taric Sett", 3.0))):
+        assert says("3-2", on, ways, copies=dict.fromkeys(("Kennen", "Draven", "Yone", "Jhin"), 1), stand=best)["合奏"].text.startswith("照“现组”摆就开 3 个")
+
+
 def test_an_open_collab_is_kept(says):
     """开着的别拆，再上谁就到下一档；手里有更能打的一套了，照现组换。羁绊栏写着开了，也算开着。"""
     on = "Kennen Draven Yone Nasus"
@@ -247,9 +254,9 @@ def test_what_sona_needs(planner, says):
     try:
         rounds = [fought(f"3-{k}", BAND, 5) for k in range(1, 8)]
         row = says("4-2", "Nasus", sealed=[SONA], rounds=rounds)["后期"]
-        assert row.text == ("首选外挂 娑娜：10 级替下 芮尔，平均 2.0 名，不带的 2.5 名。她要 【合奏】弈子在玩家对战期间【灵光一闪】20次（10 级起才算），"
+        assert row.text == ("首选外挂 娑娜：10 级替下 芮尔，平均 2.0 名，不带的 2.5 名。她要 10 级，【合奏】弈子在玩家对战期间【灵光一闪】20次："
                             "已经开着合奏打过 5 个玩家")
-        assert says("4-2", "Nasus", sealed=[SONA])["后期"].text.endswith("，得先开合奏") and "她要" not in says("4-2", "Nasus")["后期"].text
+        assert says("4-2", "Nasus", sealed=[SONA])["后期"].text.endswith("：得先开合奏") and "她要" not in says("4-2", "Nasus", level=10)["后期"].text
     finally:
         planner.stats[THRESH] = stats
 

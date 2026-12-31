@@ -21,6 +21,7 @@ from typing import Collection, Iterable, Mapping, NamedTuple, Sequence
 
 from tft_helper import wide
 from tft_helper.data.models import Comp
+from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.collab import COLLAB
 from tft_helper.dev.economy import WEAK, lives
 from tft_helper.dev.follow import held
@@ -80,7 +81,7 @@ class Smeech:
 
     def look(self, now: Now, routes: Sequence[Route], stand: Stand | None, eager: bool = False) -> Nine | None:
         """该说什么；用不着说是 None。"""
-        if not self.goal or not routes or SMEECH not in now.hand.sealed:
+        if not self.goal or not routes or not locked(self.snap, now, SMEECH):
             return None
         him, comp, level, at = self.snap.units[SMEECH], routes[0].comp, now.level or 0, now.hand.now
         last, need = next((r.board for r in reversed(now.rounds) if r.board), None), him.unlock_level
@@ -203,6 +204,11 @@ class Smeech:
         for lv in range(max(min(SHOP), min(level, need)), need + 1):
             missed *= (1 - slot_chance(lv, cost, POOL[cost] - self.planner.usual[unit], self.planner.others(unit))) ** (5 * SHOPS)
         return 1 - missed
+
+
+def locked(snap: Snapshot, now: Now, unit: str) -> bool:
+    """知道他还没解锁。从半路看起的不知道以前见没见过谁，不过等级还不够的一定没有。"""
+    return unit in now.hand.sealed or bool(now.level) and now.level < snap.units[unit].unlock_level and unit not in now.unlocked
 
 
 def last_star(now: Now, unit: str) -> int:
