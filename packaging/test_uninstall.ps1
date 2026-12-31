@@ -29,6 +29,8 @@ if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -For
 New-Item -ItemType Directory -Force -Path $parentA | Out-Null
 Copy-Item -LiteralPath $Dist -Destination $appA -Recurse
 Copy-Item -LiteralPath $Dist -Destination $appB -Recurse
+New-Item -ItemType Directory -Force -Path (Join-Path $appA '_update\old') | Out-Null      # 更新没弄完时留下的，要一起删掉
+Set-Content -LiteralPath (Join-Path $appA '_update\old\x.txt') -Value 'x'
 $exeA = Join-Path $appA 'TftHelper.exe'
 $exeB = Join-Path $appB 'TftHelper.exe'
 $otherTft = 'C:\keep\TftHelper.exe'
@@ -85,7 +87,8 @@ function Wait-Until([scriptblock]$Condition, [int]$Seconds = 90) {
 
 # ---- 打包结果里该有的文件 ----
 foreach ($name in 'TftHelper.exe', '卸载.bat', '使用说明.txt',
-                  '_internal\tft_helper\assets\uninstall.ps1', '_internal\tft_helper\assets\icon.png') {
+                  '_internal\tft_helper\assets\uninstall.ps1', '_internal\tft_helper\assets\update.ps1',
+                  '_internal\tft_helper\assets\icon.png') {
     Check (Test-Path -LiteralPath (Join-Path $appA $name)) "打包结果里有 $name"
 }
 $switch = @(Get-Content -LiteralPath (Join-Path $appA '_internal\dev.txt') -Encoding utf8)[0]

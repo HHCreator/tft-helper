@@ -912,6 +912,8 @@ class Overlay(QWidget):
     badges_toggled = Signal(bool)
     save_capture = Signal()
     check_update = Signal()
+    update_now = Signal()             # 新版本提示上的“更新”“改了什么”（ui/updater.py）
+    update_notes = Signal()
     open_download = Signal()
     uninstall = Signal()
     dev_items_toggled = Signal(bool)
@@ -983,6 +985,8 @@ class Overlay(QWidget):
         header.addWidget(self._icon_button("×", "退出", self._on_quit))
         v.addLayout(header)
 
+        v.addWidget(self._build_update_bar())
+
         self.tabs = QHBoxLayout()
         self.tabs.setSpacing(4)
         self.tab_group = QButtonGroup(self)
@@ -1025,6 +1029,36 @@ class Overlay(QWidget):
         self.resize(WIDTH, HEIGHT)
         self._set_status(dim("正在启动…", 10))
 
+    # ---- 新版本提示 ----
+    def _build_update_bar(self) -> QFrame:
+        self.update_bar = QFrame()
+        self.update_bar.setObjectName("update")
+        self.update_text = QLabel()
+        self.update_button = QPushButton("更新")
+        self.update_button.setObjectName("update")
+        self.update_button.setToolTip("下载新版本，核对校验值、试运行通过后替换程序文件，几秒后自己重新打开")
+        self.update_button.clicked.connect(lambda _c=False: self.update_now.emit())
+        self.notes_button = QPushButton("改了什么")
+        self.notes_button.setObjectName("small")
+        self.notes_button.clicked.connect(lambda _c=False: self.update_notes.emit())
+        row = QHBoxLayout(self.update_bar)
+        row.setContentsMargins(8, 4, 4, 4)
+        row.addWidget(self.update_text, 1)
+        row.addWidget(self.update_button)
+        row.addWidget(self.notes_button)
+        row.addWidget(self._icon_button("×", "先不更新，下次打开再提示", self.update_bar.hide))
+        self.update_bar.hide()
+        return self.update_bar
+
+    def offer_update(self, version: str) -> None:
+        """标签上面多一条“有新版本”。小窗缩着时不展开，展开了就看得到。"""
+        self.update_text.setText(f"有新版本 {version}")
+        self.update_bar.show()
+
+    def set_checking(self, on: bool) -> None:
+        self.update_action.setEnabled(not on)
+        self.update_action.setText("正在检查更新…" if on else "检查更新…")
+
     # ---- ⋯ 菜单 ----
     def _build_menu(self) -> None:
         menu = QMenu(self)
@@ -1050,6 +1084,12 @@ class Overlay(QWidget):
         menu.addSeparator()
         self.update_action = menu.addAction("检查更新…")
         self.update_action.triggered.connect(lambda _c=False: self.check_update.emit())
+        self.start_check_action = menu.addAction("打开时检查新版本")
+        self.start_check_action.setCheckable(True)
+        self.start_check_action.setChecked(bool(self.settings.get("check_on_start", True)))
+        self.start_check_action.setToolTip("每次打开小窗时问一次 GitHub 有没有新版本，有就提示；不会自己下载")
+        self.start_check_action.toggled.connect(lambda on: self.settings.set("check_on_start", bool(on)))
+        self.start_check_action.setVisible(False)      # 只有打包的程序会自己查（ui/updater.py）
         self.download_action = menu.addAction("打开下载页")
         self.download_action.triggered.connect(lambda _c=False: self.open_download.emit())
         # 打包后的程序才有要卸载的文件夹（app.py 决定显不显示）

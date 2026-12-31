@@ -3,8 +3,8 @@
 
 只清理当前用户下属于本程序的东西，不需要管理员权限，不碰英雄联盟的任何文件：
   1. 关掉从这个文件夹运行的云顶之弈助手（TftHelper.exe）；
-  2. 删除程序文件（TftHelper.exe、_internal 文件夹、卸载.bat、使用说明.txt），文件夹空了再把文件夹删掉；
-     文件夹里不认识的文件一律不删；
+  2. 删除程序文件（TftHelper.exe、_internal 文件夹、卸载.bat、使用说明.txt，以及更新没弄完时留下的 _update），
+     文件夹空了再把文件夹删掉；文件夹里不认识的文件一律不删；
   3. 删掉指向这个 TftHelper.exe 的桌面、开始菜单快捷方式，清理 Windows 记下的托盘图标设置、程序名称缓存、
      兼容性记录、运行次数记录（只限这个文件夹里的 TftHelper.exe：别的程序也可能叫这个名字）；
   4. 删掉设置和头像、装备图标缓存（%LOCALAPPDATA%\tft-helper 里的 settings.json、icons，识别海克斯时
@@ -174,6 +174,7 @@ if ($HasInternal) {
 foreach ($name in $OwnFiles) {
     if ($name -notlike '*.exe') { Remove-WithRetry (Join-Path $AppDir $name) }
 }
+Remove-WithRetry (Join-Path $AppDir '_update')
 
 $LeftInFolder = @()
 if (Remove-IfEmpty $AppDir) {

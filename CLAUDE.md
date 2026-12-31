@@ -54,6 +54,14 @@ PYTHONPATH=src python3 -m tft_helper --self-test    # 打包后 CI 跑的自检�
 `tests/tft_fake.py` 用 `tests/fixtures/metatft/` 里的小份数据假装 MetaTFT，测试不联网。
 Windows 才能跑的部分（截图、卸载脚本、打包）在 GitHub Actions 的 Windows 机器上跑：`.github/workflows/build.yml`。
 
+## 在线更新
+
+小窗打开时查一次新版本，用户点“更新”就下载、换文件、重新打开：`update.py`（下载、核对、试运行）、`ui/updater.py`（提示和进度）、
+`assets/update.ps1`（换文件，出错挪回去）。已经装出去的版本靠这几样认新版本，改了就更新不了，不要动：标签 `v<版本>`、
+`TftHelper-<标签>-win64.zip` 和旁边的 `.sha256`、zip 里外面那层 `TftHelper` 文件夹、`TftHelper.exe` 和 `_internal\tft_helper`、`--self-test` 退出码 0。
+用户能改的东西不要放进程序文件夹（更新时整个换掉），`_internal\dev.txt` 是例外，由 `update.py` 的 `keep_switch` 照抄。
+没点“更新”不许下载。真的点一次的测试是 `tests/test_tft_exe_update.py`，只在 GitHub Actions 的 Windows 机器上打包以后跑。
+
 ## 游戏窗口（2026 年 11 月起变了）
 
 云顶之弈 2026 年 8 月起换成虚幻引擎，11 月 4 日（18.6）起有自己的 PC 客户端：游戏程序是 `TFTClient-Win64-Shipping.exe`，

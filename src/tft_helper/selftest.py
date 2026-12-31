@@ -1,7 +1,7 @@
 """打包后的自检：`TftHelper.exe --self-test`。
 
 在没有界面的环境里（GitHub Actions）检查 exe 里该带的东西都带上了：图标、界面能建出来、
-英雄头像用的 PNG 能读、联网用的 httpx 在、卸载脚本在、开发者功能默认关着（打开时那几页建得出来）、
+英雄头像用的 PNG 能读、联网用的 httpx 在、更新和卸载脚本在、开发者功能默认关着（打开时那几页建得出来）、
 找游戏窗口用的系统函数能用、文字识别模型能加载并认出中文的海克斯名称和装备名称。
 不联网，不写任何文件（除非设置了 TFT_HELPER_SELFTEST_REPORT，把结果写到那个文件里方便 CI 查看）。
 返回 0 表示通过。
@@ -59,11 +59,12 @@ def _checks(report: list[str]) -> None:
         raise RuntimeError("读不了 PNG 图片（Qt 的图片插件没打包进去）")
     report.append("头像图片：PNG 能读")
 
-    from tft_helper.uninstall import script_bytes
+    from tft_helper import uninstall, update
 
-    if not script_bytes().startswith(b"\xef\xbb\xbf"):
-        raise RuntimeError("卸载脚本没打包进去，或者不是带 BOM 的 UTF-8")
-    report.append("卸载脚本：已打包")
+    for name, script in (("更新脚本", update.script_bytes()), ("卸载脚本", uninstall.script_bytes())):
+        if not script.startswith(b"\xef\xbb\xbf"):
+            raise RuntimeError(f"{name}没打包进去，或者不是带 BOM 的 UTF-8")
+        report.append(f"{name}：已打包")
     _check_dev(report)
     _check_windows(report)
     _check_ocr(report)
@@ -74,8 +75,8 @@ def _check_dev(report: list[str]) -> None:
     import importlib.util
 
     from tft_helper.dev.features import DevFeatures
-    from tft_helper.settings import Settings
-    from tft_helper.ui.app import SWITCH, load_dev, switched_on
+    from tft_helper.settings import SWITCH, Settings, switched_on
+    from tft_helper.ui.app import load_dev
     from tft_helper.ui.icons import IconCache
     from tft_helper.ui.overlay import Overlay
     from tft_helper.ui.store import DataStore
