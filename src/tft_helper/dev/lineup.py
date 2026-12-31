@@ -261,6 +261,7 @@ class Lineup:
     def forget(self) -> None:
         """新的一局：刚才说的都不算了。"""
         self._known: tuple[_Case, Stand] | None = None
+        self._ways: dict[tuple[str, int], Opening | None] = {}
         self._leads: Leads = "", ""
         self._stars: dict[str, tuple[int, float]] = {}                                   # 场上的人 → (几星, 最近一次这么估是第几秒)
         self._told: tuple[frozenset[str], Heirs] = frozenset(), ()                       # 刚才说的摆法：(场上是谁, 装备交给谁)
@@ -277,7 +278,7 @@ class Lineup:
             self._turn, self._sought, self._kept, self._known = now.hand.now, frozenset(), frozenset(), None
         self._leads = case.leads
         if self._known is None or self._known[0] != case:
-            self._known = case, self._best(case)
+            self._known, self._ways = (case, self._best(case)), {}
         return self._known[1]
 
     def more(self, now: Now, routes: Sequence[Route], likely: Likely = ()) -> Swap | None:
@@ -289,21 +290,26 @@ class Lineup:
         gain, unit = max(zip(gains.tolist(), case.spare))
         return self._swap(case, (), (unit,), gain, case.leads)
 
-    def opening(self, now: Now, routes: Sequence[Route], trait: str, people: int, up: bool = False, likely: Likely = ()) -> Opening | None:
-        """要让 trait 有 people 个人的话，怎么摆最能打。手里凑不出来是 None。先不动首选的主要英雄，实在不行才只留主 C、主坦。"""
-        case = self._case(now, routes, up, likely)
-        if case is None or trait not in self.perks:
+    def opening(self, trait: str, people: int) -> Opening | None:
+        """刚才看的那份局面（look），要让 trait 有 people 个人的话怎么摆最能打。手里凑不出来是 None。先不动首选的主要英雄，不行就只留主 C、主坦，再不行只留主 C。"""
+        if self._known is None or trait not in self.perks:
             return None
-        sheet, best = self._sheet(case, case.leads), self._plan(case, ()).gain
+        if (trait, people) not in self._ways:
+            self._ways[trait, people] = self._opening(self._known[0], self._order.index(trait), people)
+        return self._ways[trait, people]
+
+    def _opening(self, case: _Case, trait: int, people: int) -> Opening | None:
+        sheet, best = self._sheet(case, case.leads), 0.0
         size = min(len(case.board) + case.free, len(case.board) + len(case.spare))
-        for must in dict.fromkeys((tuple(u for u in case.board if u in case.fixed), tuple(u for u in case.leads if u))):
+        for must in dict.fromkeys((tuple(u for u in case.board if u in case.fixed), *(tuple(filter(None, case.leads[:n])) for n in (2, 1)))):
             boards = sheet.every(size, must)
-            boards = boards[sheet.people(boards, self._order.index(trait)) >= people]
-            gains = self._gains(case, sheet, boards)
-            if len(gains):
-                units, gain = sheet.names(boards[int(gains.argmax())]), float(gains.max())
+            gains, there = self._gains(case, sheet, boards), sheet.people(boards, trait) >= people
+            best = max(best, gains.max(initial=0.0))
+            if there.any():
+                k = int(np.where(there, gains, -math.inf).argmax())
+                units, gain = sheet.names(boards[k]), float(gains[k])
                 into, out = (tuple(u for u in side if u not in other) for side, other in ((units, case.board), (case.board, units)))
-                return Opening(units, self._swap(case, out, into, gain, case.leads) if into else None, max(0.0, round(max(0.0, best) - gain, 2)))
+                return Opening(units, self._swap(case, out, into, gain, case.leads) if into else None, round(best - gain, 2))
         return None
 
     # ---- 局面 ----
@@ -440,7 +446,7 @@ class Lineup:
         return _Plan(float(gains[k]), sheet.names(boards[k]), leads, heirs)
 
     def _better(self, case: _Case, plan: _Plan) -> tuple[Find, ...]:
-        """来了以后手里的牌重新摆，比现在强的，强得多的在前。四阶段起首选用不上的新人不算：高手见到了多半也不买。"""
+        """来了以后手里的牌重新摆，比现在强的，强得多的在前。四阶段起首选用不上的新人不算：钱要留着找首选的人。"""
         coming = {u: (star, chance) for u, star, chance in case.coming if star > 1 or case.points is EARLY or u in case.pick}
         mine = (*case.board, *case.spare)
         fresh = [u for u in coming if u not in mine]

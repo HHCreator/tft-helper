@@ -23,13 +23,13 @@ from typing import Iterable, NamedTuple
 
 from tft_helper.dev.lineup import Swap
 from tft_helper.dev.routes import COPIES, ODDS, POOL, Planner, Round, Route, hit_chance, round_text, slot_chance
-from tft_helper.dev.tips import CAROUSEL, CREEPS, DEAR, Scene
+from tft_helper.dev.tips import CAROUSEL, CREEPS, DEAR, FULL, Scene, interest
 from tft_helper.vod.game import star_guess
 
 START = (2, 1)                # 第一阶段打野怪，没什么可说
 ROLL, XP = 2, 4               # 刷新一次几块；一次买几点经验（也是几块）
 FREE_XP = 2                   # 每回合自己涨几点经验
-FULL, PAY = 50, 5             # 利息最多按这么多钱算；每回合至少发几块
+PAY = 5                       # 每回合至少发几块
 TOP_LEVEL = 10
 DOWN_AT = 8                   # 四费的路从这一级起往下搜
 # S19 平时输一次大约掉几血：这个阶段的基础伤害，加上对面平时还剩几个人
@@ -103,10 +103,6 @@ def after(at: Round) -> Round:
     """下一回合。"""
     stage, number = at
     return (stage, number + 1) if number < CREEPS else (stage + 1, 1)
-
-
-def interest(gold: int) -> int:
-    return min(gold, FULL) // 10
 
 
 def lives(health: int | None, at: Round) -> int | None:

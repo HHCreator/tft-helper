@@ -8,6 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import time  # noqa: E402
 from dataclasses import replace  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
 
@@ -19,10 +20,13 @@ from tft_fake import DRAVEN, THRESH, FakeMetaTft, details, planner, snap  # noqa
 from tft_helper.data.pairs import Pairs  # noqa: E402
 from tft_helper.dev import wording  # noqa: E402
 from tft_helper.dev.coach import Coach  # noqa: E402
+from tft_helper.dev.collab import Met  # noqa: E402
 from tft_helper.dev.features import DevFeatures  # noqa: E402
-from tft_helper.dev.live_page import SETTING, LiveFeature, LivePage, LiveWorker  # noqa: E402
+from tft_helper.dev.live_page import GUESTS, SETTING, LiveFeature, LivePage, LiveWorker  # noqa: E402
 from tft_helper.dev.replay import Replay  # noqa: E402
 from tft_helper.dev.routes_page import RoutesPage  # noqa: E402
+from tft_helper.dev.shop import ShopView  # noqa: E402
+from tft_helper.dev.tips import Tip  # noqa: E402
 from tft_helper.dev.watch import NOTE_WATCHING, LiveView  # noqa: E402
 from tft_helper.settings import Settings  # noqa: E402
 from tft_helper.ui.icons import IconCache  # noqa: E402
@@ -148,6 +152,24 @@ def test_who_else_is_on_the_same_cards(qapp, planner, game, zh, table):  # noqa:
     assert second.keys.text().count("家在抢）") >= 2 and "家在抢）" not in first.keys.text()
 
 
+def test_what_else_it_suggests(qapp, planner, game):  # noqa: F811
+    """另外推荐的开史密奇、吃合奏排在别的提醒后面。要的人多的画成一行头像，手里没有的点个绿点。"""
+    page, live = LivePage(IconCache()), at(planner, game, 330)
+    page.set_view(live)
+    assert page.guests == []
+    team = units("Nasus Galio Mel Senna")
+    rows = (Tip("合奏", "加里奥 先别卖，再来 2 个就能开", units("Galio")), Tip("史密奇", "到 9 级上这 4 个 <都行>", team), Tip("没见过的", "……", team))
+    page.set_view(replace(live, view=replace(live.view, guests=rows)))
+    text = page.text()
+    assert [r.tip for r in page.guests] == [*rows] and text.index(page.tips[-1].tip.text[:4]) < text.index("加里奥 先别卖") < text.index("&lt;都行&gt;")
+    assert not hasattr(page.guests[0], "team") and page.guests[1].team.units == team and page.guests[1].team.marked == set(units("Mel Senna"))
+    same = list(page.guests)
+    page.set_view(replace(page.live, note="别的变了"))
+    assert all(a is b for a, b in zip(same, page.guests, strict=True))
+    page.set_view(live)
+    assert page.guests == []
+
+
 def test_unlocked_heroes_are_not_nagged_about(qapp, planner, details, zh, table):  # noqa: F811
     """要解锁的英雄在商店里来过了，卡片上就不再写“要先解锁”。"""
     page, log = LivePage(IconCache()), Log(zh, table)(0, bar=True, stage="3-5", level=6).board(3, "Mel Jhin Galio KSante").shop(4, "Mel Jhin Olaf Taric Sett", 30)
@@ -182,8 +204,8 @@ def test_before_and_after_a_game(qapp, planner):  # noqa: F811
 class FakeWatcher:
     """想让它看到什么就看到什么。"""
 
-    def __init__(self, planner, covers=None, journal=None) -> None:  # noqa: F811
-        self.journal, self.closed, self.views = journal, False, [LiveView(note="没找到")]
+    def __init__(self, planner, met=None, covers=None, journal=None) -> None:  # noqa: F811
+        self.journal, self.met, self.closed, self.views = journal, met, False, [LiveView(note="没找到")]
 
     def poll(self) -> LiveView:
         return replace(self.views[-1], next_poll=0.02)
@@ -215,7 +237,8 @@ def feature(window, planner, snap, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv("TFT_HELPER_HOME", str(tmp_path))
     routes = RoutesPage(window.items_page, window.icons, load=lambda client, snap, progress=None: (planner, ""), renew=lambda planner: planner.paired(PAIRS))
     window.store.loaded.connect(routes.set_snapshot)
-    made = LiveFeature(window, routes, LiveWorker(lambda: routes.planner, list, FakeWatcher))
+    shop = SimpleNamespace(worker=SimpleNamespace(view=ShopView()), wanted=[], want=lambda on: shop.wanted.append(on))
+    made = LiveFeature(window, routes, shop, LiveWorker(lambda: routes.planner, list, FakeWatcher))
     window.dev_action.setVisible(True)
     window.store.snapshot = snap
     yield made
@@ -235,6 +258,25 @@ def test_it_starts_by_itself_and_can_be_turned_off(qapp, window, feature, snap):
     assert feature.worker.running and wait(qapp, lambda: "没找到" in feature.page.text())
     names = [a.text() for a in window.menu.actions()]
     assert names.index(feature.action.text()) == names.index(window.dev_action.text()) + 1
+
+
+def test_the_option_for_smeech_and_collab(qapp, window, feature, planner, snap, game, tmp_path):  # noqa: F811
+    """默认关着，点了会记住。合奏是哪几个得看购买框：两个都开着才叫它看。"""
+    assert not feature.guest_action.isChecked() and feature.shop.wanted == [False] and feature.worker._met() is None
+    names = [a.text() for a in window.menu.actions()]
+    assert names.index(feature.guest_action.text()) == names.index(feature.action.text()) + 1
+    window.store.loaded.emit(snap)
+    assert wait(qapp, lambda: feature.worker.watcher is not None) and feature.worker.watcher.met() is None
+    feature.guest_action.trigger()
+    assert window.settings.get(GUESTS) is True and feature.shop.wanted == [False, True] and feature.worker.watcher.met() == Met()
+    feature.shop.worker.view = ShopView(collab=units("Jhin"), groups=(units("Jhin Olaf"),))
+    assert feature.worker.watcher.met() == Met(units("Jhin"), (units("Jhin Olaf"),))
+    feature.action.trigger()                                                                             # “实时”关了，也就用不着看购买框
+    assert feature.shop.wanted[-1] is False
+    feature.action.trigger()
+    assert feature.shop.wanted[-1] is True
+    feature.guest_action.trigger()
+    assert window.settings.get(GUESTS) is False and feature.shop.wanted[-1] is False and feature.worker._met() is None
 
 
 def test_a_dot_when_something_new_is_there(qapp, window, feature, planner, snap, game):  # noqa: F811
@@ -272,6 +314,22 @@ def test_playing_a_recording(qapp, window, feature, zh, table, tmp_path):  # noq
     assert feature.page.controls.isHidden() and wait(qapp, lambda: "没找到" in feature.page.text())
 
 
+def test_a_recording_follows_the_option(planner, zh, table, tmp_path):  # noqa: F811
+    """放录像时打开、关掉选项，不等下一眼读数就换。"""
+    rows, end = played(zh, table)
+    path = tmp_path / "一局.readings.jsonl"
+    save_readings(path, rows, {"end": end})
+    met, now = [None], [0.0]
+    tape = Replay(path, lambda: planner, lambda: now[0], lambda: met[0])
+    tape.press("skip")
+    tape.poll()
+    seen = tape.poll().view
+    tape.paused = True
+    assert tape.poll().view is seen and tape._coach.met is None
+    met[0] = Met()
+    assert tape.poll().view is not seen and tape._coach.met == Met()
+
+
 def test_a_file_that_is_not_a_recording(planner, tmp_path):  # noqa: F811
     path = tmp_path / "坏的.readings.jsonl"
     path.write_text("不是读数", encoding="utf-8")
@@ -283,5 +341,8 @@ def test_developer_mode_adds_the_page(qapp, window):
     dev = DevFeatures(window)
     try:
         assert [b.text() for b in window.tab_buttons][-3:] == ["选路", "合奏", "实时"]
+        assert not dev.shop.wanted and dev.live.worker.shop() is dev.shop.worker.view
+        dev.live.guest_action.trigger()
+        assert dev.shop.wanted
     finally:
         dev.close()

@@ -21,6 +21,7 @@ from typing import Collection, Iterable, Mapping, NamedTuple, Sequence
 
 from tft_helper import wide
 from tft_helper.data.models import Comp
+from tft_helper.dev.collab import COLLAB
 from tft_helper.dev.economy import WEAK, lives
 from tft_helper.dev.follow import held
 from tft_helper.dev.gear import given
@@ -87,13 +88,14 @@ class Smeech:
         if last is None or self._done(now) or not (at >= EAGER if eager else often and level >= need - SOON):
             return None
         board = {u: last_star(now, u) for u in last.units if u in self.snap.units}
-        why, enough = f"首选最后常上 {him.name}：" if often else "", len(self.opener.opened(board, last.emblems)) >= self.goal
+        why, opened = f"首选最后常上 {him.name}：" if often and not eager else "", self.opener.opened(board, last.emblems)
+        enough = len(opened) >= self.goal
         if enough and level >= need:
-            return Nine(f"场上开着 {self.goal} 个羁绊，够解锁 {him.name} 了：先别换人，留 {him.cost} 块，下一次商店里就有他", ready=True)
+            return Nine(f"场上开着 {self._many(opened)}，够解锁 {him.name} 了：先别换人，留 {him.cost} 块，下一次商店里就有他", ready=True)
         if left is not None and left <= WEAK and (level < need or at[1] != CREEPS):
             return None
         if enough:
-            return Nine(f"{why}场上已经开着 {self.goal} 个羁绊，升到 {need} 级就能解锁他，先别拆", team=tuple(board))
+            return Nine(f"{why}场上已经开着 {self._many(opened)}，升到 {need} 级就能解锁他，先别拆", team=tuple(board))
         found = self._team(now, comp, board, last.emblems, stand, eager)
         if found is None:
             return None
@@ -108,16 +110,21 @@ class Smeech:
         into, out = tuple(u for u in team.units if u not in board), [u for u in board if u not in team.units]
         text = (f"换下 {self._names(out)}，" if out else "") + "换上 " + "、".join(self._whence(now, team, u) for u in into) + self._wear(now, found)
         if level < him.unlock_level:
-            return Nine(f"{why}{him.unlock_level} 级时场上开 {self.goal} 个羁绊才解锁。到时候{text}，先把人留着", into, team=team.units)
+            return Nine(f"{why}{him.unlock_level} 级时场上开 {self._many(team.traits)}才解锁。到时候{text}，先把人留着", into, team=team.units)
         when = "这回合打野怪，正好换" if at[1] == CREEPS else f"最好赶在打野怪的 {round_text((at[0], CREEPS))}"
-        return Nine(f"{text}，场上就开 {self.goal} 个羁绊，能解锁 {him.name}。{when}；换下来的先留着，再留 {him.cost} 块买他", into, team=team.units)
+        return Nine(f"{text}，场上就开 {self._many(team.traits)}，能解锁 {him.name}。{when}；换下来的先留着，再留 {him.cost} 块买他", into, team=team.units)
 
     def _later(self, now: Now, found: _Found, why: str, need: int) -> Nine:
         """离 9 级还早：到时候上哪几个，还差谁，手里谁先别卖。"""
         team, bench = found.team, [u for u in found.team.units if u in found.mine and u not in now.board]
-        text = f"{why}到 {need} 级上这 {len(team.units)} 个，正好开 {len(team.traits)} 个羁绊解锁他"
+        text = f"{why}到 {need} 级上这 {len(team.units)} 个，就开 {self._many(team.traits)}，能解锁他"
         text += f"：还差 {'、'.join(self._whence(now, team, u) for u in team.buy)}" if team.buy else "，人都齐了"
         return Nine(text + self._wear(now, found) + (f"。{self._names(bench)} 先别卖" if bench else ""), team.buy, team=team.units)
+
+    def _many(self, traits: Collection[str]) -> str:
+        """开着几个羁绊。靠合奏才够的写明：它算不算一个，没有准话。"""
+        collab = next((self.snap.traits[t].name for t in traits if t.startswith(COLLAB)), "")
+        return f"{max(self.goal, len(traits))} 个羁绊" + (f"（算上{collab}）" if collab and len(traits) <= self.goal else "")
 
     def _names(self, units: Iterable[str]) -> str:
         return "、".join(map(self.planner.name, units))

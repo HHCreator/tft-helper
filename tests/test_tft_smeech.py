@@ -28,11 +28,11 @@ WIDE = "Thresh Jhin Galio KSante Lucian Senna Ekko Kennen Olaf"           # 换�
 @pytest.fixture
 def ask(planner):  # noqa: F811
     """ask("5-1", 9, 场上, ……) → 怎么说。"""
-    def make(stage: str, level: int, on: str = BOARD, routes=(THRESH,), sealed=(SMEECH,), bench=(), worn=(), before=(), **more) -> Nine | None:
+    def make(stage: str, level: int, on: str = BOARD, routes=(THRESH,), sealed=(SMEECH,), bench=(), worn=(), before=(), eager=False, **more) -> Nine | None:
         s = scene(planner, stage, on=on, routes=list(routes), sealed=sealed, level=level, **{"health": 60, **more})
         rounds = tuple(SimpleNamespace(board=SimpleNamespace(units=units(names), emblems=()), level=at) for names, at in before)
         s.now.rounds[-1].board.emblems = worn
-        return Smeech(planner).look(replace(s.now, bench=tuple(bench), rounds=(*rounds, *s.now.rounds)), s.routes, None)
+        return Smeech(planner).look(replace(s.now, bench=tuple(bench), rounds=(*rounds, *s.now.rounds)), s.routes, None, eager)
 
     return make
 
@@ -70,6 +70,25 @@ def test_an_emblem_counts_as_one_more(ask):
     assert worn.units == loose.units == units("Annie") and no_use.units == ask("5-1", 9).units == units("Kennen Yorick")
     assert worn.text.startswith("换上 安妮（2 费），场上就开 9 个") and loose.text.startswith("换上 安妮（2 费），戴上 护卫纹章，场上就开 9 个")
     assert "纹章" not in no_use.text
+
+
+def test_told_early_when_asked_for(ask):
+    """打开了“另外推荐”的，三阶段起就说到 9 级上哪几个、还差谁、备战席上谁先别卖，首选带不带他都说。"""
+    on = "Thresh Jhin Galio KSante Lucian Ekko"
+    early = ask("3-5", 6, on, eager=True, copies={"Senna": 1}, shop="Kennen")
+    assert early.text == "到 9 级上这 9 个，就开 9 个羁绊，能解锁他：还差 布隆（3 费，也可以是 古拉加斯、拉克丝）、凯南（商店里有）。赛娜 先别卖"
+    assert early.units == units("Braum Kennen") and set(early.team) == set(units(f"{on} Senna Braum Kennen")) and not early.ready
+    assert ask("2-7", 6, on, eager=True) is None and ask("3-5", 6, on) is None and ask("3-5", 6, on, eager=True, health=8) is None
+    assert ask("4-2", 7, on, eager=True, routes=[DRAVEN]).text.startswith("到 9 级上这 9 个")              # 首选最后不带他
+    assert ask("5-1", 9, eager=True).text == ask("5-1", 9).text and ask("5-2", 8, WIDE, eager=True).text.startswith("场上已经开着 9 个羁绊，升到 9 级")
+
+
+def test_an_emblem_worth_crafting(ask):
+    """散件合得出、能省一个人的纹章，说合哪个；省不了人的不说。"""
+    parts = ("DA_Component_FryingPan", "DA_Component_ChainVest")
+    text = ask("5-1", 9, eager=True, bench=parts).text
+    assert text.startswith("换上 安妮（2 费），合 护卫纹章，场上就开 9 个羁绊") and "纹章" not in ask("5-1", 9, bench=parts).text
+    assert "纹章" not in ask("5-1", 9, eager=True, bench=("DA_Component_NeedlesslyLargeRod", "DA_Component_Spatula")).text
 
 
 def test_when_not_to_talk_about_it(ask, planner):  # noqa: F811

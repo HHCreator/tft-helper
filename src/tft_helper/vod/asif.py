@@ -1,6 +1,6 @@
 """拿认过的录像当正在打的对局考一遍（只离线用，不打包）：每到一个时刻只给它当时已经有的读数，看小窗那时会列哪三条路、说什么。
 
-    python -m tft_helper.vod.asif 放读数的文件夹 [--kept 2 4] [--margin 1 1.5] [--stay 0 0.3] [--grow 0 0.5] [--trace 5] [--limit 20]
+    python -m tft_helper.vod.asif 放读数的文件夹 [--kept 2 4] [--margin 1 1.5] [--stay 0 0.3] [--grow 0 0.5] [--trace 5] [--limit 20] [--guests]
 
 打出来的是一张小表，一局一局的不写：
 
@@ -13,6 +13,7 @@
 
 照这张表只调和“看画面”有关的数：备战席上的留几回合（kept）、换首选要高出几分（margin）、每换过一次再多要几分（grow）、
 换列着的三条要高出几分（stay）。选路的分量不在这里动（follow.WEIGHTS）。--trace 5 把首选换了 5 次以上的局每次怎么换的写出来。
+--guests 打开“另外推荐开史密奇、吃合奏”再考，这几句也数改口几次。读数里没有购买框上的合奏标记，是哪几个只能从羁绊栏推。
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from typing import Callable, Iterator, Sequence
 
 from tft_helper.data.models import Comp
 from tft_helper.dev.coach import GROW, MARGIN, STAY, Coach, Cue, Seen, View
+from tft_helper.dev.collab import Met
 from tft_helper.dev.follow import in_time, points, same_line
 from tft_helper.dev.routes import Planner
 from tft_helper.dev.tips import DEAR
@@ -39,6 +41,7 @@ from tft_helper.vod.now import KEPT
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.stock import Stock, stocks
 from tft_helper.vod.unlock import first_seen
+from tft_helper.wide import SMEECH
 
 SPOTS = ("2-2", "2-5", "3-2", "3-5", "4-2")
 SETTLE = 0.5                  # 秒：读数变了以后等这么久再算，小窗也这样（dev/watch.py）
@@ -198,7 +201,8 @@ class _Paper:
         crafts = tuple(sorted(i for tip in view.tips if tip.kind == "合装备" for i in tip.items))
         for kind, now in (("升级", spend and spend.up), ("搜牌", spend and spend.rolling), ("场上换谁", stand and stand.swap and (stand.swap.into, stand.swap.out)),
                           ("临时主 C 主坦", stand and (stand.carry, stand.tank)), ("能合什么", crafts), ("现组", stand and frozenset(stand.units)),
-                          ("最该找", stand and frozenset(x.unit for x in stand.finds)), ("备战席", stand and (frozenset(stand.keep), frozenset(stand.spare)))):
+                          ("最该找", stand and frozenset(x.unit for x in stand.finds)), ("备战席", stand and (frozenset(stand.keep), frozenset(stand.spare))),
+                          *_guests(self.coach.planner, view)):
             told = self._words.setdefault(kind, [(t, now)])
             if told[-1][1] != now:
                 self.out.turns[kind] += 1
@@ -206,6 +210,15 @@ class _Paper:
                     self.out.returns[kind] += 1
                     self.out.quick[kind] += t - told[-1][0] <= QUICK
                 self._words[kind] = [told[-1], (t, now)]
+
+
+def _guests(planner: Planner, view: View) -> Iterator[tuple[str, object]]:
+    """另外推荐的那几句：合奏开不开、上谁，史密奇要哪几个，后期怎么转。留意谁跟着商店变，不算改口。"""
+    if view.guests:
+        smeech = planner.name(SMEECH)
+        yield "合奏", next((x.text.split("留意")[0] for x in view.guests if x.kind not in (smeech, "后期")), "")
+        yield smeech, next((frozenset(x.units) for x in view.guests if x.kind == smeech), None)
+        yield "后期", tuple(x.text.split("。")[0] for x in view.guests if x.kind == "后期")
 
 
 def _why(before: Cue | None, after: Cue | None, old: Comp, three: Sequence[Comp], coach: Coach, view: View) -> str:
@@ -387,11 +400,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--trace", type=int, default=0, metavar="几次", help="首选换了这么多次以上的局，把每次怎么换的写出来（只写第一种）")
     p.add_argument("--every", type=float, default=1.0, metavar="秒", help="最快隔多少秒算一次（默认 1）")
     p.add_argument("--limit", type=int, default=0, metavar="几局", help="只考前面几局")
+    p.add_argument("--guests", action="store_true", help="打开“另外推荐开史密奇、吃合奏”再考")
     args = p.parse_args(argv)
 
     def crowd(planner: Planner) -> dict[str, Coach]:
-        return {f"备战席留 {kept} 回合，换首选高出 {margin} 分（每换一次加 {grow}），换列着的高出 {stay} 分": Coach(planner, margin=margin, stay=stay, grow=grow, kept=kept)
-                for kept in args.kept for margin in args.margin for grow in args.grow for stay in args.stay}
+        minds = {f"备战席留 {kept} 回合，换首选高出 {margin} 分（每换一次加 {grow}），换列着的高出 {stay} 分": Coach(planner, margin=margin, stay=stay, grow=grow, kept=kept)
+                 for kept in args.kept for margin in args.margin for grow in args.grow for stay in args.stay}
+        for coach in minds.values():
+            coach.met = Met() if args.guests else None
+        return minds
 
     session = cli.Session(False)
     try:

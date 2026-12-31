@@ -22,8 +22,10 @@ from dataclasses import dataclass, field, replace
 from typing import Collection, NamedTuple
 
 from tft_helper.data.models import Comp
+from tft_helper.dev.collab import Met
 from tft_helper.dev.economy import Spend, spend
 from tft_helper.dev.follow import ARTIFACTS, LATE, OPEN, Line, best, chances, follow, going_on, held, in_time, lean, lines, points, same_line, side, telling
+from tft_helper.dev.guests import Guests
 from tft_helper.dev.lineup import Lineup, Stand
 from tft_helper.dev.picks import Choice, Picks
 from tft_helper.dev.rivals import Rivals, Scouting
@@ -56,6 +58,7 @@ class View:
     late: tuple[Comp, ...] = ()                  # 主要英雄再也解锁不了、所以没列的
     spend: Spend | None = None                   # 这回合升不升级、搜不搜、留几块
     stand: Stand | None = None                   # 场上怎么摆
+    guests: tuple[Tip, ...] = ()                 # 打开了选项才有：怎么开史密奇、怎么吃合奏
     choice: Choice | None = None                 # 正在三选一：每张好在哪，选哪张
     rivals: Rivals = field(default_factory=Rivals)
 
@@ -90,6 +93,7 @@ class Coach:
     def __init__(self, planner: Planner, *, margin: float = MARGIN, stay: float = STAY, grow: float = GROW, kept: int = KEPT) -> None:
         self._use(planner)
         self.margin, self.stay, self.grow, self.kept = margin, stay, grow, kept
+        self.met: Met | None = None             # 另外推荐开史密奇、吃合奏的时候，购买框里见过的合奏；没打开是 None
         self.readings: list[Reading] = []
         self._began: float | None = None         # 这一局从第几秒开始的
         self._forget()
@@ -97,7 +101,7 @@ class Coach:
     def _use(self, planner: Planner) -> None:
         self.planner, self.table = planner, TraitTable.from_snapshot(planner.snap, quick=True)
         self.lineup, self.picks, self.scouting = Lineup(planner, self.table, planner.pairs), Picks(planner), Scouting(planner, self.table)
-        self.smeech = Smeech(planner)
+        self.smeech, self.guests = Smeech(planner), Guests(planner, self.table.starred)
 
     def _forget(self) -> None:
         """新的一局。"""
@@ -110,6 +114,7 @@ class Coach:
         self.cue: Cue | None = None              # 上一次看要不要换首选时的局面
         self._spent: tuple[tuple[Round, str], Spend] | None = None       # 这回合刚才说的升级、搜牌：((哪回合, 首选), 怎么花)
         self.lineup.forget()
+        self.guests.forget()
         self._why = self._since = ""
 
     def renew(self, planner: Planner) -> None:
@@ -158,18 +163,24 @@ class Coach:
         self._listed = tuple(r.comp for r in routes)
         if not talk:
             return View(seen.now, routes, self._why, self._since, late=seen.late, rivals=seen.rivals)
-        likely = chances(advice.ranked)
+        likely, more = chances(advice.ranked), self.met is not None
+        data = self.guests.meet(seen.now, self.met) if more else self.planner
+        if data is not self.lineup.planner:
+            self.lineup.use(data)
         scene = Scene(self.planner, seen.now, routes, seen.rivals, chances=likely)
         of = hand.now, pick.comp.id if pick else ""
         money = spend(scene, self.lineup.more(seen.now, routes, likely), self._spent[1] if self._spent and self._spent[0] == of else None)
         if money and seen.now.t - seen.now.since >= PAID:
             self._spent = of, money
         stand = self.lineup.look(seen.now, routes, bool(money and money.up), likely)                     # 该升级的，照升完以后的位置摆
-        nine = self.smeech.look(seen.now, routes, stand)
+        nine = (self.guests.nine if more else self.smeech.look)(seen.now, routes, stand)
         if stand and nine and nine.ready:                                                                # 正等着解锁史密奇：先别换人
             stand = replace(stand, units=seen.now.board, swap=None, no="", heirs=(), better=())
-        scene = replace(scene, stand=stand, nine=nine)
-        return View(seen.now, routes, self._why, self._since, tips(scene), weighing(scene), seen.late, money, scene.stand, self.picks.look(scene), seen.rivals)
+        if more:
+            stand = self.guests.hold(seen.now, stand, nine)
+        scene = replace(scene, stand=stand, nine=nine if not more or nine and nine.ready else None)      # 怎么解锁，打开了选项的在另外那几句里说
+        guests = self.guests.rows(scene, nine, self.lineup) if more else ()
+        return View(seen.now, routes, self._why, self._since, tips(scene), weighing(scene), seen.late, money, stand, guests, self.picks.look(scene), seen.rivals)
 
     # ---- 首选 ----
 

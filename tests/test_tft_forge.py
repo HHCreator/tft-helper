@@ -149,16 +149,18 @@ def test_what_to_craft_is_said_with_the_cost(forged):
 
 
 def test_a_missing_effect_is_brought_up(forged):
-    """三阶段起还没有破甲、重伤：合得出的先合，差一个散件的说差什么，差两个的四阶段再说；有了就不提。"""
+    """三阶段起还没有破甲的、四阶段起还没有重伤的：合得出的先合，差一个散件的说差什么，差两个的四阶段再说；有了就不提。"""
     s = lambda stage, parts="", **more: scene(forged, stage, on="Draven Braum", parts=parts, routes=[DRAVEN], **more)  # noqa: E731
     (text,) = said(T.crafting, s("3-2", "RecurveBow SparringGloves"))
     assert text.startswith("能合 最后的轻语（还没有破甲")
-    assert said(T.lacking, s("3-2", "RecurveBow")) == ["还没有破甲：再来 拳套 就能合 最后的轻语；还没有重伤：再来 反曲之弓 就能合 红霸符"]
+    assert said(T.lacking, s("3-2", "RecurveBow")) == ["还没有破甲：再来 拳套 就能合 最后的轻语"]
+    assert said(T.lacking, s("4-1", "RecurveBow")) == ["还没有破甲：再来 拳套 就能合 最后的轻语；还没有重伤：再来 反曲之弓 就能合 红霸符"]
     assert said(T.lacking, s("3-2")) == [] and said(T.lacking, s("2-6", "RecurveBow")) == []
     assert said(T.lacking, s("4-1")) == ["还没有破甲：差 反曲之弓、拳套 就能合 最后的轻语；还没有重伤：差 锁子甲、巨人腰带 就能合 日炎斗篷"]
     assert said(T.lacking, s("4-1", "RecurveBow", built=[SUNFIRE])) == ["还没有破甲：再来 拳套 就能合 最后的轻语"]
     assert said(T.lacking, s("4-1", built=[SUNFIRE, SHROUD])) == []
-    (one,) = T.lacking(s("3-2", "RecurveBow", built=[WHISPER]))
+    assert said(T.lacking, s("3-7", "RecurveBow", built=[WHISPER])) == []
+    (one,) = T.lacking(s("4-1", "RecurveBow", built=[WHISPER]))
     assert (one.kind, one.items) == ("缺", (REDBUFF,))
 
 

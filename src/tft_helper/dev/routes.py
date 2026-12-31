@@ -76,6 +76,7 @@ ENOUGH = 0.3             # 一件成装平均每局出这么多件的阵容，�
 THIN = 150               # 神器让一个阵容好几名：只有这么多局的只信一半
 RESCUE = 0.4             # 手里的神器让它好这么多名以上，平时没什么人玩的阵容也列
 MOST_PARTS = 8           # 一个阵容里同一种散件最多数到几个
+CAPPED = 8               # 从这一级起，记着最后停在这一级的人摆的是哪几个
 SLOW_UNLOCK = re.compile("秒|次|伤害")      # 解锁条件里有这些的要打几回合才攒得够；别的（上几个谁、带几件装备）当回合就能凑
 
 
@@ -137,6 +138,15 @@ class Worn:
 
 
 @dataclass(frozen=True)
+class Capped:
+    """打到某一级时，最后场上是哪几个人的一套。"""
+
+    units: tuple[str, ...]
+    count: int                                           # 几局
+    place: float                                         # 平均第几
+
+
+@dataclass(frozen=True)
 class CompStats:
     """一个阵容的详情（comp_details 接口）里选路要用的数。"""
 
@@ -150,6 +160,7 @@ class CompStats:
     levels: dict[int, Round] = field(default_factory=dict)                # 几级 → 平时哪回合升到
     gear: dict[str, Worn] = field(default_factory=dict)                   # 神器、光明装备、纹章 → 带着它怎么样
     made: Counter[str] = field(default_factory=Counter)                   # 成装 → 平均每局几件，通用装备也算，光明的算普通的
+    capped: dict[int, tuple[Capped, ...]] = field(default_factory=dict)   # 几级（CAPPED 起）→ 最后停在这一级的人摆的，常见的在前
 
     @property
     def boards(self) -> int:
@@ -204,7 +215,19 @@ def parse_stats(raw: Mapping[str, Any], snap: Snapshot, generic: Mapping[str, st
         levels=levels,
         gear=_gear(res.get("itemNames") or [], snap),
         made=made,
+        capped={int(level): _capped(rows) for level, rows in (res.get("options") or {}).items() if int(level) >= CAPPED and rows},
     )
+
+
+def _capped(rows: Sequence[Mapping[str, Any]]) -> tuple[Capped, ...]:
+    """同样几个人、纹章不一样的合成一套。"""
+    same: dict[tuple[str, ...], list[tuple[int, float]]] = {}
+    for row in rows:
+        units, count = tuple(sorted(filter(None, str(row.get("units_list") or "").split("&")))), int(row.get("count") or 0)
+        if units and count:
+            same.setdefault(units, []).append((count, float(row.get("avg") or 0)))
+    found = [(units, sum(n for n, _ in seen), seen) for units, seen in same.items()]
+    return tuple(Capped(units, n, sum(a * b for a, b in seen) / n) for units, n, seen in sorted(found, key=lambda x: (-x[1], x[0])))
 
 
 def _gear(rows: Sequence[Mapping[str, Any]], snap: Snapshot) -> dict[str, Worn]:

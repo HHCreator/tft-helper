@@ -4,13 +4,14 @@
 不联网、不碰界面。规矩和为什么这样定，写在模型计划书里（只有自己看得到）；这里只有规矩本身：
 
 - 商店里来了前三条用得上的四费五费、首选的关键牌，马上说；四阶段起多半定下来了，只说首选用得上的；
-- 场上的人（换下去的不算）商店里正好凑得齐升一星的，也说：临时主 C、主坦升星最快见效；买了上场，手里这一套马上能强不少的，也说；
+- 场上的人（换下去的不算）商店里正好凑得齐升一星的，也说：临时主 C、主坦升星最快见效；买了上场，手里这一套马上能强不少的，也说。
+  几条路都用不上的新人，只说一批里最强的那一张，买了少拿利息的不说；三阶段的钱要留着升级，强得多才说（FRESH）；
 - 选秀前一回合（几-3）和选秀时，列最想要的散件和英雄，各给哪条路；
 - 首选的主要英雄还没解锁的，写条件、凑到多少、谁凑得上，赶在打野怪的几-7；别的路要的，手里的人已经够凑齐条件时才说。
   解锁了，只为凑条件上的可以换下来；
 - 装备栏里合得出、值得合的装备才说（forge.py）：走哪条路都用得上的在前，路还没定时，合了哪条路就用不上的写出来，挑哪件自己定；
   二阶段连着输的时候不说，连赢三回合以上时说能多拿几块；
-- 走这些路的人大多带一件破甲、重伤，到了三阶段还没有的，提醒补一件；已经有了的不再叫人合；
+- 走这些路的人大多带一件破甲、重伤，到了三阶段（重伤是四阶段）还没有的，提醒补一件；已经有了的不再叫人合；
 - 掉了散件、选完海克斯，只说合什么，不催换路；
 - 装备栏里的神器、光明装备、纹章，说给谁带（gear.py）；
 - 首选最后常带史密奇的，快到 9 级时说临时换谁解锁他（smeech.py）；
@@ -19,11 +20,12 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import TYPE_CHECKING, Iterable, Iterator, Sequence
+from typing import TYPE_CHECKING, Collection, Iterable, Iterator, Sequence
 
 from tft_helper import itemplan
 from tft_helper.advisor import unlock_text
@@ -31,7 +33,7 @@ from tft_helper.data.models import Comp
 from tft_helper.dev import gear
 from tft_helper.dev.follow import OPEN, REROLL, chances, fillers, held, side
 from tft_helper.dev.forge import Forge, Worth
-from tft_helper.dev.lineup import Stand
+from tft_helper.dev.lineup import Find, Stand
 from tft_helper.dev.rivals import Rivals
 from tft_helper.dev.routes import COPIES, LOCK, Hand, Planner, Round, Route, round_text
 from tft_helper.vod.game import position, star_guess
@@ -45,14 +47,16 @@ if TYPE_CHECKING:
 DEAR = 4                      # 四费五费：不多见，来了就说
 PAIR = 3                      # 四费五费凑到两星就够了
 SETTLED = (4, 1)              # 从这回合起，只有别的路用得上的牌不喊买了
+FRESH = {2: 1.0, 3: 2.5}      # 第几阶段：几条路都用不上的新人，来了强这么多分才说买。四阶段起不说
 CRAFTS = 3                    # 能合的装备最多列几件
 WORTHY = 0.35                 # 一件成装值这么多分才叫人合
 SURE = 0.8                    # 用得上的机会有这么大，就不用管路定没定
 HALF, HARDLY = 0.5, 0.25      # 一条路用得上几成以上算它要，几成以下算它用不上
-NAG = (3, 2)                  # 从这回合起，少了破甲、重伤的提醒
+NAG, NAGS = (3, 2), {itemplan.ANTI_HEAL: (4, 1)}         # 从这回合起，少了破甲的提醒；重伤不急，晚一点
 CAROUSEL, CREEPS = 4, 7       # 每阶段第几回合选秀、打野怪
 WISHES, HEROES = 3, 3         # 选秀的愿望单列几件散件、几个英雄
 STREAK = ((6, 3), (5, 2), (3, 1))        # 连着赢（输）这么多回合以上，每回合多给几块。S19 和以前一样
+FULL = 50                     # 利息最多按这么多钱算
 HOT = 3                       # 连赢这么多回合以上，值得为它早点合装备
 LOCKED = 2                    # 没解锁的最多说几个
 LEVEL_SOON = 1                # 解锁条件要几级起才算的，差这么多级以内才说
@@ -155,6 +159,11 @@ def streak_gold(streak: int) -> int:
     return next((gold for least, gold in STREAK if abs(streak) >= least), 0)
 
 
+def interest(gold: int) -> int:
+    """手里留着这么多钱，下回合多给几块。"""
+    return min(gold, FULL) // 10
+
+
 def closed(planner: Planner, unit: str, now: Round) -> bool:
     """解锁的时机已经过了：再也不会出现在商店里。"""
     found = BEFORE_CAROUSEL.search(planner.snap.units[unit].unlock)
@@ -168,7 +177,7 @@ def buying(s: Scene) -> Iterator[Tip]:
     """商店里来了用得上的四费五费、首选的关键牌，场上的人升一星还差的那几张，或者上场就能强不少的。"""
     keys = {k.key.unit: k.key for r in s.routes[:1] for k in r.keys}
     on, sale = s.stand.units if s.stand else s.now.board, Counter(u for u in s.now.shop if u)
-    better, soon = ({x.unit: x for x in s.stand.better}, "升完就能上" if s.stand.up else "现在就能上") if s.stand else ({}, "")
+    better, soon = _better(s, sale), "升完就能上" if s.stand and s.stand.up else "现在就能上"
     for unit in sorted(sale, key=lambda u: (s.routes[0] not in s.using(u), -better[u].gain if u in better else 0)):
         routes, have, key, cost = s.using(unit), s.have(unit), keys.get(unit), s.planner.snap.unit_cost(unit)
         useful = routes and have < max(PAIR if cost >= DEAR else 0, key.need if key else 0) and (s.at < SETTLED or s.routes[0] in routes)
@@ -185,6 +194,15 @@ def buying(s: Scene) -> Iterator[Tip]:
                 f"{soon}{'，' * bool(find.why)}{find.why}" if find and find.star == 1 else soon if find and unit not in on else "",
                 "" if s.now.gold is None or s.now.gold >= cost else f"还差 {cost - s.now.gold} 块"]
         yield Tip("买", f"{s.name(unit)}（{cost} 费）：{'，'.join(filter(None, said))}", units=(unit,))
+
+
+def _better(s: Scene, sale: Collection[str]) -> dict[str, Find]:
+    """买了手里这一套马上能强不少的。几条路都用不上的新人只留最强的一张：要强得够多，买了又不少拿利息。"""
+    found, gold = {x.unit: x for x in s.stand.better if x.unit in sale} if s.stand else {}, s.now.gold
+    fresh = [u for u, x in found.items() if x.star == 1 and not s.using(u)]
+    dips = lambda u: gold is not None and interest(max(0, gold - s.planner.snap.unit_cost(u))) < interest(gold)  # noqa: E731
+    fine = [u for u in fresh if found[u].gain >= FRESH.get(s.at[0], math.inf) and not dips(u)]
+    return {u: x for u, x in found.items() if u not in fresh or u in fine[:1]}
 
 
 def _role(s: Scene, unit: str) -> str:
@@ -322,7 +340,7 @@ def lacking(s: Scene) -> Iterator[Tip]:
     """走这些路的人大多带一件破甲（破魔抗）、重伤，还没有、装备栏里也合不出的：差什么散件。三种都只要一件。"""
     if not s.routes or s.at < NAG:
         return
-    found = [(effect, *s.forge.short(effect)) for effect in s.forge.missing]
+    found = [(effect, *s.forge.short(effect)) for effect in s.forge.missing if s.at >= NAGS.get(effect, NAG)]
     found = [x for x in found if x[2] and (len(x[2]) == 1 or s.at >= SETTLED)]            # 合得出的 crafting 会说；还差两个散件的，晚一点再说
     if found:
         yield Tip("缺", "；".join(f"还没有{effect}：{'再来' if len(lack) == 1 else '差'} {s.names(lack)} 就能合 {s.name(item)}" for effect, item, lack in found),

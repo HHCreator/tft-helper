@@ -493,19 +493,22 @@ def test_a_star_within_reach_is_called_out(planner):  # noqa: F811
 
 
 def test_a_card_that_makes_the_board_stronger_is_called_out(planner):  # noqa: F811
-    """几条路都用不上，可是买了上场马上能强不少的，也说好在哪；买得起才说。强得多的在前，首选用得上的更在前。"""
-    def shop(names: str, *better: Find, gold: int = 30, up: bool = False, **have) -> list[str]:
-        s = scene(planner, "3-2", on="Ziggs Nasus", copies=have, shop=names, gold=gold, routes=[THRESH])
+    """几条路都用不上，可是买了上场马上能强不少的，也说好在哪；买得起才说。首选用得上的在前。"""
+    def shop(names: str, *better: Find, at: str = "3-2", gold: int = 34, up: bool = False, **have) -> list[str]:
+        s = scene(planner, at, on="Ziggs Nasus", copies=have, shop=names, gold=gold, routes=[THRESH])
         return said(T.buying, replace(s, stand=Stand(unit("Ziggs"), unit("Nasus"), units("Ziggs Nasus"), up=up, better=better)))
 
     opens = Find(unit("Senna"), 1, 3.4, .1, "给吉格斯多开 迅击鼓手 3", units("Ziggs Nasus Senna"))
     fills = Find(unit("Olaf"), 1, 1.4, .1, "", units("Ziggs Nasus Olaf"))
     pair = Find(unit("Sett"), 2, 2.0, .1, "再来 1 张就 2 星", units("Ziggs Sett"))
-    assert shop("Olaf Senna", opens, fills) == ["赛娜（3 费）：现在就能上，给吉格斯多开 迅击鼓手 3", "奥拉夫（1 费）：现在就能上"]
     assert shop("Senna Jhin", opens) == ["烬（4 费）：首选用得上", "赛娜（3 费）：现在就能上，给吉格斯多开 迅击鼓手 3"]
     assert shop("Senna", opens, up=True) == ["赛娜（3 费）：升完就能上，给吉格斯多开 迅击鼓手 3"]
     assert shop("Senna", opens, gold=2) == shop("Senna") == shop("Olaf", opens) == []
     assert shop("Sett", pair, Sett=2) == ["瑟提（1 费）：买了就 2 星，现在就能上"]
+    # 几条路都用不上的新人：只说最强的一张，三阶段要强得多，买了少拿利息的不说
+    assert shop("Olaf Senna", opens, fills) == ["赛娜（3 费）：现在就能上，给吉格斯多开 迅击鼓手 3"] == shop("Senna", opens, gold=53)
+    assert shop("Olaf Senna", opens, fills, at="2-5", gold=32) == ["奥拉夫（1 费）：现在就能上"] and shop("Senna", opens, gold=32) == []
+    assert shop("Olaf", fills) == shop("Olaf", fills, at="4-1") == [] and shop("Olaf", fills, at="2-5") == ["奥拉夫（1 费）：现在就能上"]
 
 
 def test_the_wish_list_comes_right_before_and_during_the_carousel(planner):  # noqa: F811
@@ -706,12 +709,23 @@ def test_changing_its_mind_is_counted(planner):  # noqa: F811
     paper = asif._Paper(Coach(planner), {}, True)
 
     def says(up: bool, tank: str = "", *items: str) -> SimpleNamespace:
-        return SimpleNamespace(spend=SimpleNamespace(up=up, rolling=False), stand=Stand("", tank, ()), tips=(T.Tip("合装备", "", items=items), T.Tip("缺", "", items=("重伤",))))
+        return SimpleNamespace(spend=SimpleNamespace(up=up, rolling=False), stand=Stand("", tank, ()), tips=(T.Tip("合装备", "", items=items), T.Tip("缺", "", items=("重伤",))), guests=())
 
     for t, view in ((0, says(False)), (10, says(True)), (13, says(False)), (20, says(False, "甲")), (40, says(True, "乙", EDGE)), (60, says(False, "甲", EDGE))):
         paper._listen(t, view)
     assert paper.out.turns == {"升级": 4, "临时主 C 主坦": 3, "能合什么": 1}
     assert +paper.out.returns == {"升级": 3, "临时主 C 主坦": 1} and +paper.out.quick == {"升级": 1}
+
+
+def test_changing_its_mind_about_the_extras_is_counted(planner):  # noqa: F811
+    """打开了“另外推荐开史密奇、吃合奏”的，这几句也数。留意谁跟着商店变，不算改口。"""
+    paper, seen = asif._Paper(Coach(planner), {}, True), []
+    name = planner.name("DA_Smeech19")
+    for collab, team in (("再来 1 个就能开：留意 凯南", "Jhin Mel"), ("再来 1 个就能开：留意 永恩", "Mel Jhin"), ("开着 3 个，先别拆", "Jhin Olaf")):
+        guests = (T.Tip("合奏", collab), T.Tip(name, "到 9 级……", units(team)), T.Tip("后期", f"首选外挂 {name}。她要……"))
+        paper._listen(0.0, SimpleNamespace(spend=None, stand=None, tips=(), guests=guests))
+        seen.append(dict(paper.out.turns))
+    assert seen == [{}, {}, {"合奏": 1, name: 1}]
 
 
 def test_updates_wait_for_things_to_settle(zh):  # noqa: F811

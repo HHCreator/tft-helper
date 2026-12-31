@@ -28,6 +28,14 @@ AGAINST = 2                   # 羁绊栏的数字对不上一次，抵得过对
 
 
 @dataclass(frozen=True)
+class Met:
+    """购买框里看到的（shop.ShopView）：哪几个写着合奏，照它们还可能是哪几组。"""
+
+    seen: tuple[str, ...] = ()
+    groups: tuple[tuple[str, ...], ...] = ()
+
+
+@dataclass(frozen=True)
 class Band:
     """这一局的合奏棋子。本来就有合奏的（娑娜）不在里面。"""
 
@@ -50,15 +58,15 @@ def groups_of(snap: Snapshot, table: Mapping[str, str] = GROUPS) -> tuple[frozen
     return tuple(frozenset(line) for line in lines if all(line))
 
 
-def find_band(snap: Snapshot, groups: Sequence[Collection[str]], rounds: Iterable[Round], seen: Sequence[str] = (), left: Sequence[Collection[str]] = ()) -> Band:
-    """groups：每局从哪几组里抽。seen、left：购买框里见过的，和照它们还可能是哪几组（shop.ShopView 的 collab、groups）。"""
+def find_band(snap: Snapshot, groups: Sequence[Collection[str]], rounds: Iterable[Round], met: Met = Met()) -> Band:
+    """groups：每局从哪几组里抽。"""
     trait = collab_trait(snap)
     if trait is None:
         return Band()
-    if seen and not left:                                    # 见过的对不上任何一组：多半是改版以后表过时了，只认见过的
-        return Band(_cheap_first(snap, seen))
-    likely = _by_panel(snap, trait.id, left or groups, rounds) or ([frozenset(g) for g in left] if seen else [])
-    known = {*seen, *(frozenset.intersection(*likely) if likely else ())}
+    if met.seen and not met.groups:                          # 见过的对不上任何一组：多半是改版以后表过时了，只认见过的
+        return Band(_cheap_first(snap, met.seen))
+    likely = _by_panel(snap, trait.id, met.groups or groups, rounds) or ([frozenset(g) for g in met.groups] if met.seen else [])
+    known = {*met.seen, *(frozenset.intersection(*likely) if likely else ())}
     return Band(_cheap_first(snap, known), len(likely) == 1)
 
 
