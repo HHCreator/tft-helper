@@ -211,16 +211,19 @@ def test_our_dialogs_open_in_front_of_our_window():
     front = {}
 
     def look(name: str, box) -> None:
-        """box 是不是在小窗前面；点一下露在外面的小窗标题栏，再看一次。"""
+        """box 是不是在小窗前面；点两下露在外面的小窗标题栏，每点一下再看一次。"""
         def order() -> bool:
-            app.processEvents()
+            until = time.monotonic() + 0.4
+            while time.monotonic() < until:
+                app.processEvents()
+                time.sleep(0.01)
             found = screen._win32().top_windows()                # 从最前面的开始
             return found.index(int(box.winId())) < found.index(int(window.winId()))
 
-        opened, dpr = order(), window.devicePixelRatioF()
-        click((window.x() + 120) * dpr, (window.y() + 18) * dpr)
-        time.sleep(0.3)
-        front[name] = (opened, order())
+        front[name], dpr = [order()], window.devicePixelRatioF()
+        for _ in range(2):
+            click((window.x() + 120) * dpr, (window.y() + 18) * dpr)
+            front[name].append(order())
 
     def look_and_close(name: str) -> None:
         box = app.activeModalWidget()
@@ -235,7 +238,8 @@ def test_our_dialogs_open_in_front_of_our_window():
         dialog = UpdateDialog(update.Release("99.0.0", "v99.0.0", "https://github.com/x"), parent=window)
         dialog.show()
         look("更新窗口", dialog)
+        assert app.activeWindow() is window                       # 不是模态的：更新时小窗照样能用
         dialog.close()
     finally:
         window.close()
-    assert front == {name: (True, True) for name in ("说一句", "问一句", "更新窗口")}
+    assert front == {name: [True] * 3 for name in ("说一句", "问一句", "更新窗口")}

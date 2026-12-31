@@ -145,6 +145,28 @@ def test_what_changed_and_later(setup):
     assert setup.updater.dialog.isVisible()
 
 
+def test_the_dialog_comes_back_in_front_when_our_window_is_clicked(setup, monkeypatch):
+    """前后顺序真不真，在 Windows 上由 test_tft_covered.py 查。"""
+    raised = []
+    monkeypatch.setattr(updater_mod.UpdateDialog, "raise_", lambda self: raised.append(True))
+    start_and_wait(setup)
+    setup.window.notes_button.click()
+    dialog = setup.updater.dialog
+    raised.clear()
+    focused = QtWidgets.QApplication.instance().focusWindowChanged
+    focused.emit(dialog.windowHandle())
+    focused.emit(None)                                # 切到别的程序去了
+    QtWidgets.QApplication.processEvents()
+    assert raised == []
+    focused.emit(setup.window.windowHandle())
+    setup.until(lambda: raised)
+    dialog.close_button.click()
+    raised.clear()
+    focused.emit(setup.window.windowHandle())         # 更新窗口关了就不管了
+    QtWidgets.QApplication.processEvents()
+    assert raised == [] and setup.updater.dialog is None
+
+
 def ask(setup) -> str:
     """⋯ → 检查更新…，返回对话框里说了什么。"""
     setup.window.update_action.trigger()

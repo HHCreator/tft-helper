@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QGuiApplication, QWindow
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QTextBrowser, QVBoxLayout, QWidget
 
 from tft_helper import __version__, update
@@ -48,6 +48,7 @@ class UpdateDialog(QDialog):
         self._speed_from: tuple[float, int] | None = None
         self.setWindowTitle("云顶之弈助手 - 更新")
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)     # 小窗是置顶的，不加这个会被它盖住
+        QGuiApplication.instance().focusWindowChanged.connect(self._stay_in_front)
 
         layout = QVBoxLayout(self)
         when = f"（{release.published} 发布）" if release.published else ""
@@ -82,6 +83,12 @@ class UpdateDialog(QDialog):
             buttons.addWidget(button)
         layout.addLayout(buttons)
         self.resize(460, 380)
+
+    def _stay_in_front(self, focused: QWindow | None) -> None:
+        """更新时小窗照样能点，点一下它就跑到最前面、盖住进度和“取消”：跟着回到它前面。"""
+        parent = self.parentWidget()
+        if parent is not None and self.isVisible() and focused is not None and focused == parent.windowHandle():
+            QTimer.singleShot(0, self, self.raise_)
 
     def reject(self) -> None:
         """“以后再说”、Esc、右上角的 ×。正在更新时就是取消，等后台停下来再让关。"""
