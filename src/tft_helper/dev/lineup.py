@@ -14,7 +14,7 @@
 分两段算：过渡的时候（EARLY），两星打工的很能打；四阶段起（LATE）照最后的阵容摆，羁绊凑不凑得齐、最后要的人上没上，比多一颗星要紧。
 
 所以 1 星的一费换成三费，羁绊不少就该换；2 星的一费换成 1 星的三费不划算，除非还能多开羁绊。
-说过换谁，好得差不多就还是他（STICK），不为多零点几分改口。要换好几个的，先说马上好得最多的一两个，一下子全换照做不过来。
+说过换谁，好得差不多就还是他（STICK），不为多零点几分改口；要换下的人升了星，才重新比。要换好几个的，先说马上好得最多的一两个，一下子全换照做不过来。
 只摆手里有的：商店里的牌也算进来的话，搜一次牌就换一套说法，没法照着做。商店里来了能变强的，tips.py 单独说买。
 
 还算两样：再来哪一张，这一套能强多少（多开一档羁绊、升一颗星）；其中强得多、这一级又见得到的，写成“最该找”。备战席上的，
@@ -275,7 +275,7 @@ class Lineup:
         self._ways: dict[tuple[str, int], Opening | None] = {}
         self._leads: Leads = "", ""
         self._stars: dict[str, tuple[int, float]] = {}                                   # 场上的人 → (几星, 最近一次这么估是第几秒)
-        self._told: tuple[frozenset[str], Heirs] = frozenset(), ()                       # 刚才说的摆法：(场上是谁, 装备交给谁)
+        self._told: tuple[frozenset[str], Heirs, dict[str, int]] = frozenset(), (), {}   # 刚才说的摆法：(场上是谁, 装备交给谁, 换下的几星)
         self._turn: tuple[int, int] = (0, 0)                                              # 哪回合
         self._sought: frozenset[str] = frozenset()                                       # 这回合说过最该找谁、备战席上留谁
         self._kept: frozenset[str] = frozenset()
@@ -432,7 +432,7 @@ class Lineup:
             best = again
         elif best.gain < LEAST and not room:
             best = _Plan(0.0, case.board, case.leads)
-        self._told = frozenset(best.units), best.heirs
+        self._told = frozenset(best.units), best.heirs, {u: case.star[u] for u in case.board if u not in best.units}
         out, into = self._first(case, best)
         units = tuple(sorted(best.units, key=lambda u: (u not in case.board, case.board.index(u) if u in case.board else 0)))
         swap = self._swap(case, out, into, self._gain(case, best.leads, out, into), best.leads) if out or into else None
@@ -488,7 +488,7 @@ class Lineup:
                 gain, team = float(column[k]) - now + (self._rise(u, star, case, plan.leads) if u in fits else 0.0), (*sheet.names(rest[k]), u)
             else:
                 continue
-            if gain >= WORTH:
+            if gain >= (EFFORT if u in case.board and u not in plan.units else WORTH):          # 正要换下的人，升了星就不用换：多出一点就说
                 out.append(Find(u, star, round(gain, 2), chance, self._why_find(replace(after, board=plan.units), u, star, team, plan.leads), team))
         return tuple(sorted(out, key=lambda x: (-x.gain, x.unit)))
 
@@ -529,11 +529,11 @@ class Lineup:
         return tuple(given.get(u, u) for u in case.leads), [old for old, _ in heirs], [new for _, new in heirs]
 
     def _again(self, case: _Case) -> _Plan | None:
-        """刚才说的那一套，现在好多少；多出来的位置补上最好的。已经摆好了、摆不成了是 None。"""
-        told, heirs = self._told
+        """刚才说的那一套，现在好多少；多出来的位置补上最好的。已经摆好了、摆不成了、要换下的人刚升了星的是 None：升了星要重新比。"""
+        told, heirs, left = self._told
         _, off, new = self._passed(case, heirs)
         can = set(heirs) <= set(case.heirs) and told <= {*case.board, *case.spare} and case.fixed - set(off) <= told and set(new) <= told and not told & set(off)
-        if not can or told == set(case.board) or not len(case.board) <= len(told) <= len(case.board) + case.free:
+        if not can or any(case.star.get(u, 1) > star for u, star in left.items()) or told == set(case.board) or not len(case.board) <= len(told) <= len(case.board) + case.free:
             return None
         plan = self._fill(case, heirs, sorted(told))
         return plan if plan.gain > -math.inf else None

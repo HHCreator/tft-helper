@@ -42,8 +42,8 @@ def ask(planner):  # noqa: F811
 def test_one_level_before_and_at_the_level(ask):
     """8 级先说要留谁，9 级说换谁、什么时候换，换下来的留着。"""
     early, now = ask("5-1", 8), ask("5-1", 9)
-    assert early.text == "首选最后常上 史密奇：9 级时场上开 9 个羁绊才解锁。到时候换下 梅尔，换上 凯南（1 费）、约里克（4 费，也可以是 布隆、古拉加斯），先把人留着"
-    assert now.text == ("换下 梅尔，换上 凯南（1 费）、约里克（4 费，也可以是 布隆、蔚），场上就开 9 个羁绊，能解锁 史密奇。"       # 商店里谁多见，照等级来
+    assert early.text == "首选最后常上 史密奇：9 级时场上开 9 个羁绊才解锁。到时候临时换下 梅尔，换上 凯南（1 费）、约里克（4 费，也可以是 布隆、古拉加斯），先把人留着"
+    assert now.text == ("临时换下 梅尔，换上 凯南（1 费）、约里克（4 费，也可以是 布隆、蔚），场上就开 9 个羁绊，能解锁 史密奇。"       # 商店里谁多见，照等级来
                         "最好赶在打野怪的 5-7；换下来的先留着，再留 7 块买他")
     assert early.units == now.units == units("Kennen Yorick") and not (early.ready or now.ready)
     assert "这回合打野怪，正好换" in ask("5-7", 9).text
@@ -70,18 +70,18 @@ def test_an_emblem_counts_as_one_more(ask):
     trait, item = "DA_Bodyguard19", "DA_Bodyguard19_Emblem"
     worn, loose, no_use = ask("5-1", 9, worn=(trait,)), ask("5-1", 9, bench=(item,)), ask("5-1", 9, bench=("DA_KDA19_Emblem",))
     assert worn.units == loose.units == units("Annie") and no_use.units == ask("5-1", 9).units == units("Kennen Yorick")
-    assert worn.text.startswith("换上 安妮（2 费），场上就开 9 个") and loose.text.startswith("换上 安妮（2 费），戴上 护卫纹章，场上就开 9 个")
+    assert worn.text.startswith("临时换上 安妮（2 费），场上就开 9 个") and loose.text.startswith("临时换上 安妮（2 费），戴上 护卫纹章，场上就开 9 个")
     assert "纹章" not in no_use.text
 
 
 def test_told_early_when_asked_for(ask):
-    """打开了“另外推荐”的，三阶段起就说到 9 级上哪几个、还差谁、备战席上谁先别卖，首选带不带他都说。"""
+    """打开了“另外推荐”的，三阶段起就说到 9 级临时上哪几个、还差谁、备战席上谁先别卖，首选带不带他都说。"""
     on = "Thresh Jhin Galio KSante Lucian Ekko"
     early = ask("3-5", 6, on, eager=True, copies={"Senna": 1}, shop="Kennen")
-    assert early.text == "到 9 级上这 9 个，就开 9 个羁绊，能解锁他：还差 布隆（3 费，也可以是 古拉加斯、拉克丝）、凯南（商店里有）。赛娜 先别卖"
+    assert early.text == "到 9 级先临时上这 9 个，开 9 个羁绊解锁他，再换回来：还差 布隆（3 费，也可以是 古拉加斯、拉克丝）、凯南（商店里有）。赛娜 先别卖"
     assert early.units == units("Braum Kennen") and set(early.team) == set(units(f"{on} Senna Braum Kennen")) and not early.ready
     assert ask("2-7", 6, on, eager=True) is None and ask("3-5", 6, on) is None and ask("3-5", 6, on, eager=True, health=8) is None
-    assert ask("3-7", 7, on, eager=True, routes=[DRAVEN], copies={"Senna": 1}).text.startswith("到 9 级上这 9 个")        # 首选最后不带他
+    assert ask("3-7", 7, on, eager=True, routes=[DRAVEN], copies={"Senna": 1}).text.startswith("到 9 级先临时上这 9 个")        # 首选最后不带他
     assert ask("4-2", 7, on, eager=True, sealed=()).text == ask("4-2", 7, on, eager=True).text             # 从半路看起的：不到 9 级，一定还没解锁
     assert ask("5-1", 9, eager=True).text == ask("5-1", 9).text and ask("5-2", 8, WIDE, eager=True).text.startswith("场上已经开着 9 个羁绊，升到 9 级")
 
@@ -94,6 +94,13 @@ def test_not_while_it_is_out_of_reach(ask):
     other = lambda stage, level, board=on: lacks(stage, level, board, routes=[DRAVEN])  # noqa: E731
     assert other("3-5", 6) == other("5-1", 9) == 3 and other("3-7", 7) is None                            # 6 级后面还会多出三个位置
     assert other("3-7", 7, f"{on} Senna") == other("4-1", 8, f"{on} Senna") == 2 and other("4-1", 7, f"{on} Senna") is None
+
+
+def test_dear_ones_are_not_counted_on_early(ask):
+    """5 费的 8 级以前几乎见不到：靠他才凑得齐的先不说，也不写“也可以是”他；手里已经有的照样算。"""
+    look = lambda level, *more: ask("3-5", level, "Senna Briar Yone Jhin Lux Galio Ziggs", eager=True, copies=dict.fromkeys(("KSante", "Nasus", *more), 1))  # noqa: E731
+    assert look(7) is None and unit("Zeri") in look(8).units and "泽丽（5 费）" in look(8).text
+    assert unit("Zeri") in look(7, "Zeri").team and len(look(7, "Zeri").units) == 2
 
 
 def test_nobody_about_to_be_sold_is_counted_on(planner):  # noqa: F811
@@ -118,7 +125,7 @@ def test_an_emblem_worth_crafting(ask):
     """散件合得出、能省一个人的纹章，说合哪个；省不了人的不说。"""
     parts = ("DA_Component_FryingPan", "DA_Component_ChainVest")
     text = ask("5-1", 9, eager=True, bench=parts).text
-    assert text.startswith("换上 安妮（2 费），合 护卫纹章，场上就开 9 个羁绊") and "纹章" not in ask("5-1", 9, bench=parts).text
+    assert text.startswith("临时换上 安妮（2 费），合 护卫纹章，场上就开 9 个羁绊") and "纹章" not in ask("5-1", 9, bench=parts).text
     assert "纹章" not in ask("5-1", 9, eager=True, bench=("DA_Component_NeedlesslyLargeRod", "DA_Component_Spatula")).text
 
 

@@ -484,7 +484,7 @@ def test_dear_cards_in_the_shop_are_called_out(planner):  # noqa: F811
     s = scene(planner, "3-5", on="Nasus KSante", shop="Olaf Thresh Jhin", gold=3, routes=[THRESH, DRAVEN])
     assert said(T.buying, s) == ["锤石（4 费）：首选用得上，还差 1 块", "烬（4 费）：首选用得上，还差 1 块"]
     assert said(T.buying, scene(planner, "3-5", on="Nasus", copies={"Thresh": 3, "Jhin": 2}, shop="Thresh Jhin", gold=30, routes=[THRESH])) == [
-        "烬（4 费）：首选用得上，手里 2 张"]                                                                # 锤石两星了
+        "烬（4 费）：首选用得上，手里 2 张，买了就 2 星"]                                                      # 锤石两星了；烬在备战席上，也写买了就 2 星
     assert said(T.buying, scene(planner, "3-5", on="Nasus", shop="Jhin", gold=30, routes=[DRAVEN, THRESH])) == ["烬（4 费）：锤石那条用得上"]
 
 
@@ -522,6 +522,18 @@ def test_a_card_that_makes_the_board_stronger_is_called_out(planner):  # noqa: F
     assert shop("Olaf Senna", opens, fills) == ["赛娜（3 费）：现在就能上，给吉格斯多开 迅击鼓手 3"] == shop("Senna", opens, gold=53)
     assert shop("Olaf Senna", opens, fills, at="2-5", gold=32) == ["奥拉夫（1 费）：现在就能上"] and shop("Senna", opens, gold=32) == []
     assert shop("Olaf", fills) == shop("Olaf", fills, at="4-1") == [] and shop("Olaf", fills, at="2-5") == ["奥拉夫（1 费）：现在就能上"]
+
+
+def test_buying_somebody_who_is_being_taken_off(planner):  # noqa: F811
+    """一边叫买、一边叫换下同一个人：写清楚先放备战席，还是升了星就不用换。正要卖掉、把装备交出去的不叫人买。"""
+    def shop(*better: Find, at: str = "3-2", heirs=(), **have) -> list[str]:
+        s = scene(planner, at, on="Jhin Nasus", copies=have, shop="Jhin", gold=34, routes=[DRAVEN, THRESH] if heirs else [THRESH])
+        return said(T.buying, replace(s, stand=Stand("", "", units("Nasus Olaf"), better=better, heirs=heirs)))
+
+    assert shop() == ["烬（4 费）：首选用得上，手里 1 张，先放备战席"]
+    assert shop(Jhin=2) == ["烬（4 费）：首选用得上，手里 2 张，买了就 2 星，先放备战席"]
+    assert shop(Find(unit("Jhin"), 2, .2, .1, "再来 1 张就 2 星", units("Nasus Jhin")), Jhin=2) == ["烬（4 费）：首选用得上，手里 2 张，买了就 2 星，就不用换下他"]
+    assert shop(heirs=((unit("Jhin"), unit("Olaf")),)) == []
 
 
 def test_nobody_another_tip_asks_for_is_called_useless(planner, details):  # noqa: F811

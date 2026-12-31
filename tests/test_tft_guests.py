@@ -281,6 +281,8 @@ def test_what_sona_needs(planner, says):
         assert row.text == ("首选外挂 娑娜：10 级替下 芮尔，平均 2.0 名，不带的 2.5 名。她要 10 级，【合奏】弈子在玩家对战期间【灵光一闪】20次："
                             "已经开着合奏打过 5 个玩家")
         assert says("4-2", "Nasus", sealed=[SONA])["后期"].text.endswith("：得先开合奏") and "她要" not in says("4-2", "Nasus", level=10)["后期"].text
+        planner.stats[THRESH] = replace(stats, capped={10: (Capped((*ten, SONA), 200, 2.0),)}, rates={**stats.rates, SMEECH: 0.0, SONA: 0.3})
+        assert says("4-2", "Nasus", level=10)["后期"].text == "首选外挂 娑娜：10 级这样摆，最后 30% 的人带着她"
     finally:
         planner.stats[THRESH] = stats
 
@@ -303,7 +305,7 @@ def test_collab_counts_as_one_trait(planner):
     more, on = joined(planner, units(BAND)), "Kennen Draven Yone Braum Ekko Nasus Qiyana Samira"             # 算上合奏正好 9 个
     look = lambda level, on, data: G.Smeech(data).look((s := scene(planner, "4-2", on=on, routes=[THRESH], sealed=[SMEECH], level=level)).now, s.routes, None, eager=True)  # noqa: E731
     assert look(9, on, more).text.startswith("场上开着 9 个羁绊（算上合奏），够解锁 史密奇 了") and not look(9, on, planner).ready
-    assert "就开 9 个羁绊（算上合奏），能解锁他" in look(7, on.removesuffix(" Samira"), more).text
+    assert "开 9 个羁绊（算上合奏）解锁他" in look(7, on.removesuffix(" Samira"), more).text
 
 
 def test_collab_does_not_count_when_he_did_not_come(planner):

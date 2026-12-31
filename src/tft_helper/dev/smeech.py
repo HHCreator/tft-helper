@@ -40,6 +40,7 @@ SOON = 1                      # 差几级就开始说
 EAGER = (3, 1)                # 打开了选项的，从这回合起说
 MOST, LESS = 3, 2             # 还差的人最多几个才说：首选常带他的、已经 9 级的、升上去还会多出 MOST 个位置的，算 MOST；别的算 LESS
 SHOPS = 5                     # 每一级大约看几批商店：算还没到手的见不见得到
+DEAR = 5                      # 这么贵的，还差 SOON 级以上时商店里几乎见不到：不指望
 OTHERS = 2                    # 还差的人换成谁也行，最多写几个
 # 手里的谁更该留在场上：正在场上的、升了星的、首选最后要的、刚才就这么说的；还没到手的，越难见到越不好
 ON, STAR, ENDS, TOLD, RARE = 0.4, 0.3, 0.3, 0.5, 2.0
@@ -111,7 +112,7 @@ class Smeech:
         """换谁：到了等级就换，差一级的先把人留着。"""
         him, level, at, team = self.snap.units[SMEECH], now.level or 0, now.hand.now, found.team
         into, out = tuple(u for u in team.units if u not in board), [u for u in board if u not in team.units]
-        text = (f"换下 {self._names(out)}，" if out else "") + "换上 " + "、".join(self._whence(now, team, u) for u in into) + self._wear(now, found)
+        text = "临时" + (f"换下 {self._names(out)}，" if out else "") + "换上 " + "、".join(self._whence(now, team, u) for u in into) + self._wear(now, found)
         if level < him.unlock_level:
             return Nine(f"{why}{him.unlock_level} 级时场上开 {self._many(team.traits)}才解锁。到时候{text}，先把人留着", into, team=team.units)
         when = "这回合打野怪，正好换" if at[1] == CREEPS else f"最好赶在打野怪的 {round_text((at[0], CREEPS))}"
@@ -120,8 +121,8 @@ class Smeech:
     def _later(self, now: Now, found: _Found, why: str, need: int) -> Nine:
         """离 9 级还早：到时候上哪几个，还差谁，手里谁先别卖。"""
         team, bench = found.team, [u for u in found.team.units if u in found.mine and u not in now.board]
-        text = f"{why}到 {need} 级上这 {len(team.units)} 个，就开 {self._many(team.traits)}，能解锁他"
-        text += f"：还差 {'、'.join(self._whence(now, team, u) for u in team.buy)}" if team.buy else "，人都齐了"
+        text = f"{why}到 {need} 级先临时上这 {len(team.units)} 个，开 {self._many(team.traits)}解锁他，再换回来："
+        text += f"还差 {'、'.join(self._whence(now, team, u) for u in team.buy)}" if team.buy else "人都齐了"
         return Nine(text + self._wear(now, found) + (f"。{self._names(bench)} 先别卖" if bench else ""), team.buy, team=team.units)
 
     def _many(self, traits: Collection[str]) -> str:
@@ -201,11 +202,11 @@ class Smeech:
         return {i: trait for i in sorted(made) if i and (trait := given(self.snap, i))}
 
     def _worth(self, mine: Mapping[str, int], board: Collection[str], comp: Comp, level: int, told: _Found | None) -> dict[str, float]:
-        """手里的谁更该留在场上；没有的多容易见到：还没解锁的见不到，不写。"""
-        said = told.team.units if told else ()
+        """手里的谁更该留在场上；没有的多容易见到：还没解锁的、等级还低时的 5 费见不到，不写。"""
+        said, dear = told.team.units if told else (), level >= self.snap.units[SMEECH].unlock_level - SOON
         out = {u: ON * (u in board) + STAR * (star - 1) + ENDS * (u in comp.units) + TOLD * (u in said) for u, star in mine.items()}
         for u in self.snap.champions():
-            if u.id not in mine and u.id != SMEECH and u.cost in POOL and not u.unlockable:
+            if u.id not in mine and u.id != SMEECH and u.cost in POOL and not u.unlockable and (dear or u.cost < DEAR):
                 out[u.id] = RARE * (self._seen(u.id, u.cost, level) - 1) + ENDS * (u.id in comp.units) + TOLD * (u.id in said)
         return out
 
