@@ -54,6 +54,7 @@ MOST_HIDDEN = 12              # 羁绊栏 9 行以外写着还有这么多个以
 FULL_PANELS = 4               # 满 9 行的羁绊栏看到过这么多种，读到过还有几个的不到 BOTTOM_READ，就是栏底一直被挡住
 BOTTOM_READ = 0.37            # 聊天有空档时也读得到几次：挡住的录像里 12% 到 32%，没挡住的都在 42% 以上
 CUT_OFF = 20.0                # 秒：羁绊栏最底下几行没认出来，看着就像没有这几行：前后这么久里看到过更全的，照全的算
+BESIDE = 1.0                  # 秒：两份羁绊栏挨着的那一头，场上人数一样才算没换过人。换人时两样差不多同时变，往里让开这么多再看
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵（为解锁临时换的人不算）
 MIN_FOREIGN = 4               # 伤害统计里至少认出这么多个英雄，才看是不是别人的
 MIN_PAGED = 5                 # 场上至少这么多人，羁绊才可能多到要翻页
@@ -730,10 +731,12 @@ def _shuffled(events: Sequence[ItemEvent], shuffles: Sequence[float], single: Co
 
 
 def _made_there(events: Sequence[ItemEvent], recipe: Mapping[str, tuple[str, str]]) -> list[ItemEvent]:
-    """在装备栏里合的：多了一件成装，前后 PUT_BACK 秒里它的两个散件都没了。它们常常不是同一眼看清楚的。"""
+    """在装备栏里合的：多了一件成装，前后 PUT_BACK 秒里它的两个散件都没了。它们常常不是同一眼看清楚的。
+    一眼里多出两件以上成装的，是卖了英雄，他身上的回来了，不是现合的。"""
     out: list[ItemEvent | None] = list(events)
+    many = Counter(e.t for e in events if e.kind == "gain" and e.item in recipe)
     for k, e in enumerate(events):
-        if e.kind != "gain" or e.item not in recipe:
+        if e.kind != "gain" or e.item not in recipe or many[e.t] > 1:
             continue
         near = sorted((j for j, x in enumerate(out) if x is not None and x.kind == "use" and abs(x.t - e.t) <= PUT_BACK), key=lambda j: abs(out[j].t - e.t))
         used: list[int] = []
@@ -913,12 +916,16 @@ def _full_height(found: Sequence[Span], crew: Sequence[Span]) -> list[Span]:
     """最底下几行没亮，字又小又暗，有时候整行没认出来，看着就像没有。前后 CUT_OFF 秒里看到过更全的，上面几行又对得上，照全的算。
 
     场上人数（crew）变过的不算：换下去一个只带着那几行的人，本来就会少这几行。"""
+    def beside(a: Span, b: Span) -> bool:
+        """a 在前，b 在后：a 快没了的时候和 b 刚出来的时候，场上人数一样。"""
+        return at(crew, max(a.t1 - BESIDE, (a.t0 + a.t1) / 2)) == at(crew, min(b.t0 + BESIDE, (b.t0 + b.t1) / 2))
+
     out: list[Span] = []
     for k, span in enumerate(found):
         value = span.value
         if not value["missing"] and not _unlit(value):
             near = [s for s in found[max(0, k - 8):k + 9] if s is not span and s.t0 < span.t1 + CUT_OFF and s.t1 > span.t0 - CUT_OFF
-                    and _begins(s.value, value) and at(crew, s.t0) == at(crew, span.t0)]
+                    and _begins(s.value, value) and (beside(s, span) if s.t0 < span.t0 else beside(span, s))]
             value = max((s.value for s in near), key=lambda v: len(v["rows"]) + v["missing"], default=value)
         out.append(Span(span.t0, span.t1, value))
     return steady(out)

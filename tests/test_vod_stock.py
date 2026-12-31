@@ -15,12 +15,12 @@ STAGES = ("2-5", "2-6", "2-7", "3-1", "3-2", "3-3", "3-4", "3-5")       # 每回
 
 @pytest.fixture()
 def held(zh):
-    """给一串 (时间, 装备栏)，返回 {回合: (成装, 散件, 这回合新得到的)}，名字都去掉 DA_ 前缀。"""
+    """给一串 (时间, 装备栏)，返回 {回合: (成装, 散件, 这回合新得到的)}，名字都去掉 DA_ 前缀。sold：什么时候卖过英雄。"""
 
-    def run(*bars: tuple[float, str], final: str = "") -> dict[str, tuple[str, str, str]]:
+    def run(*bars: tuple[float, str], final: str = "", sold: tuple[float, ...] = ()) -> dict[str, tuple[str, str, str]]:
         events = item_events([Reading(t, "items", _ids(names)) for t, names in bars], zh, 40.0 * len(STAGES))
-        rounds = [Round(s, 40.0 * k, 40.0 * k + 40, items=[e for e in events if 40 * k <= e.t < 40 * k + 40])
-                  for k, s in enumerate(STAGES)]
+        rounds = [Round(s, 40.0 * k, 40.0 * k + 40, items=[e for e in events if 40 * k <= e.t < 40 * k + 40],
+                        sales=[Sale(t, 1) for t in sold if 40 * k <= t < 40 * k + 40]) for k, s in enumerate(STAGES)]
         found = stocks(Game(rounds, final_items=tuple(_ids(final))), zh)
         return {r.stage: (_plain(s.built), _plain(s.parts), _plain(s.coming)) for r, s in zip(rounds, found)}
 
@@ -81,6 +81,23 @@ def test_parts_are_paired_in_the_order_they_left(held):
     assert held(*bars)["2-6"][0] == held(*bars[:3], (13, "BFSword ?"), (14, "?"), (15, ""))["2-6"][0] != "AdaptiveHelm InfinityEdge"
 
 
+def test_parts_that_leave_at_one_glance_go_together_first(zh):
+    """弓和斗篷同一眼没的（有格子刚被挡住，不敢说一定是一起的）：先互相配，不拿斗篷去配前两秒带上去的大剑。"""
+    sword, cloak, bow = _ids("BFSword NegatronCloak RecurveBow")
+    events = [ItemEvent(1, "gain", i) for i in (sword, cloak, bow)] + [ItemEvent(10, "use", sword), *(ItemEvent(12, "use", i, dim=True) for i in (cloak, bow))]
+    after = stocks(Game([Round("2-1", 0, 40, items=events), Round("2-2", 40, 80)]), zh)[1]
+    assert (_plain(after.built), _plain(after.parts)) == ("KrakensFury", "BFSword")
+
+
+def test_items_that_come_back_together_were_not_made_on_the_bench(held):
+    """卖了英雄，轻语、朔极一起回到装备栏，紧接着又合了鬼索、无尽：轻语不是拿这时的弓和拳套现合的。"""
+    old = (1, "RecurveBow SparringGloves"), (5, ""), (15, "SparringGloves GiantsBelt"), (20, "")
+    parts = "BFSword NeedlesslyLargeRod RecurveBow SparringGloves"
+    found = held(*old, (45, parts), (60, f"{parts} LastWhisper StrikersFlail"), (63, "BFSword SparringGloves LastWhisper StrikersFlail"), (65, "LastWhisper StrikersFlail"))
+    assert found["2-6"][0] == "LastWhisper StrikersFlail"
+    assert found["2-7"][:2] == ("GuinsoosRageblade InfinityEdge LastWhisper StrikersFlail", "")
+
+
 def test_an_item_already_on_the_bench_takes_its_own_parts(held):
     """链枷先在装备栏里露了面，散件过一秒才没：先扣掉它的两个散件，剩下的才是另一件。"""
     parts = "SparringGloves GiantsBelt RecurveBow BFSword"
@@ -97,10 +114,11 @@ def test_items_that_turn_into_others_are_not_gained_or_used(zh):
 
 
 def test_a_wrong_guess_is_taken_back(held):
-    """猜是合成了，后来看出来不是：散件自己回到装备栏；回来的是用着那件散件的别的成装；结算页上没有。"""
+    """猜是合成了，后来看出来不是：卖了英雄，散件自己回到装备栏；回来的是用着那件散件的别的成装；结算页上没有。"""
     bars = (1, "BFSword SparringGloves"), (10, "SparringGloves"), (12, "")
     assert held(*bars)["3-3"][:2] == ("InfinityEdge", "")
-    assert held(*bars, (170, "BFSword"))["3-3"][:2] == ("", "BFSword SparringGloves")                          # 3-2 卖了带大剑的，拳套还带着
+    assert held(*bars, (170, "BFSword"), sold=(169,))["3-3"][:2] == ("", "BFSword SparringGloves")             # 3-2 卖了带大剑的，拳套还带着
+    assert held(*bars, (170, "BFSword"), sold=(150,))["3-3"] == ("InfinityEdge", "BFSword", "")                 # 没卖谁：又得到一把大剑，无尽还在
     assert held(*bars, (45, "ChainVest"), (90, ""), (170, "EdgeOfNight"))["3-3"][:2] == ("EdgeOfNight", "SparringGloves")
     assert held(*bars, final="EdgeOfNight")["3-3"][:2] == ("", "BFSword SparringGloves")
     assert held(*bars, final="InfinityEdge")["3-3"][:2] == ("InfinityEdge", "")
@@ -139,6 +157,9 @@ def test_the_reforger_changes_one_item_into_another(held):
     unknown = held((1, "BFSword SparringGloves ChainVest"), (10, "SparringGloves ChainVest"), (20, "ChainVest"), *(
         (t, f"ChainVest {names}") for t, names in reforge))
     assert unknown["2-6"][:2] == ("", "BFSword ChainVest SparringGloves") and unknown["2-7"][:2] == ("GuinsoosRageblade", "ChainVest")
+    # 过了一分钟才来的（选秀拿的），不是它换来的
+    later = held((1, "BFSword SparringGloves"), (10, ""), *reforge[:2], (115, "GuinsoosRageblade"))
+    assert later["3-1"][0] == "GuinsoosRageblade InfinityEdge"
 
 
 def test_a_part_put_in_the_reforger_was_not_made_into_an_item(held):

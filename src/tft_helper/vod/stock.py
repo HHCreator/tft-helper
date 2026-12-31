@@ -8,7 +8,7 @@
 
 后两种是事后才知道的，算在后一个散件带上去的那一刻合成。还没有证据的，一个英雄身上最多一个散件，再带一个就合成了，
 所以 TOGETHER 秒里先后带上去的两个散件先猜是合成了；隔得更久的多半在两个英雄身上，还算散件。
-猜错了的，散件自己回到装备栏、成装的散件不够的时候看得出来，再拆开。
+猜错了的，成装的散件不够的时候、刚卖了英雄（或者用了拆卸器）散件自己回到装备栏的时候看得出来，再拆开。
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ from tft_helper.vod.game import STAGE_LAG, Game, ItemEvent, Round, Sale, stage_k
 REFORGER, REMOVER = "reforger", "remover"
 TOOL_TIME = 3.0               # 用了重铸器、拆卸器以后这么多秒内回到装备栏的，就是换来的、拆下来的
 TOGETHER = 6.0                # 这么多秒里先后带上去的两个散件，猜是带到同一个英雄身上合成了
+FREED = 2.0                   # 卖了英雄前后这么多秒里回到装备栏的，才是他身上的：单独多出来的散件多半是新得到的，猜好的合成不拆
+REMADE = 30.0                 # 重铸器用掉这么多秒以后才来的成装，不是它换来的（换来的是散件，后来才合成的除外）
 WHOLE = ("craftable", "emblem", "artifact", "radiant")
 KEPT = 2                      # 没看出他卖了，但是过了这么多回合没上场、没再买，以后也一直没有的，也当卖了
 
@@ -52,8 +54,8 @@ class _Piece:
 class Ledger:
     """照着装备栏的变化一件件记。pieces 里是出现过的每一件，各有从什么时候到什么时候。"""
 
-    def __init__(self, snap: Snapshot, together: float = TOGETHER) -> None:
-        self.together = together
+    def __init__(self, snap: Snapshot, together: float = TOGETHER, sold: Sequence[float] = ()) -> None:
+        self.together, self.sold = together, sold        # sold：什么时候卖过英雄（金币自己多了）
         self.recipe = {i.id: tuple(i.composition) for i in snap.items.values() if len(i.composition) == 2}
         self.made = {tuple(sorted(parts)): item for item, parts in self.recipe.items()}
         self.pick = {item: snap.item_stats[item].pick if item in snap.item_stats else 0.0 for item in self.recipe}
@@ -69,6 +71,7 @@ class Ledger:
 
     def change(self, t: float, events: Sequence[ItemEvent], stage: str) -> None:
         """同一时刻装备栏里的变化。"""
+        fresh = []                         # 这一眼里带上去的散件：先互相配，再和前面几秒里带上去的配
         for e in events:
             if e.kind == "craft":
                 for part in e.parts:
@@ -81,12 +84,15 @@ class Ledger:
                 piece = self._bench(e.item, t)
                 if e.item in self.whole or e.item in self.single:
                     piece.worn = t
-                    self._join(piece)
+                    fresh.append(piece)
                 else:                      # 重铸器、拆卸器、英雄合约：用掉就没了
                     piece.t1 = t
                     if _tool(e.item):
                         self._used[_tool(e.item)] = t
                         self._waiting |= _tool(e.item) == REFORGER
+        for piece in fresh:
+            if piece.t1 == math.inf:
+                self._join(piece)
         gained = [e.item for e in events if e.kind == "gain"]
         whole = [i for i in gained if i in self.whole]
         unknown = len(whole)
@@ -100,7 +106,7 @@ class Ledger:
         for item in gained:
             if item in self.whole:
                 continue
-            if item not in self.single or remade or not (sold or self._back(t, stage, len(gained))) or not self._take_off(item):
+            if item not in self.single or remade or not (sold or self._back(t, stage, len(gained))) or not self._take_off(item, sold or self._freed(t)):
                 self._new(item, t)
 
     def _bench(self, item: str, t: float) -> _Piece:
@@ -138,8 +144,13 @@ class Ledger:
         """猜出来的成装里，用着这种散件的，晚合的在后。"""
         return sorted((p for p in self.pieces if p.guess and p.worn is not None and p.t1 == math.inf and any(x.item == item for x in p.guess)), key=lambda p: p.worn)
 
-    def _take_off(self, item: str) -> bool:
-        if not self._worn(item) and self._guessed(item):          # 散件自己回来了：没合成，还是散件
+    def _freed(self, t: float) -> bool:
+        """刚卖了英雄，或者刚用了拆卸器：英雄身上的装备这时才会回到装备栏。"""
+        return t - self._used[REMOVER] <= TOOL_TIME or any(abs(t - s) <= FREED for s in self.sold)
+
+    def _take_off(self, item: str, freed: bool = False) -> bool:
+        """英雄身上的这一件回到装备栏了。身上没有的是 False。freed：真有英雄身上的装备回来，猜成合成了的散件也算数。"""
+        if freed and not self._worn(item) and self._guessed(item):          # 散件自己回来了：没合成，还是散件
             self._part(self._guessed(item)[-1])
         worn = self._worn(item)
         if worn:
@@ -179,11 +190,12 @@ class Ledger:
 
     def _new(self, item: str, t: float) -> None:
         when = self._used[REFORGER]
-        piece = _Piece(item, t)
-        if item in self.recipe and self._waiting:
+        piece, waited = _Piece(item, t), item in self.recipe and self._waiting
+        part = waited and self._remade_part(item, when)
+        if part or waited and t - when <= REMADE:
             # 用过重铸器、又不是英雄身上的散件合得出来的成装：多半就是重铸来的
             piece.t0, piece.new, self._waiting = when, False, False
-            if not self._remade_part(item, when):
+            if not part:
                 self._reforged.append((piece, when))
         elif item in self.single and t - when <= TOOL_TIME:
             piece.new = self._waiting = False
@@ -278,7 +290,7 @@ def _tool(ident: str) -> str:
 
 def stocks(game: Game, snap: Snapshot, kept: int = KEPT, together: float = TOGETHER) -> list[Stock]:
     """每回合开始时的家底。kept 见 hands()，together 见 TOGETHER。"""
-    ledger = Ledger(snap, together)
+    ledger = Ledger(snap, together, [sale.t for r in game.rounds for sale in r.sales if not sale.early])
     for r in game.rounds:
         for t, events in groupby(r.items, key=lambda e: e.t):
             events = list(events)

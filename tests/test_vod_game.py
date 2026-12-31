@@ -991,6 +991,10 @@ def test_bottom_rows_missed_for_a_while(zh, table):
     for found, size in (([Span(0, 10, whole), Span(10, 30, other)], crew), ([Span(0, 10, whole), Span(10, 30, short)], [Span(0, 10, [4, 4]), Span(10, 99, [3, 4])]),
                         ([Span(0, 10, whole), Span(10, 40, value("Lux")), Span(40, 60, short)], crew)):
         assert _full_height(found, size) == found
+    # 上一回合人数不一样没关系，看挨着的那一头：第 6 秒上到四个人，第 10 秒起栏底少了两行，还是这四个人
+    grown = [Span(0, 6, [3, 4]), Span(6, 100, [4, 4])]
+    assert _full_height([Span(0, 10, whole), Span(10, 30, short)], grown) == [Span(0, 30, whole)]
+    assert _full_height([Span(0, 10, short), Span(10, 30, whole)], [Span(0, 100, [4, 4])]) == [Span(0, 30, whole)]
 
 
 def test_a_panel_without_numbers_is_not_used(zh, table):
