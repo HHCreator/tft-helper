@@ -130,7 +130,8 @@ def test_the_tip_and_the_board_do_not_contradict(planner, zh, table):  # noqa: F
     worn = view.now.rounds[-1].board.emblems
     assert SMEECH in view.now.hand.sealed and view.pick.comp.id == THRESH and len(wide.active(planner.snap, view.now.board, worn)) == 9
     assert [t.text for t in view.tips if "史密奇" in t.text] == ["场上开着 9 个羁绊，够解锁 史密奇 了：先别换人，留 7 块，下一次商店里就有他"]
-    assert view.stand.swap is None and view.stand.units == view.now.board
+    assert view.stand.swap is None and view.stand.units == view.now.board and not view.stand.better
     log(120, stage="5-2").shop(121, "Smeech Mel Sett Olaf Sett", 20)
-    view = look(125)
-    assert [t.text for t in view.tips][:1] == ["史密奇（7 费）：首选用得上"] and view.stand.swap is not None
+    assert [t.text for t in look(125).tips][:1] == ["史密奇（7 费）：首选用得上"]
+    log.shop(126, "- Mel Sett Olaf Sett", 13)
+    assert SMEECH in look(130).stand.swap.into                                                         # 买到手了，照平时的说换谁

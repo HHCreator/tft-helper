@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import re
 from copy import copy
 from dataclasses import dataclass, replace
 from typing import Collection, Iterable, Mapping, Sequence
@@ -42,8 +43,10 @@ def collab_trait(snap: Snapshot) -> Trait | None:
 def groups_of(snap: Snapshot, table: Mapping[str, str] = GROUPS) -> tuple[frozenset[str], ...]:
     """这个赛季每局从哪几组里抽。有不认识的英雄的那组不算。"""
     trait = collab_trait(snap)
-    called = {normalize_name(snap.en_names.get(u.id, "")): u.id for u in snap.champions()}
-    lines = [[called.get(normalize_name(name), "") for name in line.split(",")] for line in table.get(trait.id if trait else "", "").split("\n") if line.strip()]
+    # 离线的工具不下载英文名单，照编号认：DA_KSante19 是 K'Sante，DA_Nunu19 是 Nunu & Willump
+    called = {normalize_name(snap.en_names.get(u.id) or re.sub(r"^DA_|\d+|_", "", u.id)): u.id for u in snap.champions()}
+    find = lambda name: called.get(normalize_name(name)) or called.get(normalize_name(name.split("&")[0]), "")  # noqa: E731
+    lines = [[find(name) for name in line.split(",")] for line in table.get(trait.id if trait else "", "").split("\n") if line.strip()]
     return tuple(frozenset(line) for line in lines if all(line))
 
 

@@ -86,6 +86,15 @@ def test_the_card_to_look_for_makes_this_board_stronger(table):
     assert more.star == 1 and "给芸阿娜多开 迅击鼓手 3" in more.why and "韦鲁斯" in more.team
 
 
+def test_what_would_make_the_board_stronger(table):
+    """来了就能变强的都列着，强得多的在前：商店里正好有，就说买。只是贵一点、羁绊不多的，不值得买。"""
+    better = {f.unit: f for f in table.look("芸阿娜 佐伊 塔里克 凯南", best="芸阿娜", pair="塔里克").better}
+    assert better["巴德"].why == "给芸阿娜多开 迅击鼓手 2" and "巴德" in better["巴德"].team and better["塔里克"].why == "再来 1 张就 2 星"
+    gains = [f.gain for f in better.values()]
+    assert gains == sorted(gains, reverse=True) and gains[0] > lineup.FOUND > gains[-1] >= lineup.WORTH
+    assert table.look("芸阿娜 吉格斯 塔里克 凯南", best="芸阿娜").better == ()                              # 吉格斯换成巴德：1 费换成 3 费，别的没变
+
+
 def test_cards_the_shop_cannot_give_are_not_looked_for(table, snap):  # noqa: F811
     """这一级见不到的、还没解锁的不写。"""
     board = "芸阿娜 卢锡安 塔里克 凯南"                                                                   # 巴德一来，两个羁绊都开
@@ -115,20 +124,20 @@ def test_what_to_keep_on_the_bench(table):
     """最后用得上的留着；差一张就升星、又有点机会用上的也留；别的写用不上。"""
     comps = (route("卡莎", "德莱文", "锤石", "布隆").comp, route("巴德", "艾克", "锤石").comp)
     now = table.now("芸阿娜 吉格斯 塔里克 凯南", "锤石 德莱文 奥拉夫 艾克", best="芸阿娜", two="芸阿娜 吉格斯 塔里克 凯南", pair="艾克", at=(2, 5), level=4)
-    found = table.lineup.look(now, [route("卡莎", "德莱文", "锤石", "布隆")], None, ((comps[0], .8), (comps[1], .2)))
+    found = table.lineup.look(now, [route("卡莎", "德莱文", "锤石", "布隆")], likely=((comps[0], .8), (comps[1], .2)))
     bench = {*found.keep, *found.spare}
     assert bench <= {"锤石", "德莱文", "奥拉夫", "艾克"} and not bench & set(found.units)
     assert {"锤石", "德莱文"} <= {*found.keep, *found.units} and "奥拉夫" in found.spare
     assert "艾克" in {*found.keep, *found.units}                                                           # 有两张，那条路也有两成机会
-    assert set(table.lineup.look(now, [], None, ()).keep) == set(found.keep)                               # 说过先别卖的，这回合里不改口
+    assert set(table.lineup.look(now, []).keep) == set(found.keep)                                         # 说过先别卖的，这回合里不改口
     table.lineup.forget()
-    assert table.lineup.look(now, [], None, ()).keep == ()
+    assert table.lineup.look(now, []).keep == ()
 
 
 def test_the_one_for_the_next_place_is_kept_early(table):
     """升一级就轮到他上场的，过渡的时候留着；四阶段起多半等不到了，最后也有点机会用得上的才留。"""
     where, some = ("芸阿娜 吉格斯 塔里克 凯南", "奥拉夫 奇亚娜"), route("奥拉夫", "锤石").comp
-    look = lambda at, *likely: table.lineup.look(table.now(*where, best="芸阿娜", two="芸阿娜 吉格斯 塔里克 凯南", at=at), [], None, likely)  # noqa: E731
+    look = lambda at, *likely: table.lineup.look(table.now(*where, best="芸阿娜", two="芸阿娜 吉格斯 塔里克 凯南", at=at), [], likely=likely)  # noqa: E731
     assert look((2, 5)).keep == ("奥拉夫",) and look((2, 5)).spare == ("奇亚娜",)                             # 多一个位置：上他多开 主宰 2
     assert look((4, 2)).keep == () and look((4, 2), (some, .2)).keep == ("奥拉夫",)
 

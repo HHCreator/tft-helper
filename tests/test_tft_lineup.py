@@ -71,15 +71,14 @@ class Table:
         self.lineup = Lineup(self.planner, TraitTable.from_snapshot(snap, quick=True), pairs)
         self.name = snap.short_name
 
-    def now(self, board: str, bench: str = "", shop: str = "", *, at=(2, 5), level: int = 0, gold: int = 30, best: str = "", two: str = "", pair: str = "",
-            sealed: str = "", emblems=(), t: float = 0.0):
+    def now(self, board: str, bench: str = "", *, at=(2, 5), level: int = 0, best: str = "", two: str = "", pair: str = "", sealed: str = "", emblems=(), t: float = 0.0):
         on = tuple(board.split())
         copies = Counter((*on, *bench.split(), *two.split(), *two.split(), *pair.split()))                    # 一人一张；two 三张，pair 两张
         last = Round("%d-%d" % at, 0, 30, level=level or len(on), size=len(on))
         last.board = BoardGuess(on, {u: 1.0 for u in on}, tuple(emblems))
         last.fought = {u: 1 for u in best.split()}
         hand = Hand(copies=copies, on=frozenset(on), now=at, sealed=frozenset(sealed.split()))
-        return SimpleNamespace(rounds=(last,), hand=hand, shelf=tuple(shop.split()), gold=gold, level=level or len(on), last={}, t=t)
+        return SimpleNamespace(rounds=(last,), hand=hand, level=level or len(on), last={}, t=t, unlocked=frozenset())
 
     def look(self, *args, routes=(), then=False, **more):
         """then：接着上一次看的，刚才说过的还算数。"""
@@ -112,8 +111,6 @@ def test_a_two_star_stays_unless_the_new_one_opens_more(table):
     assert stay.swap is None and stay.no == "巴德 先不上：换下 吉格斯，少一个 2 星，不划算"
     about = dict(best="芸阿娜 吉格斯", two="塔里克 凯南", pair="吉格斯")
     assert table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", **about).swap.out == ("吉格斯",)                                   # 两张还是 1 星
-    assert table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", "吉格斯", **about).swap is None                                    # 第三张就在商店里
-    assert table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", "吉格斯", gold=0, **about).swap.out == ("吉格斯",)                 # 买不起
     more = table.look("芸阿娜 吉格斯 塔里克 凯南 卢锡安 佐伊", "巴德", best="芸阿娜 吉格斯", two=two + " 卢锡安")
     assert more.swap.into == ("巴德",) and more.swap.out == ("佐伊",) and any("爵士乐 2" in x for x in more.swap.good)
 
@@ -178,28 +175,18 @@ def test_a_trait_that_pays_is_kept_but_not_sought(table):
     assert not {"凯南", "奇亚娜", "艾克"} & set(found.swap.out)
 
 
-def test_buying_must_be_worth_the_gold(table):
-    """商店里的也能换上来，写着要买；买了利息会少、钱不够的不说。"""
-    assert table.said("芸阿娜 吉格斯 塔里克 凯南", "", "巴德", best="芸阿娜 吉格斯", gold=38).startswith("巴德（买） 换下 吉格斯")
-    assert table.look("芸阿娜 吉格斯 塔里克 凯南", "", "巴德", best="芸阿娜", gold=2).swap is None
-    dear, cheap = (table.look("芸阿娜 佐伊 塔里克 凯南", "", "巴德", best="芸阿娜", gold=g).swap.gain for g in (30, 38))
-    assert dear < cheap
-
-
 def test_who_goes_on_at_the_next_level(table):
     now = table.now("芸阿娜 吉格斯 塔里克 凯南", "奥拉夫 巴德", best="芸阿娜")
     assert table.lineup.more(now, ()).into == ("巴德",)
-    assert table.lineup.more(table.now("芸阿娜 吉格斯 塔里克 凯南", "", "巴德"), ()) is None            # 只在商店里的，还不是手里的
+    assert table.lineup.more(table.now("芸阿娜 吉格斯 塔里克 凯南"), ()) is None
 
 
-def test_a_level_up_is_planned_with_its_place_and_its_price(table):
-    """这回合该升级的，照升完以后多一个位置、少花掉的那几块钱摆。"""
-    now = table.now("芸阿娜 吉格斯 塔里克 凯南", "奇亚娜", "巴德", best="芸阿娜", gold=12)
-    before, after = table.lineup.look(now, ()), table.lineup.look(now, (), xp=4)
-    assert not before.up and len(before.units) == 4 and after.up and len(after.units) == 5
-    assert swap_text(after.swap, table.name, after.up).startswith("升完上 巴德（买）：")
-    poor = table.lineup.look(now, (), xp=10)                                                    # 升完只剩 2 块，买不起巴德
-    assert "巴德" not in poor.units and swap_text(poor.swap, table.name, poor.up).startswith("升完上 奇亚娜")
+def test_a_level_up_is_planned_with_its_place(table):
+    """这回合该升级的，照升完以后多一个位置摆。"""
+    now = table.now("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜", two="吉格斯 塔里克 凯南")
+    before, after = table.lineup.look(now, ()), table.lineup.look(now, (), True)
+    assert not before.up and before.swap is None and after.up and len(after.units) == 5
+    assert swap_text(after.swap, table.name, after.up).startswith("升完上 巴德：")
 
 
 def test_nothing_is_said_before_the_board_is_known(table):
@@ -279,11 +266,11 @@ def test_a_swap_already_said_stays(table):
 
 
 def test_the_temporary_tank_does_not_change_for_a_little(table):
-    """主坦身上带着装备：来了贵一费的还是他，高一颗星的才换。商店里凑得齐两星的，买到手才算。"""
-    tank = lambda board, *cards, then=True, **more: table.look(board, *cards, best="芸阿娜", then=then, **more).tank  # noqa: E731
+    """主坦身上带着装备：来了贵一费的还是他，高一颗星的才换。"""
+    tank = lambda board, then=True, **more: table.look(board, best="芸阿娜", then=then, **more).tank  # noqa: E731
     assert tank("芸阿娜 艾克 锤石", then=False) == "锤石" and tank("芸阿娜 艾克", then=False) == "艾克"
     assert tank("芸阿娜 艾克 锤石") == "艾克" and tank("芸阿娜 艾克 锤石", two="锤石") == "锤石"
-    assert tank("芸阿娜 塔里克 凯南", then=False) == tank("芸阿娜 塔里克 凯南", "", "塔里克 塔里克") == "凯南"
+    assert tank("芸阿娜 塔里克 凯南", then=False) == "凯南"
     assert tank("芸阿娜 塔里克 凯南", two="塔里克") == "塔里克"
 
 

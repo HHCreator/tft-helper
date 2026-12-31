@@ -19,7 +19,7 @@ from tft_helper.dev import tips as T
 from tft_helper.dev.coach import Coach, Seen, because
 from tft_helper.dev.follow import OPEN, follow, in_time, lines
 from tft_helper.dev.journal import Journal
-from tft_helper.dev.lineup import Stand
+from tft_helper.dev.lineup import Find, Stand
 from tft_helper.dev.routes import Hand, Planner
 from tft_helper.vod import asif
 from tft_helper.vod.board import BoardGuess
@@ -125,15 +125,6 @@ def test_a_card_just_bought_is_on_the_bench(zh, table):  # noqa: F811
     assert seen.board == before and unit("Zac") not in seen.board and seen.hand.copies[unit("Zac")] == 1
 
 
-def test_a_shop_that_flies_by_is_not_on_the_shelf(zh, table):  # noqa: F811
-    """搜牌时一批只看一两秒：摆了三秒的才算。买走一张、有一眼没认出来，别的不用重新等。"""
-    log = Log(zh, table)(0, bar=True, stage="3-1", level=5).shop(1, "Nasus Olaf Taric Sett Zac", 30).shop(10, "Ashe Olaf Jhin Mel Sett", 28)
-    log.shop(11, "Ashe ? - Mel Sett", 24).shop(13.5, "Thresh Nasus Galio KSante Sett", 22)
-    shelf = lambda t: now(log.rows, zh, table, t).shelf  # noqa: E731
-    assert shelf(9) == units("Nasus Olaf Taric Sett Zac") and shelf(12) == units("Olaf")
-    assert shelf(13.2) == units("Ashe Olaf Mel Sett") and shelf(14) == units("Sett") and shelf(17) == units("Thresh Nasus Galio KSante Sett")
-
-
 def test_it_knows_when_to_look_again(zh, table):  # noqa: F811
     """还没看够的，说得出到第几秒就看够了：那时再算一次就行，不用一直算，也不会晚几秒才跟上。"""
     log = Log(zh, table)(0, bar=True, stage="3-1", level=5, health=[80, 2]).board(3, "Draven Braum Olaf Illaoi Taric")
@@ -142,7 +133,7 @@ def test_it_knows_when_to_look_again(zh, table):  # noqa: F811
     log.board(20, "Draven Braum Olaf Illaoi")(21, health=[71, 3])
     assert soon(20.5) == 23 and soon(22) == 23 and soon(23) == 23.5 and soon(23.5) == math.inf          # 场上 3 秒，血量 2.5 秒
     log.shop(30, "Ashe Olaf - - -", 20)(31.5, items=["", "?DA_ChainVest"])(40, health=[40, 8])
-    assert soon(30.5) == 33 and soon(33) == 33.5 and soon(34) == math.inf and soon(41) == 100
+    assert soon(30.5) == math.inf and soon(33) == 33.5 and soon(34) == math.inf and soon(41) == 100
 
 
 def test_the_winner_is_seen_by_the_shop_being_gone(zh, table):  # noqa: F811
@@ -501,6 +492,22 @@ def test_a_star_within_reach_is_called_out(planner):  # noqa: F811
     assert shop("Jhin", gold=3, on="Jhin Nasus", carry="Jhin", Jhin=2) == ["烬（4 费）：首选用得上，手里 2 张，还差 1 块"]
 
 
+def test_a_card_that_makes_the_board_stronger_is_called_out(planner):  # noqa: F811
+    """几条路都用不上，可是买了上场马上能强不少的，也说好在哪；买得起才说。强得多的在前，首选用得上的更在前。"""
+    def shop(names: str, *better: Find, gold: int = 30, up: bool = False, **have) -> list[str]:
+        s = scene(planner, "3-2", on="Ziggs Nasus", copies=have, shop=names, gold=gold, routes=[THRESH])
+        return said(T.buying, replace(s, stand=Stand(unit("Ziggs"), unit("Nasus"), units("Ziggs Nasus"), up=up, better=better)))
+
+    opens = Find(unit("Senna"), 1, 3.4, .1, "给吉格斯多开 迅击鼓手 3", units("Ziggs Nasus Senna"))
+    fills = Find(unit("Olaf"), 1, 1.4, .1, "", units("Ziggs Nasus Olaf"))
+    pair = Find(unit("Sett"), 2, 2.0, .1, "再来 1 张就 2 星", units("Ziggs Sett"))
+    assert shop("Olaf Senna", opens, fills) == ["赛娜（3 费）：现在就能上，给吉格斯多开 迅击鼓手 3", "奥拉夫（1 费）：现在就能上"]
+    assert shop("Senna Jhin", opens) == ["烬（4 费）：首选用得上", "赛娜（3 费）：现在就能上，给吉格斯多开 迅击鼓手 3"]
+    assert shop("Senna", opens, up=True) == ["赛娜（3 费）：升完就能上，给吉格斯多开 迅击鼓手 3"]
+    assert shop("Senna", opens, gold=2) == shop("Senna") == shop("Olaf", opens) == []
+    assert shop("Sett", pair, Sett=2) == ["瑟提（1 费）：买了就 2 星，现在就能上"]
+
+
 def test_the_wish_list_comes_right_before_and_during_the_carousel(planner):  # noqa: F811
     s = lambda stage, **more: scene(planner, stage, on="Nasus KSante Galio", parts="BFSword", routes=[THRESH, DRAVEN], **more)  # noqa: E731
     parts, heroes = said(T.wishes, s("3-3"))
@@ -673,12 +680,13 @@ def test_playing_a_recording_as_if_it_were_live(planner, zh, table):  # noqa: F8
     assert strict.switches.total() <= loose.switches.total() and not loose.wrong and loose.spent and loose.tips
     text = "\n".join(asif.table([loose, strict], "两种分寸"))
     assert text.startswith("== 两种分寸：2 局") and "合起来 前三" in text and "明显的错 0 处" in text and "一局改口几次" in text
+    assert "“买”（二、三阶段）他买了：首选用得上的 " in text and "，只为现在能变强的 " in text
 
 
 def test_the_exam_counts_what_he_crafted_and_why_it_switched(planner, zh, table):  # noqa: F811
     """他在装备栏里合装备的那一刻，小窗写的是不是那件；首选换的时候局面里什么变了。"""
     log = Log(zh, table)(0, bar=True, stage="2-1", level=4, health=[100, 1]).board(3, "Draven Braum Olaf Illaoi")
-    log(10, items=bench("BFSword SparringGloves"))(25, items=[EDGE])(26, items=[])                      # 合了无尽
+    log(10, items=bench("BFSword SparringGloves"))(23, items=bench("BFSword"))(25, items=[EDGE])(26, items=[])          # 拖着拳套去合了无尽
     log(40, stage="2-2")(45, items=bench("ChainVest GiantsBelt"))(45.3, items=[])                       # 一掉下来就合了，小窗来不及叫
     log(80, stage="2-3").board(84, "Nasus KSante Galio Jhin").shop(85, "- - - - -", 10)
     log(120, stage="2-5").board(124, "Nasus KSante Galio Jhin")(160, stage="2-6")(200, stage="2-7")(240, stage="3-1")(300)

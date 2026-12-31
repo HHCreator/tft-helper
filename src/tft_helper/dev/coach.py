@@ -164,10 +164,10 @@ class Coach:
         money = spend(scene, self.lineup.more(seen.now, routes, likely), self._spent[1] if self._spent and self._spent[0] == of else None)
         if money and seen.now.t - seen.now.since >= PAID:
             self._spent = of, money
-        stand = self.lineup.look(seen.now, routes, money.xp if money and money.up else None, likely)      # 该升级的，照升完以后的位置摆
+        stand = self.lineup.look(seen.now, routes, bool(money and money.up), likely)                     # 该升级的，照升完以后的位置摆
         nine = self.smeech.look(seen.now, routes, stand)
         if stand and nine and nine.ready:                                                                # 正等着解锁史密奇：先别换人
-            stand = replace(stand, units=seen.now.board, swap=None, no="", heirs=())
+            stand = replace(stand, units=seen.now.board, swap=None, no="", heirs=(), better=())
         scene = replace(scene, stand=stand, nine=nine)
         return View(seen.now, routes, self._why, self._since, tips(scene), weighing(scene), seen.late, money, scene.stand, self.picks.look(scene), seen.rivals)
 
