@@ -64,6 +64,7 @@ FEWER = 3.0                   # 秒：场上的人几星是照买过几张估的
 MOST_OUT, MOST_FREE = 2, 2    # 一次最多说换几个、最多补几个空位
 STEP = 0.05                   # 机会按这么细算：差一点点不用从头再比一遍
 FINDS, FOUND = 3, 1.5         # 最该找的最多说几张，来了至少要强这么多分
+TOLD, STAYS = 1.3, 0.7        # 这回合说过该找的，排先后时算强这么多倍，门槛只要这么多成：别的差不多就还是他
 SHOPS = 5                     # 接下来大约看几批商店：见不到的，再强也不排在前面
 KEEP, PAIR = 0.3, 0.1         # 最后用得上的机会有这么大就留着；差一张就升星的、四阶段起再多一个位置就上的，有这么大就留着
 SHEETS = 40                   # 最多记着几张算过的表
@@ -114,6 +115,7 @@ class Perk:
     team: bool = False                   # 全队都有，不然只有自己人有
     money: bool = False                  # 给钱、攒奖励的，帮不上打架
     kind: str = ""                       # 只帮物理的（“物理”）、只帮魔法的（“魔法”）；谁都帮是空
+    gives: float = 0.0                   # 开着打一架还送东西，每一档另外值几分
 
     def helps(self, trait: str, who: Unit | None) -> bool:
         """他吃不吃得到，用不用得上。"""
@@ -128,6 +130,7 @@ FIXES: dict[str, Perk] = {
     "DA_Heartsteel19": Perk(tough=True, team=True),                     # 心之钢：全队的攻速、全能吸血这些
     "DA_Pentakill19": Perk(),                                           # 五杀乐队：说明里的“生命值”说的是敌人
     "DA_Mosher19": Perk(),                                              # 舞者：说明里的“生命值”是血越少越强，不加血
+    "DA_Collab19": Perk(gives=1.0),                                     # 合奏：打着打着送合奏棋子。只有知道这一局是哪几个（collab.py）才算
 }
 
 
@@ -186,6 +189,15 @@ class Stand:
 
 
 @dataclass(frozen=True)
+class Opening:
+    """要开某个羁绊的话，手里的牌怎么摆。"""
+
+    units: tuple[str, ...]
+    swap: Swap | None                    # 上谁、换下谁；场上已经开着是 None
+    loss: float                          # 比最能打的那一套弱几分，它带来的好处也算进去了
+
+
+@dataclass(frozen=True)
 class _Case:
     """一份局面：谁在场上、还能上谁、各几星。局面没变就不用再算。"""
 
@@ -239,26 +251,36 @@ class Lineup:
     """照一份数据算场上怎么摆。pairs 是搭配数据，没有也能算。"""
 
     def __init__(self, planner: Planner, table: TraitTable, pairs: Pairs | None = None) -> None:
-        self.planner, self.snap, self.bonds = planner, planner.snap, Bonds(pairs)
+        self.bonds, self.starred = Bonds(pairs), table.starred
+        self.use(planner)
+        self.forget()
+
+    def use(self, planner: Planner) -> None:
+        """照这份数据算。同一局里知道了哪几个英雄多一个羁绊，换一份就行：刚才说的还算数。"""
+        self.planner, self.snap = planner, planner.snap
         self.perks = {t.id: perk(t) for t in self.snap.traits.values() if not t.unique}
-        self.starred = table.starred
         self._order = tuple(self.perks)          # 表里第几列是哪个羁绊
         self._traits = {u.id: tuple(t for t in u.traits if t in self.perks) for u in self.snap.units.values()}
-        self._known: tuple[_Case, Stand] | None = None
+        self._known = None
         self._sheets: dict[tuple, Sheet] = {}
-        self.forget()
 
     def forget(self) -> None:
         """新的一局：刚才说的都不算了。"""
+        self._known: tuple[_Case, Stand] | None = None
         self._leads: Leads = "", ""
         self._stars: dict[str, tuple[int, float]] = {}                                   # 场上的人 → (几星, 最近一次这么估是第几秒)
         self._told: tuple[frozenset[str], Heirs] = frozenset(), ()                       # 刚才说的摆法：(场上是谁, 装备交给谁)
+        self._turn: tuple[int, int] = (0, 0)                                              # 哪回合
+        self._sought: frozenset[str] = frozenset()                                       # 这回合说过最该找谁、备战席上留谁
+        self._kept: frozenset[str] = frozenset()
 
     def look(self, now: Now, routes: Sequence[Route], xp: int | None = None, likely: Likely = ()) -> Stand | None:
         """场上是谁还不知道时是 None。xp：这回合该升级的，照花了这么多块、多一个位置以后算。likely：最后走成每条路的机会，没给就只照首选。"""
         case = self._case(now, routes, xp, likely)
         if case is None:
             return None
+        if now.hand.now != self._turn:
+            self._turn, self._sought, self._kept, self._known = now.hand.now, frozenset(), frozenset(), None
         self._leads = case.leads
         if self._known is None or self._known[0] != case:
             self._known = case, self._best(case)
@@ -273,6 +295,23 @@ class Lineup:
         gains = self._gains(case, self._sheet(case, case.leads), [(*case.board, u) for u in owned])
         gain, unit = max(zip(gains.tolist(), owned))
         return self._swap(case, (), (unit,), gain, case.leads)
+
+    def opening(self, now: Now, routes: Sequence[Route], trait: str, people: int, xp: int | None = None, likely: Likely = ()) -> Opening | None:
+        """要让 trait 有 people 个人的话，怎么摆最能打。手里（和商店里买得起的）凑不出来是 None。先不动首选的主要英雄，实在不行才只留主 C、主坦。"""
+        case = self._case(now, routes, xp, likely)
+        if case is None or trait not in self.perks:
+            return None
+        sheet, best = self._sheet(case, case.leads), self._plan(case, ()).gain
+        size = min(len(case.board) + case.free, len(case.board) + len(case.spare))
+        for must in dict.fromkeys((tuple(u for u in case.board if u in case.fixed), tuple(u for u in case.leads if u))):
+            boards = sheet.every(size, must)
+            boards = boards[sheet.people(boards, self._order.index(trait)) >= people]
+            gains = self._gains(case, sheet, boards)
+            if len(gains) and gains.max() > -math.inf:
+                units, gain = sheet.names(boards[int(gains.argmax())]), float(gains.max())
+                into, out = (tuple(u for u in side if u not in other) for side, other in ((units, case.board), (case.board, units)))
+                return Opening(units, self._swap(case, out, into, gain, case.leads) if into else None, max(0.0, round(max(0.0, best) - gain, 2)))
+        return None
 
     # ---- 局面 ----
 
@@ -421,8 +460,8 @@ class Lineup:
         return best
 
     def _finds(self, case: _Case, plan: _Plan) -> tuple[Find, ...]:
-        """最该找的几张：来了以后手里的牌重新摆，比现在强最多，这几批商店里又见得到的。"""
-        coming = {u: (star, chance) for u, star, chance in case.coming}
+        """最该找的几张：来了以后手里的牌重新摆，比现在强最多，这几批商店里又见得到的。四阶段起首选用不上的新人不列：高手见到了多半也不买。"""
+        coming = {u: (star, chance) for u, star, chance in case.coming if star > 1 or case.points is EARLY or u in case.pick}
         mine = [u for u in (*case.board, *case.spare) if u not in case.cost or u in plan.units]                    # 没打算买的，下一批商店就没了
         fresh = [u for u in coming if u not in mine]
         if not coming:
@@ -444,9 +483,12 @@ class Lineup:
                 gain, team = float(column[k]) - now + (self._rise(u, star, case, plan.leads) if u in fits else 0.0), (*sheet.names(rest[k]), u)
             else:
                 continue
-            if gain >= FOUND:
+            if gain >= FOUND * (STAYS if u in self._sought else 1):
                 out.append(Find(u, star, round(gain, 2), chance, self._why_find(replace(after, board=plan.units), u, star, team, plan.leads), team))
-        return tuple(sorted(out, key=lambda x: (-x.gain * (1 - (1 - x.chance) ** SHOPS), x.unit))[:FINDS])
+        first = lambda x: -x.gain * (1 - (1 - x.chance) ** SHOPS) * (TOLD if x.unit in self._sought else 1)  # noqa: E731
+        out = sorted(out, key=lambda x: (first(x), x.unit))[:FINDS]
+        self._sought |= {x.unit for x in out}
+        return tuple(out)
 
     def _rise(self, unit: str, star: int, case: _Case, leads: Leads) -> float:
         """再升到 star 星，多几分。"""
@@ -459,13 +501,15 @@ class Lineup:
         return good[0] if good else ""
 
     def _bench(self, case: _Case, plan: _Plan, finds: Sequence[Find]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        """备战席上的：(值得留的, 用不上的)。升一级、多一个位置就上得了的，过渡的时候都留；四阶段起多半等不到那时候，最后也有点机会用得上的才留。"""
+        """备战席上的：(值得留的, 用不上的)。升一级、多一个位置就上得了的，过渡的时候都留；四阶段起多半等不到那时候，最后也有点机会用得上的才留。
+        说过先别卖的，这一回合里不改口。"""
         bench, later = [u for u, _ in case.stars if u not in (*plan.units, *case.board) and u not in case.cost], case.later
         if not bench:
             return (), ()
         wider = set(self._plan(replace(case, free=case.free + 1, gold=0), plan.heirs).units)
-        soon = {u for x in finds for u in x.team} | case.fixed | (wider if case.points is EARLY else set())
+        soon = {u for x in finds for u in x.team} | case.fixed | self._kept | (wider if case.points is EARLY else set())
         keep = {u for u in bench if u in soon or later.get(u, 0.0) >= (PAIR if u in case.pairs | wider else KEEP)}
+        self._kept |= keep
         order = lambda u: (-later.get(u, 0.0), -self.snap.unit_cost(u), u)  # noqa: E731
         return tuple(sorted(keep, key=order)), tuple(sorted(set(bench) - keep, key=order))
 
@@ -546,7 +590,8 @@ class Lineup:
             each, extra = case.points.helps if eaten else case.points.idle, case.points.lasts[not eaten]
             for n, tier in enumerate(tiers):
                 people = max((least for least in points[:tier] if least > 1), default=0)
-                row[n] = each * people / 2 + (case.points.alone if tier and points[0] == 1 else 0.0) + extra * sum(chance * min(tier, end) for end, chance in ends.get(trait, ()))
+                row[n] = each * people / 2 + self.perks[trait].gives * tier + (case.points.alone if tier and points[0] == 1 else 0.0)
+                row[n] += extra * sum(chance * min(tier, end) for end, chance in ends.get(trait, ()))
         return out
 
     def _front(self, unit: str) -> bool:

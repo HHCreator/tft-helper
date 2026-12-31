@@ -20,8 +20,8 @@ MOST = 20_000                 # 一次最多比这么多套：人太多时，单
 CROWD = 15                    # 一种羁绊最多数到几个人
 
 
-@lru_cache(maxsize=8)
-def _combinations(n: int, k: int) -> np.ndarray:
+@lru_cache(maxsize=24)
+def combinations_of(n: int, k: int) -> np.ndarray:
     """n 个里挑 k 个的所有挑法，一行是那 k 个的号码。"""
     count = math.comb(n, k)
     return np.fromiter(chain.from_iterable(combinations(range(n), k)), np.int64, count * k).reshape(count, k)
@@ -62,11 +62,15 @@ class Sheet:
         more = size - len(must)
         if not 0 <= more <= len(rest):
             return np.zeros((0, len(self.units)))
-        picked = np.asarray(rest, np.int64)[_combinations(len(rest), more)]
+        picked = np.asarray(rest, np.int64)[combinations_of(len(rest), more)]
         out = np.zeros((len(picked), len(self.units)))
         out[:, [self.index[u] for u in must]] = 1
         out[np.arange(len(picked))[:, None], picked] = 1
         return out
+
+    def people(self, boards: np.ndarray, trait: int) -> np.ndarray:
+        """每一套里第 trait 个羁绊有几个人。"""
+        return self._had(boards)[:, trait]
 
     def score(self, boards: np.ndarray) -> np.ndarray:
         """每一套几分。"""

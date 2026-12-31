@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from test_tft_lineup import Table, route, snap  # noqa: F401
-from tft_helper.dev import wording
+from tft_helper.dev import lineup, wording
 from tft_helper.dev.boards import CROWD, Sheet
 
 
@@ -95,6 +95,22 @@ def test_cards_the_shop_cannot_give_are_not_looked_for(table, snap):  # noqa: F8
     assert "巴德" not in finds(level=5) and "巴德" in finds(level=5, opened="巴德")
 
 
+def test_newcomers_the_first_choice_has_no_use_for_are_not_looked_for_late(table):
+    """四阶段起，首选用不上的新人再强也不叫人找；升星的、首选要的照写。"""
+    finds = lambda at, *routes, **more: {f.unit for f in table.look("芸阿娜 吉格斯 塔里克 凯南", best="芸阿娜", at=at, level=5, routes=list(routes), **more).finds}  # noqa: E731
+    assert "韦鲁斯" in finds((3, 5)) and finds((4, 2)) == set()
+    assert "韦鲁斯" in finds((4, 2), route("韦鲁斯", "锤石")) and "芸阿娜" in finds((4, 2), pair="芸阿娜")
+
+
+def test_a_card_already_sought_stays_on_the_list(table, monkeypatch):
+    """这回合说过最该找谁，机会差一点点不改口；下一回合重新来。"""
+    monkeypatch.setattr(lineup, "FINDS", 1)
+    look = lambda at, then=True: [f.unit for f in table.look("芸阿娜 吉格斯 塔里克 凯南", best="芸阿娜", at=at, level=5, then=then).finds]  # noqa: E731
+    first = look((2, 5), then=False)
+    table.planner.usual[first[0]] = 4                                                                      # 别人拿走几张，他少见了一点
+    assert look((2, 5)) == first and look((2, 6)) != first
+
+
 def test_what_to_keep_on_the_bench(table):
     """最后用得上的留着；差一张就升星、又有点机会用上的也留；别的写用不上。"""
     comps = (route("卡莎", "德莱文", "锤石", "布隆").comp, route("巴德", "艾克", "锤石").comp)
@@ -104,6 +120,8 @@ def test_what_to_keep_on_the_bench(table):
     assert bench <= {"锤石", "德莱文", "奥拉夫", "艾克"} and not bench & set(found.units)
     assert {"锤石", "德莱文"} <= {*found.keep, *found.units} and "奥拉夫" in found.spare
     assert "艾克" in {*found.keep, *found.units}                                                           # 有两张，那条路也有两成机会
+    assert set(table.lineup.look(now, [], None, ()).keep) == set(found.keep)                               # 说过先别卖的，这回合里不改口
+    table.lineup.forget()
     assert table.lineup.look(now, [], None, ()).keep == ()
 
 

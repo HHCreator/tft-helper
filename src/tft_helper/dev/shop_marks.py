@@ -17,7 +17,8 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from tft_helper.advisor import unlock_text
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.shop import CARD_BOTTOM, CARD_TOP, ShopCard, ShopIndex, ShopView, ShopWatcher, collab_trait
+from tft_helper.dev.collab import collab_trait
+from tft_helper.dev.shop import CARD_BOTTOM, CARD_TOP, ShopCard, ShopIndex, ShopView, ShopWatcher
 from tft_helper.ui.badges import FONT, GameLabels
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.live import ScreenWorker
