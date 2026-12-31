@@ -259,17 +259,21 @@ class ItemIcons:
         """装备栏从上到下的装备 id，没认出来的格子是 UNKNOWN，没把握的前面加 UNSURE。超过 10 件时接着看右边那一列。
 
         装备从上往下连续放，但拖走、用掉一件以后，那一格会空一两秒，下面的才补上来：所以遇到空格还要往下看。
-        空格下面认不出来的不算（那里多半本来就没有东西）。"""
+        空格下面认不出来的不算（那里多半本来就没有东西）。
+
+        右边那一列开没开看边框，窗口小的时候边框太细，看不清：左边满了、右边第一格又清清楚楚是一件装备，也算开着。"""
         items: list[str] = []
         gap = False
-        for k in range(BENCH_SLOTS * (2 if hud.two_columns(frame) else 1)):
+        for k in range(BENCH_SLOTS * 2):
             right, down = divmod(k, BENCH_SLOTS)
             area = self._area(hud, frame, BENCH_X + right * BENCH_MORE, BENCH_Y0 + down * BENCH_PITCH, "left")
-            if float(area.std()) < ITEM_EMPTY:
+            empty = float(area.std()) < ITEM_EMPTY
+            found = None if empty else self.match(area)
+            if k == BENCH_SLOTS and not hud.two_columns(frame) and (gap or not found or not found[1]):
+                break
+            if empty:
                 gap = True
-                continue
-            found = self.match(area)
-            if found or not gap:
+            elif found or not gap:
                 items.append(UNKNOWN if not found else found[0] if found[1] else UNSURE + found[0])
         return tuple(items)
 

@@ -137,7 +137,7 @@ class Journal:
         if view.choice is not None:
             row.setdefault("choice", {})[view.choice.kind] = {"cards": {planner.name(c.id): [c.score, c.text] for c in view.choice.cards}, "best": planner.name(view.choice.best)}
         elif "plans" not in row and view.pick is not None and t >= now.since + SETTLED_S:
-            row |= {"level": now.level, "gold": now.gold, "health": now.health, "plans": [f"{tip.kind}：{tip.text}" for tip in wording.plans(planner, view)]}
+            row |= {"level": now.level, "gold": now.gold, "health": now.health, "plans": [f"{tip.kind}：{tip.text}" for tip in (*wording.plans(planner, view), *view.guests)]}
         for pick in now.picks:
             said = self.rounds.get(pick.stage, {}).get("choice", {}).get("海克斯" if pick.kind == "augment" else "装备")
             if said and pick.picked:

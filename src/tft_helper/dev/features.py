@@ -60,7 +60,7 @@ class DevFeatures(QObject):
         self.routes.edit_items.connect(lambda: window.show_tab(1))
         window.live_changed.connect(lambda view: self.routes.picker.set_seen([c.augment.id for c in view.cards]))
         self.shop = ShopFeature(window)
-        self.live = LiveFeature(window, self.routes)
+        self.live = LiveFeature(window, self.routes, self.shop)
 
     def close(self) -> None:
         """退出前停下后台线程，收起购买框上的标记。"""

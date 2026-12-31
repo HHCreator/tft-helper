@@ -17,7 +17,8 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from tft_helper.advisor import unlock_text
 from tft_helper.data.snapshot import Snapshot
-from tft_helper.dev.shop import CARD_BOTTOM, CARD_TOP, ShopCard, ShopIndex, ShopView, ShopWatcher, collab_trait
+from tft_helper.dev.collab import collab_trait
+from tft_helper.dev.shop import CARD_BOTTOM, CARD_TOP, ShopCard, ShopIndex, ShopView, ShopWatcher
 from tft_helper.ui.badges import FONT, GameLabels
 from tft_helper.ui.icons import IconCache
 from tft_helper.ui.live import ScreenWorker
@@ -222,6 +223,7 @@ class ShopFeature(QObject):
     def __init__(self, window: Overlay, worker: ShopWorker | None = None) -> None:
         super().__init__(window)
         self.window = window
+        self.wanted = False                      # “实时”页要用认到的合奏：标记关着也看，只是不画
         self.worker = worker or ShopWorker()
         self.marks = ShopMarks()
         self.page = CollabPage(window.icons)
@@ -239,21 +241,32 @@ class ShopFeature(QObject):
     def _loaded(self, snap: Snapshot) -> None:
         self.page.set_snapshot(snap)
         self.worker.set_snapshot(snap)
-        if self.action.isChecked():
+        if self.action.isChecked() or self.wanted:
             self.worker.start()
 
     def _toggled(self, on: bool) -> None:
         self.window.settings.set(SETTING, on)
-        if not on:
+        self._switch()
+        self._show(self.worker.view)
+
+    def want(self, on: bool) -> None:
+        """“实时”页要不要用认到的合奏。"""
+        if on != self.wanted:
+            self.wanted = on
+            self._switch()
+
+    def _switch(self) -> None:
+        if not (self.action.isChecked() or self.wanted):
             self.worker.stop()
         elif self.worker.index is not None:
             self.worker.start()
 
     def _show(self, view: ShopView) -> None:
         on = self.action.isChecked()
+        shown = view if on else ShopView(note="在 ⋯ 菜单里关掉了。")
         self.marks.show_view(view if on else None)
-        self.page.set_view(view if on else ShopView(note="在 ⋯ 菜单里关掉了。"))
-        self.window.tab_buttons[self.tab].setText(f"合奏 {progress(view)}" if view.collab else "合奏")
+        self.page.set_view(shown)
+        self.window.tab_buttons[self.tab].setText(f"合奏 {progress(shown)}" if shown.collab else "合奏")
 
     def close(self) -> None:
         if self.worker.running:

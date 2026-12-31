@@ -76,7 +76,7 @@ def test_the_pick_follows_the_artifact(geared):
     assert not any(score(hand).values()) and score(with_it)[DRAVEN] > .4 > 0 > score(with_it)[THRESH]
     assert [follow(geared, h).routes[0].comp.id for h in (hand, with_it)] == [THRESH, DRAVEN]
     route = geared.route(geared.snap.comp(DRAVEN), with_it, (), 0.0, ready=True)
-    assert because(geared, hand, with_it, geared.snap.comp(THRESH), route) == "巨型九头蛇 正合 卡莎 带"
+    assert because(geared, hand, with_it, geared.snap.comp(THRESH), route) == "有 巨型九头蛇 给 卡莎 带，这条路强很多"
 
 
 # ---- 给谁带 ----------------------------------------------------------------------

@@ -86,6 +86,7 @@ from tft_helper.vod.hud import (
     TRAIT_ROWS,
     TRAIT_Y0,
     TRAITS,
+    TRAITS_ASIDE,
     UNIT_COUNT,
     UNIT_COUNT_WIDE,
     XP,
@@ -417,6 +418,10 @@ class HudReader:
         """羁绊栏。一行都没认出来时返回 None。"""
         aside = self.hud.traits_dx(frame)
         lines = self.text.lines(self.hud.crop(frame, TRAITS.moved(aside)))
+        starts = [line.x + TRAITS.x0 for line in lines if self.names.traits.match(line.text)]
+        if not aside and starts and min(starts) > (TRAIT_ACTIVE_X + TRAIT_IDLE_X + TRAITS_ASIDE) / 2:
+            aside = TRAITS_ASIDE                 # 名字全都靠右：整栏挪过去了，只是装备栏第二列的边框没看出来
+            lines = self.text.lines(self.hud.crop(frame, TRAITS.moved(aside)))
         names: dict[int, tuple[str, bool, float]] = {}
         below: dict[int, str] = {}
         middle = (TRAIT_ACTIVE_X + TRAIT_IDLE_X) / 2 - TRAITS.x0

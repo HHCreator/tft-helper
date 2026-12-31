@@ -21,7 +21,7 @@ TRAITS = {
     "法师": ((2, 4, 6), "你的队伍获得法术加成，【法师】获得更多。"),
     "主宰": ((2, 4, 6), "【主宰】获得伤害减免，且基于其已损失生命值而提升。"),
     "护卫": ((2, 4, 6), "你的队伍获得0/15护甲和魔法抗性。【护卫】获得更多。"),
-    "海之歌": ((1,), "获得可放置的乐器，能够强化邻格的友军。"),
+    "独奏": ((1,), "获得可放置的乐器，能够强化邻格的友军。"),          # 一个人就有的羁绊
     "真实伤害": ((3, 5), "处于A面时，通过赢得玩家对战赚取【珠光贵气】。"),
     "花式射手": ((2, 3, 4), "【花式射手】的攻击和技能会弹射。"),
     "离子火花": ((3, 5, 7, 10), "【离子火花】成员获得生命值。"),
@@ -31,8 +31,8 @@ UNITS = {
     "芸阿娜": (1, "物理射手", 4, "离子火花 迅击鼓手"),
     "吉格斯": (1, "魔法术师", 4, "法师 迅击鼓手"),
     "韦鲁斯": (1, "物理术师", 4, "迅击鼓手"),
-    "佐伊": (1, "魔法术师", 4, "法师 海之歌"),
-    "塔里克": (1, "魔法坦克", 1, "海之歌 主宰"),
+    "佐伊": (1, "魔法术师", 4, "法师 独奏"),
+    "塔里克": (1, "魔法坦克", 1, "独奏 主宰"),
     "凯南": (1, "魔法坦克", 1, "真实伤害 护卫"),
     "奥拉夫": (1, "物理坦克", 1, "主宰"),
     "卢锡安": (2, "物理射手", 4, "爵士乐 花式射手"),
@@ -71,15 +71,14 @@ class Table:
         self.lineup = Lineup(self.planner, TraitTable.from_snapshot(snap, quick=True), pairs)
         self.name = snap.short_name
 
-    def now(self, board: str, bench: str = "", shop: str = "", *, at=(2, 5), level: int = 0, gold: int = 30, best: str = "", two: str = "", pair: str = "",
-            sealed: str = "", emblems=(), t: float = 0.0):
+    def now(self, board: str, bench: str = "", *, at=(2, 5), level: int = 0, best: str = "", two: str = "", pair: str = "", sealed: str = "", emblems=(), t: float = 0.0, new: str = ""):
         on = tuple(board.split())
         copies = Counter((*on, *bench.split(), *two.split(), *two.split(), *pair.split()))                    # 一人一张；two 三张，pair 两张
         last = Round("%d-%d" % at, 0, 30, level=level or len(on), size=len(on))
         last.board = BoardGuess(on, {u: 1.0 for u in on}, tuple(emblems))
         last.fought = {u: 1 for u in best.split()}
         hand = Hand(copies=copies, on=frozenset(on), now=at, sealed=frozenset(sealed.split()))
-        return SimpleNamespace(rounds=(last,), hand=hand, shelf=tuple(shop.split()), gold=gold, level=level or len(on), last={}, t=t)
+        return SimpleNamespace(rounds=(last,), hand=hand, level=level or len(on), last={}, t=t, unlocked=frozenset(), new=frozenset(new.split()))
 
     def look(self, *args, routes=(), then=False, **more):
         """then：接着上一次看的，刚才说过的还算数。"""
@@ -112,20 +111,34 @@ def test_a_two_star_stays_unless_the_new_one_opens_more(table):
     assert stay.swap is None and stay.no == "巴德 先不上：换下 吉格斯，少一个 2 星，不划算"
     about = dict(best="芸阿娜 吉格斯", two="塔里克 凯南", pair="吉格斯")
     assert table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", **about).swap.out == ("吉格斯",)                                   # 两张还是 1 星
-    assert table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", "吉格斯", **about).swap is None                                    # 第三张就在商店里
-    assert table.look("芸阿娜 吉格斯 塔里克 凯南", "巴德", "吉格斯", gold=0, **about).swap.out == ("吉格斯",)                 # 买不起
     more = table.look("芸阿娜 吉格斯 塔里克 凯南 卢锡安 佐伊", "巴德", best="芸阿娜 吉格斯", two=two + " 卢锡安")
     assert more.swap.into == ("巴德",) and more.swap.out == ("佐伊",) and any("爵士乐 2" in x for x in more.swap.good)
 
 
 def test_the_swap_is_for_the_ones_who_carry(table):
-    """都是 1 费、都能多开一档，上主 C 吃得到的那个：芸阿娜是物理的，用不上法师的法术加成。"""
-    assert table.said("芸阿娜 塔里克 凯南 吉格斯", "佐伊 韦鲁斯", level=5, best="芸阿娜", two="塔里克 凯南 吉格斯") == "还有空位，上 韦鲁斯：给芸阿娜多开 迅击鼓手 3"
+    """都是 1 费、都能多开一个两个人的羁绊，上主 C 吃得到的那个。"""
+    assert table.said("芸阿娜 塔里克 凯南 佐伊", "奥拉夫 韦鲁斯", level=5, best="芸阿娜 凯南", two="塔里克 凯南 佐伊") == "还有空位，上 韦鲁斯：给芸阿娜多开 迅击鼓手 2"
     assert table.look("芸阿娜 塔里克 凯南 吉格斯", "佐伊", level=5, best="吉格斯", two="塔里克 凯南").swap.good == ("给吉格斯多开 法师 2",)
+
+
+def test_a_trait_is_worth_the_people_it_takes(table):
+    """两个人的羁绊再加一个人，只多半份：不如另外开一个两个人的，哪怕主 C 吃不到。一个人就开的，谁上谁有，几乎不算。"""
+    assert table.said("芸阿娜 塔里克 凯南 吉格斯", "佐伊 韦鲁斯", level=5, best="芸阿娜", two="塔里克 凯南 吉格斯") == "还有空位，上 佐伊：多开 法师 2"
+    assert table.look("芸阿娜 吉格斯 凯南 奇亚娜", "佐伊 奥拉夫", level=4, best="芸阿娜", two="芸阿娜 吉格斯 凯南 奇亚娜").swap is None
 
 
 def test_an_empty_place_is_filled_first(table):
     assert table.said("芸阿娜 吉格斯 塔里克 凯南", "奥拉夫", level=5, best="芸阿娜") == "还有空位，上 奥拉夫：多开 主宰 2"
+
+
+def test_nobody_is_left_out_while_there_is_a_place(table):
+    """有空位、手里又有人，再弱也上：前排不够的时候，只有后排可上也比空着强。刚才说的那一套升了一级，多出来的位置接着补。"""
+    board = "芸阿娜 韦鲁斯 佐伊 塔里克 凯南"                                                                # 6 个位置要 3 个前排，场上只有 2 个
+    said = lambda bench, level, then=False: table.look(board, bench, level=level, best="芸阿娜", two=board, then=then)  # noqa: E731
+    assert swap_text(said("卢锡安", 6).swap, table.name) == "还有空位，上 卢锡安：先补一个人" and said("卢锡安", 5).swap is None
+    assert said("卢锡安 奇亚娜", 6).swap.into == ("奇亚娜",)                                                 # 有前排可上的先上前排
+    first = said("布隆 卢锡安", 6)
+    assert first.swap.into == ("布隆",) and set(said("布隆 卢锡安", 7, then=True).units) == {*first.units, "卢锡安"}
 
 
 def test_there_is_always_a_reason(table):
@@ -165,6 +178,15 @@ def test_helpers_for_unlocking_stay(snap):
         assert found.swap.out == out
 
 
+def test_nobody_helping_to_unlock_is_sold_for_his_items(snap):
+    """带着装备的临时主 C 正好写在首选的解锁条件里：先不叫人卖掉他、交装备，解锁了再说。"""
+    snap.units["锤石"] = Unit("锤石", "锤石", 4, snap.units["锤石"].traits, "魔法坦克", unlock="1个【离子火花】弈子携带着2件装备。", range=1, tank=True)
+    end = route("德莱文", "卡莎", "锤石", carry="卡莎", tank="锤石")
+    heirs = lambda sealed: Table(snap, ("锤石",)).look("芸阿娜 吉格斯 塔里克 凯南", "卡莎", routes=(end,), best="芸阿娜",  # noqa: E731
+                                                    two="芸阿娜 吉格斯 塔里克 凯南 卡莎", sealed=sealed).heirs
+    assert heirs("") == (("芸阿娜", "卡莎"),) and heirs("锤石") == ()
+
+
 def test_a_trait_that_pays_is_kept_but_not_sought(table):
     """给钱的羁绊帮不上打架：开着的不叫人拆，没开的不叫人去开。"""
     assert table.look("芸阿娜 凯南 奇亚娜 塔里克", "艾克 布隆", level=5, best="芸阿娜").swap.gain == table.look("芸阿娜 凯南 奇亚娜 塔里克", "布隆", level=5, best="芸阿娜").swap.gain
@@ -172,28 +194,18 @@ def test_a_trait_that_pays_is_kept_but_not_sought(table):
     assert not {"凯南", "奇亚娜", "艾克"} & set(found.swap.out)
 
 
-def test_buying_must_be_worth_the_gold(table):
-    """商店里的也能换上来，写着要买；买了利息会少、钱不够的不说。"""
-    assert table.said("芸阿娜 吉格斯 塔里克 凯南", "", "巴德", best="芸阿娜 吉格斯", gold=38).startswith("巴德（买） 换下 吉格斯")
-    assert table.look("芸阿娜 吉格斯 塔里克 凯南", "", "巴德", best="芸阿娜", gold=2).swap is None
-    dear, cheap = (table.look("芸阿娜 吉格斯 塔里克 凯南", "", "巴德", best="芸阿娜", gold=g).swap.gain for g in (30, 38))
-    assert dear < cheap
-
-
 def test_who_goes_on_at_the_next_level(table):
     now = table.now("芸阿娜 吉格斯 塔里克 凯南", "奥拉夫 巴德", best="芸阿娜")
     assert table.lineup.more(now, ()).into == ("巴德",)
-    assert table.lineup.more(table.now("芸阿娜 吉格斯 塔里克 凯南", "", "巴德"), ()) is None            # 只在商店里的，还不是手里的
+    assert table.lineup.more(table.now("芸阿娜 吉格斯 塔里克 凯南"), ()) is None
 
 
-def test_a_level_up_is_planned_with_its_place_and_its_price(table):
-    """这回合该升级的，照升完以后多一个位置、少花掉的那几块钱摆。"""
-    now = table.now("芸阿娜 吉格斯 塔里克 凯南", "奥拉夫", "巴德", best="芸阿娜", gold=12)
-    before, after = table.lineup.look(now, ()), table.lineup.look(now, (), xp=4)
-    assert not before.up and len(before.units) == 4 and after.up and len(after.units) == 5
-    assert swap_text(after.swap, table.name, after.up).startswith("升完上 巴德（买）：")
-    poor = table.lineup.look(now, (), xp=10)                                                    # 升完只剩 2 块，买不起巴德
-    assert "巴德" not in poor.units and swap_text(poor.swap, table.name, poor.up).startswith("升完上 奥拉夫")
+def test_a_level_up_is_planned_with_its_place(table):
+    """这回合该升级的，照升完以后多一个位置摆。"""
+    now = table.now("芸阿娜 吉格斯 塔里克 凯南", "巴德", best="芸阿娜", two="吉格斯 塔里克 凯南")
+    before, after = table.lineup.look(now, ()), table.lineup.look(now, (), True)
+    assert not before.up and before.swap is None and after.up and len(after.units) == 5
+    assert swap_text(after.swap, table.name, after.up).startswith("升完上 巴德：")
 
 
 def test_nothing_is_said_before_the_board_is_known(table):
@@ -215,10 +227,11 @@ def together(count: int = 20000, **places: float) -> Pairs:
 
 def test_who_goes_well_with_the_rest_breaks_a_tie(snap):
     """上韦鲁斯给芸阿娜多开一档，上奥拉夫给塔里克多开一档，都是一费：这时看谁和场上的人搭。局数太少的不当真。"""
-    where = "芸阿娜 吉格斯 塔里克 凯南", "韦鲁斯 奥拉夫"
-    likes = lambda pairs: Table(snap, pairs=pairs).look(*where, level=5, best="芸阿娜 塔里克", two="塔里克 凯南 吉格斯").swap  # noqa: E731
+    where = "芸阿娜 奇亚娜 塔里克 凯南", "韦鲁斯 奥拉夫"
+    stay, end = ("奇亚娜", "凯南"), (route("锤石"),)                                                      # 场上这几个都不能动，只有一个空位
+    likes = lambda pairs: Table(snap, stay, pairs).look(*where, routes=end, level=5, best="芸阿娜 塔里克", two="塔里克 凯南").swap  # noqa: E731
     one, other = likes(together(韦鲁斯=4.4, 奥拉夫=5.5)), likes(together(韦鲁斯=5.5, 奥拉夫=4.4))
-    assert one.into == ("韦鲁斯",) and one.good == ("给芸阿娜多开 迅击鼓手 3", "韦鲁斯 和 芸阿娜 搭得好") and other.into == ("奥拉夫",) and "奥拉夫 和 芸阿娜 搭得好" in other.good
+    assert one.into == ("韦鲁斯",) and one.good == ("给芸阿娜多开 迅击鼓手 2", "韦鲁斯 和 芸阿娜 搭得好") and other.into == ("奥拉夫",) and "奥拉夫 和 芸阿娜 搭得好" in other.good
     assert not any("搭" in x for swap in (likes(None), likes(together(120, 韦鲁斯=4.4, 奥拉夫=5.5))) for x in (*swap.good, *swap.bad))
 
 
@@ -232,14 +245,14 @@ def test_a_good_match_does_not_outweigh_a_star(snap):
 def test_from_stage_four_the_last_board_comes_first(table):
     """过渡的时候换下最后要上的 1 费、多开一档羁绊是值得的；四阶段起照最后的阵容摆，不为多开一档拆它。"""
     end = route("佐伊", "德莱文", "锤石", carry="德莱文", tank="锤石")
-    where = "芸阿娜 佐伊 塔里克 凯南", "吉格斯 韦鲁斯"
+    where = "芸阿娜 佐伊 塔里克 凯南", "韦鲁斯"
     early, late = (table.look(*where, routes=(end,), best="芸阿娜", two="芸阿娜 塔里克 凯南", at=at) for at in ((3, 5), (4, 1)))
     assert early.swap.out == ("佐伊",) and "多开 迅击鼓手 2" in early.swap.good[0] and late.swap is None
 
 
 def test_traits_of_the_last_board_are_not_broken_late(table):
-    """四阶段起为一张贵两费的牌少一档羁绊是值得的，除非首选最后也要开到这一档。"""
-    where = "芸阿娜 吉格斯 韦鲁斯 塔里克 凯南", "德莱文"
+    """四阶段起为一张贵三费的牌少一档羁绊是值得的，除非首选最后也要开到这一档。"""
+    where = "芸阿娜 吉格斯 韦鲁斯 塔里克 凯南", "卡莎"
     look = lambda end: table.look(*where, routes=(end,), best="芸阿娜", two="芸阿娜 韦鲁斯 塔里克 凯南", at=(4, 2)).swap  # noqa: E731
     assert look(route("锤石")).out == ("吉格斯",) and look(route("锤石", 迅击鼓手=2)) is None
 
@@ -254,29 +267,29 @@ def test_the_ones_the_first_choice_is_about_stay(snap):
 
 
 def test_two_for_two_says_what_they_cost(table):
-    found = table.said("芸阿娜 塔里克 凯南 佐伊 奇亚娜", "德莱文 巴德", best="芸阿娜", two="芸阿娜 塔里克 凯南")
-    assert found == "巴德、德莱文 换下 佐伊、奇亚娜：给芸阿娜多开 迅击鼓手 2，1、2 费换成 3、3 费"
+    found = table.said("芸阿娜 塔里克 凯南 佐伊 奇亚娜", "奥拉夫 巴德", best="芸阿娜 凯南", two="芸阿娜 塔里克 凯南")
+    assert found == "巴德、奥拉夫 换下 佐伊、奇亚娜：给芸阿娜多开 迅击鼓手 2，多开 主宰 2，1、2 费换成 1、3 费"
 
 
 def test_a_swap_already_said_stays(table):
-    """刚说了上奥拉夫，又来了好一点点的韦鲁斯：不改口。好得多的才换着说；换好了、人卖了就不再说。"""
+    """刚说了上韦鲁斯，又来了好一点点的奥拉夫：不改口。好得多的才换着说；换好了、人卖了就不再说。"""
     where, how = "芸阿娜 吉格斯 塔里克 凯南", dict(level=5, best="芸阿娜")
     into = lambda bench, then=True, board=where, **more: getattr(table.look(board, bench, then=then, **how | more).swap, "into", None)  # noqa: E731
-    assert into("奥拉夫 韦鲁斯", then=False) == ("韦鲁斯",)
-    assert into("奥拉夫", then=False) == into("奥拉夫 韦鲁斯") == ("奥拉夫",)
+    assert into("奥拉夫 韦鲁斯", then=False) == ("奥拉夫",)
+    assert into("韦鲁斯", then=False) == into("奥拉夫 韦鲁斯") == ("韦鲁斯",)
     assert into("奥拉夫 韦鲁斯 巴德", two="巴德") == ("巴德",)                                          # 两星的巴德好得多
-    assert into("奥拉夫", then=False) == ("奥拉夫",) and into("韦鲁斯") == ("韦鲁斯",)                       # 奥拉夫卖了
-    assert into("", then=False, board=f"{where} 奥拉夫") is None and into("奥拉夫") == ("奥拉夫",) and into("", board=f"{where} 奥拉夫") is None
+    assert into("韦鲁斯", then=False) == ("韦鲁斯",) and into("奥拉夫") == ("奥拉夫",)                       # 韦鲁斯卖了
+    assert into("", then=False, board=f"{where} 韦鲁斯") is None and into("韦鲁斯") == ("韦鲁斯",) and into("", board=f"{where} 韦鲁斯") is None
     table.lineup.forget()
-    assert into("奥拉夫 韦鲁斯") == ("韦鲁斯",)                                                          # 新的一局
+    assert into("奥拉夫 韦鲁斯") == ("奥拉夫",)                                                          # 新的一局
 
 
 def test_the_temporary_tank_does_not_change_for_a_little(table):
-    """主坦身上带着装备：来了贵一费的还是他，高一颗星的才换。商店里凑得齐两星的，买到手才算。"""
-    tank = lambda board, *cards, then=True, **more: table.look(board, *cards, best="芸阿娜", then=then, **more).tank  # noqa: E731
+    """主坦身上带着装备：来了贵一费的还是他，高一颗星的才换。"""
+    tank = lambda board, then=True, **more: table.look(board, best="芸阿娜", then=then, **more).tank  # noqa: E731
     assert tank("芸阿娜 艾克 锤石", then=False) == "锤石" and tank("芸阿娜 艾克", then=False) == "艾克"
     assert tank("芸阿娜 艾克 锤石") == "艾克" and tank("芸阿娜 艾克 锤石", two="锤石") == "锤石"
-    assert tank("芸阿娜 塔里克 凯南", then=False) == tank("芸阿娜 塔里克 凯南", "", "塔里克 塔里克") == "凯南"
+    assert tank("芸阿娜 塔里克 凯南", then=False) == "凯南"
     assert tank("芸阿娜 塔里克 凯南", two="塔里克") == "塔里克"
 
 
@@ -284,7 +297,7 @@ def test_a_star_is_not_lost_at_a_glance(table):
     """几星是照买过几张估的，少估一眼又估回来：主坦不跟着换；三秒都是少的才算。多了的马上算。"""
     tank = lambda t, two="", then=True: table.look("芸阿娜 塔里克 艾克", best="芸阿娜", two=two, t=t, then=then).tank  # noqa: E731
     assert [tank(0, "塔里克", False), tank(1), tank(2), tank(4, "塔里克"), tank(6.5)] == ["塔里克"] * 5
-    assert tank(7) == "艾克" and tank(8, "塔里克") == "艾克" and tank(8, "塔里克", False) == "塔里克"                  # 换过了，差不多的也不换回来
+    assert tank(7) == "艾克" and tank(8, "塔里克") == "塔里克"
 
 
 def test_what_a_trait_is_good_for(snap):

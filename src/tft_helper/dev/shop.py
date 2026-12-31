@@ -27,8 +27,8 @@ from typing import Callable, Collection, Iterator, Mapping, Sequence
 import numpy as np
 from PIL import Image
 
-from tft_helper.data.models import Trait
 from tft_helper.data.snapshot import Snapshot
+from tft_helper.dev.collab import collab_trait, groups_of
 from tft_helper.dev.collab_groups import GROUPS
 from tft_helper.dev.shopbar import (
     CARD_W,
@@ -49,14 +49,13 @@ from tft_helper.dev.shopbar import (
     settle_bar,
     shop_cost,
 )
-from tft_helper.vision.names import NameIndex, NameMatch, normalize_name
+from tft_helper.vision.names import NameIndex, NameMatch
 from tft_helper.vision.ocr import OcrEngine, OcrUnavailable, create_engine, release_engine
 from tft_helper.vision.screen import BLANK_MAX, CLIENT_TFT, GameWindow, Rect, ScreenGrabber, find_game_window, make_grabber
 from tft_helper.vision.watcher import NOTE_BACKGROUND, NOTE_BLANK, NOTE_NO_WINDOW, RELEASE_S
 
 logger = logging.getLogger(__name__)
 
-COLLAB = "DA_Collab"        # 合奏的编号这样开头，后面是赛季
 COLLAB_MOST = 6             # 一局最多几个英雄有合奏（不算娑娜）：一般五个，里面有要先解锁的英雄时六个
 MIN_HEIGHT = 700            # 游戏画面比这还矮（像素）时，羁绊图标太小，数不准
 
@@ -229,11 +228,6 @@ def name_only(strip: np.ndarray, mark: np.ndarray) -> np.ndarray:
 # ---- 名字和羁绊 ----------------------------------------------------------------
 
 
-def collab_trait(snap: Snapshot) -> Trait | None:
-    """这个赛季的合奏羁绊。"""
-    return next((t for t in snap.traits.values() if t.id.startswith(COLLAB)), None)
-
-
 class ShopIndex:
     """认牌要用的表，从 Snapshot 整理出来。中文、英文客户端的名字都认。"""
 
@@ -250,9 +244,7 @@ class ShopIndex:
         for u in units:
             most[u.name] = max(most.get(u.name, 0), len(u.traits))
         self.rows = {u.id: most[u.name] for u in units}                               # 平时牌上有几行羁绊
-        called = {normalize_name(self._called(u.id)[1]): u.id for u in units}
-        lines = [[called.get(normalize_name(name), "") for name in line.split(",")] for line in groups.get(self.collab, "").split("\n") if line.strip()]
-        self.groups = tuple(frozenset(line) for line in lines if all(line))           # 每局从这些组里抽一组
+        self.groups = groups_of(snap, groups)                                         # 每局从这些组里抽一组
         self._lowest: dict[str, NameIndex] = {}
         self._traits = NameIndex([(name, t) for t in snap.traits for name in self._called(t)])
 

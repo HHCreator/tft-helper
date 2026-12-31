@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from tft_helper.dev.coach import Coach, View
+from tft_helper.dev.collab import Met
 from tft_helper.dev.routes import Planner
 from tft_helper.dev.watch import AWAY_S, LEAST_S, NOTE_NO_DATA, LiveView
 from tft_helper.vod.board import TraitTable
@@ -36,11 +37,12 @@ class _Tape:
 class Replay:
     """和 LiveWatcher 一样隔一会儿 poll() 一次。press() 在界面线程里调用，下一次 poll 时照做。"""
 
-    def __init__(self, path: Path, planner: Callable[[], Planner | None], clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, path: Path, planner: Callable[[], Planner | None], clock: Callable[[], float] = time.monotonic,
+                 met: Callable[[], Met | None] = lambda: None) -> None:
         self.path = path
         self.paused = False
         self.speed = SPEEDS[0]
-        self._planner, self._clock = planner, clock
+        self._planner, self._clock, self._met = planner, clock, met
         self._pressed: list[str] = []
         self._tapes: list[_Tape] | None = None
         self._k = 0                       # 放到第几局
@@ -119,8 +121,9 @@ class Replay:
         while self._fed < len(tape.readings) and tape.readings[self._fed].t <= self._t:
             self._coach.feed(tape.readings[self._fed])
             self._fed += 1
-        now = self._view.now
-        if self._fed != before or now is not None and self._t >= now.soon:
+        now, met = self._view.now, self._coach.met
+        self._coach.met = self._met()
+        if self._fed != before or self._coach.met != met or now is not None and self._t >= now.soon:
             self._view = self._coach.look(self._t)
 
     def close(self) -> None:

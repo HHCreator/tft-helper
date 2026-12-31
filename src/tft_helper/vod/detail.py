@@ -48,7 +48,7 @@ def _picks(game: Game, r: Round, snap: Snapshot) -> list[tuple[float, str]]:
 
 
 def _items(r: Round, snap: Snapshot) -> list[tuple[float, str]]:
-    words = {"gain": "装备栏多了", "use": "带上或用掉", "craft": "合成"}
+    words = {"gain": "装备栏多了", "turn": "随机变成了", "use": "带上或用掉", "craft": "合成"}
     grouped: dict[tuple[float, str], list[str]] = {}
     for e in r.items:
         grouped.setdefault((e.t, e.kind), []).append(snap.name(e.item))

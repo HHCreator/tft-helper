@@ -58,7 +58,10 @@ python3 tools/mtft.py route --check     # 算出来的和 MetaTFT 实测对一�
      偏追三星的，也算一半；马上给装备、给战力的哪种路都用得上，不算；
    - 同行：主 C、主坦有人抢就扣分。追三星的多一家同行就差不少名次，照着全扣；打到后期的几条路要的四费差不多，
      搜到谁还能换着走，只扣一点。几家在抢，“选路”页自己点，“实时”页看过别人的棋盘会自己算；
-   - 手里的神器、光明装备：走这条路的人带着它，比带别的神器平均好几名，就照着加；没什么人这么带的扣一点。带的人越少越不当真。
+   - 手里的神器、光明装备：有了它，这个阵容比平时好几名就照着加；没什么人这么带的扣一点。带的人越少越不当真。
+     有的阵容就靠某一件神器，平时没什么人玩，手里正好有它的也列出来；
+   - 合好了却用不上的装备：走这条路的人几乎不出的成装扣分，两件比一件的两倍还多。合了几件物理的，法系的路就很难转了，反过来也一样；
+     肉装、回蓝的哪条路都出，不扣，所以前期先合它们不吃亏。
 2. **强度只看一眼**：平均名次差于 4.65 的不列；tactics.tools 的平均名次比 MetaTFT 差 0.5 以上的，两家数据对不上，
    也不列，但会说一声。分数差不多的几条里，挑预计名次好的先走。预计名次是平时的平均名次加上同行带来的变化，
    不算手里几张牌：大搜以前本来就没几张。
@@ -66,8 +69,10 @@ python3 tools/mtft.py route --check     # 算出来的和 MetaTFT 实测对一�
    或者主 C 已经有好几张才列。四费的路 3-5 起就认真搭架子，不等 4-2。
 4. **二阶段拿到的指路海克斯、纹章**（只帮一个羁绊或英雄的）：名字里有它的那条提到最前。
 
-每样加几分写在 `follow.py` 的 `WEIGHTS`，2026-12-25 照当时的录像定死。以后的新录像先拿来打分（[VOD-KIT.md](VOD-KIT.md) 的
-“看什么能早早猜出他最后走哪条”），打过分的不能再拿来改它。
+每样加几分写在 `follow.py` 的 `WEIGHTS`，2026-12-25 照当时的录像定死。海克斯偏向、同行、神器、用不上的装备（`ALWAYS`）是后来照玩家的经验加的。
+以后的新录像先拿来打分（[VOD-KIT.md](VOD-KIT.md) 的“看什么能早早猜出他最后走哪条”），打过分的不能再拿来改它。
+
+“最后走成每条路的机会各多大”也照这个分算（`chances`）：差 `SPREAD` 分差 e 倍。合装备、选秀、锻造器、场上怎么摆都要用，因为首选只是现在最合的一条，后面还会变。
 
 追到的概率、同行带来的变化，两种选路都这样算：
 
@@ -130,15 +135,18 @@ python3 tools/mtft.py route --check     # 算出来的和 MetaTFT 实测对一�
 | `dev/routes_page.py` | 小窗里的“选路”页 |
 | `dev/coach.py` | 跟着一局打：什么时候重排、首选换不换、为什么换 |
 | `dev/economy.py` | 这回合升不升级、搜不搜牌、留几块 |
-| `dev/lineup.py`、`dev/bonds.py` | 场上换谁更能打、装备交给谁；谁和谁搭 |
+| `dev/lineup.py`、`dev/boards.py`、`dev/bonds.py` | 不套哪个阵容，手里的牌怎么摆最能打、装备交给谁；所有挑法一起算分；谁和谁搭 |
+| `dev/forge.py` | 散件怎么用：合哪件、还缺不缺破甲重伤、选秀和锻造器里拿哪种 |
 | `dev/picks.py` | 几选一：哪张海克斯合哪条路，锻造器里选哪件 |
 | `dev/gear.py` | 神器、光明装备、纹章给谁带 |
-| `dev/smeech.py` | 快到 9 级时说临时换谁凑齐羁绊、解锁史密奇（换法是 `wide.py` 算的） |
+| `dev/smeech.py`、`dev/nine.py` | 史密奇怎么解锁：什么时候说、怎么说；手里的牌怎么凑够羁绊，还要买的人最少 |
+| `dev/collab.py`、`dev/guests.py` | 这一局的合奏棋子是哪几个；打开了选项才有的“另外推荐开史密奇、吃合奏” |
 | `dev/rivals.py` | 看过的棋盘是谁的阵容，每张牌几家在用 |
 | `dev/tips.py`、`dev/wording.py` | 什么时候提醒什么，打完野怪几条路并排比什么；每句话怎么说 |
 | `dev/watch.py`、`dev/live_page.py` | 自己看对局画面，小窗里的“实时”页 |
 | `dev/journal.py`、`dev/replay.py` | 每一局记在自己电脑上；把认过的录像当成正在打的放 |
 | `dev/routes_cli.py` | `tools/mtft.py route` |
 
-测试在 `tests/test_tft_routes.py`、`tests/test_tft_follow.py`、`tests/test_tft_coach.py`、`tests/test_tft_economy.py`、`tests/test_tft_lineup.py`、`tests/test_tft_picks.py`、
-`tests/test_tft_gear.py`、`tests/test_tft_smeech.py`、`tests/test_tft_rivals.py`、`tests/test_tft_watch.py`、`tests/test_tft_live.py`，不联网。
+测试在 `tests/test_tft_routes.py`、`tests/test_tft_follow.py`、`tests/test_tft_coach.py`、`tests/test_tft_economy.py`、`tests/test_tft_lineup.py`、`tests/test_tft_boards.py`、
+`tests/test_tft_forge.py`、`tests/test_tft_picks.py`、`tests/test_tft_gear.py`、`tests/test_tft_smeech.py`、`tests/test_tft_guests.py`、`tests/test_tft_rivals.py`、
+`tests/test_tft_watch.py`、`tests/test_tft_live.py`，不联网。

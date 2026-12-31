@@ -161,9 +161,9 @@ class _Page:
     # ---- 一回合 ----
 
     def items(self, events: Sequence[ItemEvent]) -> str:
-        words = {"gain": "得到", "use": "用掉", "craft": "合成"}
+        words = {"gain": "得到", "turn": "变成", "use": "用掉", "craft": "合成"}
         out = []
-        for kind in ("gain", "craft", "use"):
+        for kind in ("gain", "turn", "craft", "use"):
             icons = "".join(self.icon("items", e.item, f"（{words[kind]}）") for e in events if e.kind == kind)
             if icons:
                 out.append(f'<span class="group"><span class="label">{words[kind]}</span>{icons}</span>')
@@ -416,7 +416,7 @@ def text(game: Game, snap: Snapshot) -> str:
         if r.left:
             bits.append("下 " + _names(r.left, snap))
         if r.items:
-            words = {"gain": "+", "use": "-", "craft": "合"}
+            words = {"gain": "+", "turn": "变成", "use": "-", "craft": "合"}
             bits.append("装备 " + " ".join(words[e.kind] + snap.name(e.item) for e in r.items))
         if r.board is None:
             bits.append("选秀" if carousel(r.stage) else "没看清棋盘")

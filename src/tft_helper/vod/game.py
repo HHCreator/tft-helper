@@ -11,8 +11,8 @@ import re
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field, replace
-from itertools import combinations
-from typing import Any, Callable, Collection, Iterable, Sequence
+from itertools import combinations, groupby
+from typing import Any, Callable, Collection, Iterable, Mapping, Sequence
 
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.follow import emblem_traits
@@ -46,12 +46,15 @@ PLANNING = 30.0               # 备战时间大约这么长
 STAGE_LAG = 1.5               # 回合号一秒才看一次：别的读数可能比回合号早这么久换成下一回合的
 LEVEL_LAG = 1.2               # 等级也一秒才看一次：升完级马上搜的，那一刻记着的还是升级以前的，要往后看这么久
 SURE_AFTER = 2.0              # 秒：装备栏里没把握的图标，连着看到这么久才算
+SHUFFLER, SHUFFLED = "PandorasItems", 6.0      # “潘朵拉的装备”：每回合开始时，装备栏里的随机变成别的，这么多秒以内变完
 PUT_BACK = 8.0                # 装备从装备栏里拖起来，这么多秒内又放回去的，当成没动过（实测拖着看最长 7 秒）
 WON = 1.0                     # 秒：伤害统计弹出来的前后这么久里多了 1 块，是打赢给的（真实录像里最多差 0.6 秒）
 MAX_MISSING = 2               # 羁绊栏里没认出名字的行比这多，就不拿来推棋盘
 MOST_HIDDEN = 12              # 羁绊栏 9 行以外写着还有这么多个以上的，是认错了
 FULL_PANELS = 4               # 满 9 行的羁绊栏看到过这么多种，读到过还有几个的不到 BOTTOM_READ，就是栏底一直被挡住
 BOTTOM_READ = 0.37            # 聊天有空档时也读得到几次：挡住的录像里 12% 到 32%，没挡住的都在 42% 以上
+CUT_OFF = 20.0                # 秒：羁绊栏最底下几行没认出来，看着就像没有这几行：前后这么久里看到过更全的，照全的算
+BESIDE = 1.0                  # 秒：两份羁绊栏挨着的那一头，场上人数一样才算没换过人。换人时两样差不多同时变，往里让开这么多再看
 MIN_TURN = 3                  # 一回合换上或换下这么多个算一次大变阵（为解锁临时换的人不算）
 MIN_FOREIGN = 4               # 伤害统计里至少认出这么多个英雄，才看是不是别人的
 MINE_FITS, AWAY_FITS = 0.5, 0.7     # 里面英雄的羁绊有这么多对得上自己的羁绊栏才是自己的；看不见自己的底栏时多半在看别人，要多一些
@@ -109,9 +112,10 @@ class Sale:
 @dataclass(frozen=True)
 class ItemEvent:
     t: float
-    kind: str                        # gain 得到 / use 用掉 / craft 两个散件合成（在装备栏里合，或者先后很快地带到一个英雄身上）
+    kind: str                        # gain 得到 / use 用掉 / craft 两个散件合成（在装备栏里合，或者同一眼里带到一个英雄身上）/ turn 随机变成了它
     item: str
-    parts: tuple[str, ...] = ()
+    parts: tuple[str, ...] = ()      # craft：哪两个散件；turn：原来是什么
+    dim: bool = False                # use：那一眼里有格子刚被挡住，说不准是不是这时候没的
     kept: bool = False               # craft：合好的还放在装备栏里
 
 
@@ -605,15 +609,18 @@ def sales(found: Sequence[Gain], paid: Sequence[tuple[float, float | None, Gain 
 # ---- 装备 --------------------------------------------------------------------
 
 
-def benches(readings: Sequence[Reading], end: float) -> list[Span]:
+def benches(readings: Sequence[Reading], end: float, live: float = math.inf) -> list[Span]:
     """装备栏的时间线，值是认出来的那些装备。
 
     有格子突然认不出来，多半是说明框、鼠标挡着，过几秒就好：这一眼里少了的不算，看清楚是新来的照样算。
-    一直认不出来的那格就当它不存在。多出来一下又没了的是真的：拿到马上就用掉了。"""
+    一直认不出来的那格就当它不存在。多出来一下又没了的是真的：拿到马上就用掉了。
+
+    live：正在打，现在是第几秒。最后那一眼假设一直留到 end，挡了多久只能算到现在。"""
     bar = spans(readings, "bar", end)
 
     def seen(t0: float, t1: float) -> float:
         """其中有多少秒看得到装备栏。"""
+        t1 = min(t1, live)
         return sum(max(0.0, min(t1, s.t1) - max(t0, s.t0)) for s in bar if s.value) if bar else t1 - t0
 
     out: list[Span] = []
@@ -627,7 +634,7 @@ def benches(readings: Sequence[Reading], end: float) -> list[Span]:
         else:
             blind = unknown
         out.append(Span(span.t0, span.t1, known))
-    return _put_back(out)
+    return _put_back(_doubled(out))
 
 
 def _sure(found: list[Span], seen: Callable[[float, float], float]) -> list[Span]:
@@ -650,6 +657,19 @@ def _sure(found: list[Span], seen: Callable[[float, float], float]) -> list[Span
             for k, span in enumerate(found)]
 
 
+def _doubled(found: list[Span]) -> list[Span]:
+    """拖着一件装备经过装备栏，同一件会认出两份，放下就没了：本来就有、多出来不到 SURE_AFTER 秒又没了的，不算多了一件。"""
+    out: list[Span] = []
+    for k, span in enumerate(found):
+        before, now = Counter(out[-1].value) if out else Counter(), Counter(span.value)
+        for item in [i for i, n in now.items() if n > before[i] > 0]:
+            until = next((s.t0 for s in found[k + 1:] if s.value.count(item) <= before[item]), math.inf)
+            if until - span.t0 < SURE_AFTER:
+                now[item] = before[item]
+        out.append(Span(span.t0, span.t1, tuple(now.elements())))
+    return out
+
+
 def _put_back(found: list[Span]) -> list[Span]:
     """拖起来又放回去的装备：中间那几秒也算它在。"""
     counts = [Counter(span.value) for span in found]
@@ -666,23 +686,90 @@ def _put_back(found: list[Span]) -> list[Span]:
     return [Span(s.t0, s.t1, (*s.value, *(c - Counter(s.value)).elements())) for s, c in zip(found, counts)]
 
 
-def item_events(readings: Sequence[Reading], snap: Snapshot, end: float) -> list[ItemEvent]:
-    made = {tuple(sorted(i.composition)): i.id for i in snap.items.values() if len(i.composition) == 2}
-    parts = {i.id for i in snap.items.values() if i.kind == "component"}
+def item_events(readings: Sequence[Reading], snap: Snapshot, end: float, shuffles: Sequence[float] = (), live: float = math.inf) -> list[ItemEvent]:
+    """装备栏的每次变化，按时间先后。shuffles：哪些时刻装备栏里的会随机变成别的（“潘朵拉的装备”，每回合开始时）。live 见 benches()。"""
+    recipe = {i.id: tuple(sorted(i.composition)) for i in snap.items.values() if len(i.composition) == 2}
+    single = {i.id for i in snap.items.values() if i.kind == "component"}
+    looks = [(r.t, Counter(i.removeprefix(UNSURE) for i in r.value)) for r in readings if r.kind == "items"]
     out: list[ItemEvent] = []
     before: Counter[str] = Counter()
-    for span in benches(readings, end):
+    since: dict[str, float] = {}             # 哪种装备最近一次多出来是什么时候
+    for span in benches(readings, end, live):
         now = Counter(span.value)
-        gone, new = list((before - now).elements()), list((now - before).elements())
-        pair = tuple(sorted(gone))
-        result = made.get(pair) if len(pair) == 2 and set(pair) <= parts else None
-        if result and (not new or new == [result]):
-            out.append(ItemEvent(span.t0, "craft", result, pair, kept=bool(new)))
-            new = []
-        else:
-            out += [ItemEvent(span.t0, "use", i) for i in gone]
-        out += [ItemEvent(span.t0, "gain", i) for i in new]
+        for item, n in (before - now).items():
+            for t, dim in (_left(looks, item, before[item] - k, span.t0) for k in range(n)):
+                out.append(ItemEvent(t, "use", item, dim=dim) if t >= since[item] else ItemEvent(span.t0, "use", item))
+        for item, n in (now - before).items():
+            since[item] = span.t0
+            out += [ItemEvent(span.t0, "gain", item)] * n
         before = now
+    out.sort(key=lambda e: (e.t, e.kind != "use"))
+    return _at_once(_made_there(_shuffled(out, shuffles, single), recipe), recipe, single, snap)
+
+
+def _left(looks: Sequence[tuple[float, Counter[str]]], item: str, count: int, t: float) -> tuple[float, bool]:
+    """装备栏里第 count 件 item 什么时候没的，那一眼里是不是有格子刚被挡住。到 t 才算没了（有格子看不清时，几件一起才算，见 benches），
+    先后要照原来的读数看。"""
+    gone, after = t, None
+    for when, found in reversed(looks):
+        if when <= t:
+            if found[item] >= count:
+                return gone, after is not None and after[""] > found[""]
+            gone, after = when, found
+    return t, False
+
+
+def _shuffled(events: Sequence[ItemEvent], shuffles: Sequence[float], single: Collection[str]) -> list[ItemEvent]:
+    """回合一开始装备栏里的随机变成了别的：没了的和多出来的，散件对散件、成装对成装，一件换一件。"""
+    out: list[ItemEvent | None] = list(events)
+    for start in shuffles:
+        near = [k for k, e in enumerate(events) if start - STAGE_LAG <= e.t <= start + SHUFFLED]
+        for part in (True, False):
+            gone, new = ([k for k in near if events[k].kind == kind and (events[k].item in single) == part] for kind in ("use", "gain"))
+            for a, b in zip(gone, new):
+                out[a], out[b] = None, ItemEvent(events[b].t, "turn", events[b].item, (events[a].item,))
+    return [e for e in out if e is not None]
+
+
+def _made_there(events: Sequence[ItemEvent], recipe: Mapping[str, tuple[str, str]]) -> list[ItemEvent]:
+    """在装备栏里合的：多了一件成装，前后 PUT_BACK 秒里它的两个散件都没了。它们常常不是同一眼看清楚的。
+    一眼里多出两件以上成装的，是卖了英雄，他身上的回来了，不是现合的。"""
+    out: list[ItemEvent | None] = list(events)
+    many = Counter(e.t for e in events if e.kind == "gain" and e.item in recipe)
+    for k, e in enumerate(events):
+        if e.kind != "gain" or e.item not in recipe or many[e.t] > 1:
+            continue
+        near = sorted((j for j, x in enumerate(out) if x is not None and x.kind == "use" and abs(x.t - e.t) <= PUT_BACK), key=lambda j: abs(out[j].t - e.t))
+        used: list[int] = []
+        for part in recipe[e.item]:
+            used += [j for j in near if out[j].item == part and j not in used][:1]
+        if len(used) == 2:
+            out[k] = ItemEvent(e.t, "craft", e.item, recipe[e.item], kept=True)
+            for j in used:
+                out[j] = None
+    return [e for e in out if e is not None]
+
+
+def _at_once(events: Sequence[ItemEvent], recipe: Mapping[str, tuple[str, str]], single: Collection[str], snap: Snapshot) -> list[ItemEvent]:
+    """同一眼里没了两个以上散件：带到英雄身上合成了。没了三个以上，配法不止一种的，先配平时合得多的。
+    那一眼里有格子刚被挡住的，说不准是不是一起没的，这里不配：stock.py 照先后猜。"""
+    often = sorted(recipe, key=lambda i: (-(snap.item_stats[i].pick if i in snap.item_stats else 0.0), i))
+    out: list[ItemEvent] = []
+    for t, group in groupby(events, key=lambda e: e.t):
+        glance = list(group)
+        parts = Counter(e.item for e in glance if e.kind == "use" and e.item in single and not e.dim)
+        made: list[ItemEvent] = []
+        if not any("reforger" in e.item.lower() for e in glance if e.kind == "use"):       # 刚用了重铸器：少了的散件可能是拿去重铸了
+            while pair := next((i for i in often if not Counter(recipe[i]) - parts), None):
+                made.append(ItemEvent(t, "craft", pair, recipe[pair]))
+                parts.subtract(recipe[pair])
+        spent = Counter(part for e in made for part in e.parts)
+        for e in glance:
+            if e.kind == "use" and not e.dim and spent[e.item] > 0:
+                spent[e.item] -= 1
+            else:
+                made.append(e)
+        out += made
     return out
 
 
@@ -826,11 +913,43 @@ def _second_page(value: dict[str, Any], crew: int, table: TraitTable) -> bool:
     return 2 * value["missing"] + sum(n or (table.first.get(trait, 1) if active else 1) for trait, n, active in value["rows"]) <= crew
 
 
+def _full_height(found: Sequence[Span], crew: Sequence[Span]) -> list[Span]:
+    """最底下几行没亮，字又小又暗，有时候整行没认出来，看着就像没有。前后 CUT_OFF 秒里看到过更全的，上面几行又对得上，照全的算。
+
+    场上人数（crew）变过的不算：换下去一个只带着那几行的人，本来就会少这几行。"""
+    def beside(a: Span, b: Span) -> bool:
+        """a 在前，b 在后：a 快没了的时候和 b 刚出来的时候，场上人数一样。"""
+        return at(crew, max(a.t1 - BESIDE, (a.t0 + a.t1) / 2)) == at(crew, min(b.t0 + BESIDE, (b.t0 + b.t1) / 2))
+
+    out: list[Span] = []
+    for k, span in enumerate(found):
+        value = span.value
+        if not value["missing"] and not _unlit(value):
+            near = [s for s in found[max(0, k - 8):k + 9] if s is not span and s.t0 < span.t1 + CUT_OFF and s.t1 > span.t0 - CUT_OFF
+                    and _begins(s.value, value) and (beside(s, span) if s.t0 < span.t0 else beside(span, s))]
+            value = max((s.value for s in near), key=lambda v: len(v["rows"]) + v["missing"], default=value)
+        out.append(Span(span.t0, span.t1, value))
+    return steady(out)
+
+
+def _begins(whole: Mapping[str, Any], part: Mapping[str, Any]) -> bool:
+    """whole 比 part 多几行，多的都在最底下、没亮，上面几行一样（数字没读出来的不管）。没认出名字的太多了，本来就不能用。"""
+    n = len(part["rows"])
+    return (n <= len(whole["rows"]) and n < len(whole["rows"]) + whole["missing"] and whole["missing"] <= MAX_MISSING and not any(row[2] for row in whole["rows"][n:])
+            and all(a[0] == b[0] and bool(a[2]) == bool(b[2]) and (a[1] == b[1] or None in (a[1], b[1])) for a, b in zip(whole["rows"], part["rows"])))
+
+
+def _unlit(value: Mapping[str, Any]) -> bool:
+    """亮着的羁绊一大半没读出是几个人：整栏挪了位置之类，什么阵容都对得上，看了也白看。"""
+    lit = [n for _, n, active in value["rows"] if active]
+    return len(lit) > 1 and 2 * lit.count(None) > len(lit)
+
+
 def _panels(found: Sequence[Span], t0: float, t1: float, crew: int, table: TraitTable, covered: bool = False) -> tuple[tuple[TraitPanel, float], ...]:
-    """这回合最像“打的时候那一套”的羁绊栏：越靠后、停留越久的越可信，最多给两份。有完整的就不用缺行的，翻到第二页的不用。"""
+    """这回合最像“打的时候那一套”的羁绊栏：越靠后、停留越久的越可信，最多给两份。有完整的就不用缺行的，翻到第二页的、数字没读出来的不用。"""
     total: dict[TraitPanel, float] = {}
     middle = t0 + 0.4 * (t1 - t0)
-    found = [s for s in found if s.t0 < t1 and s.t1 > t0 and not _second_page(s.value, crew, table)]
+    found = [s for s in found if s.t0 < t1 and s.t1 > t0 and not _second_page(s.value, crew, table) and not _unlit(s.value)]
     for whole_only in (True, False):
         for span in found:
             if span.value["missing"] > (0 if whole_only else MAX_MISSING):
@@ -998,9 +1117,11 @@ def fighters(found: Sequence[Reading], known: Collection[str]) -> dict[str, int]
 
 def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, table: TraitTable, end: float, over: bool, covered: bool, live: float | None) -> Game:
     level = levels(readings, end)
-    health, traits, bar = healths(readings, end), spans(readings, "traits", end), spans(readings, "bar", end)
+    health, bar = healths(readings, end), spans(readings, "bar", end)
+    traits = _full_height(spans(readings, "traits", end), spans(readings, "units", end))
     after_fight = teams(readings, timeline)
-    items = benches(readings, end)
+    alive = math.inf if live is None else live
+    items = benches(readings, end, alive)
     results = [r.value for r in readings if r.kind == "result"]
     last = max(reversed(results), key=clearness, default={})
     final = tuple(u for u in last.get("units", ()) if u in table.units)
@@ -1010,7 +1131,11 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     more = gains(gold, events, cost)
     paid = [(s.t0, seen := seen_from(s.t0, t1, bar), income(more, s.value, s.t0, seen)) for s, t1 in zip(timeline, [*starts[1:], end])]
     sold = sales(more, paid, bar, [found[0].t for found in after_fight if found])
-    used = item_events(readings, snap, end)
+    picks = choices(readings, end, snap.name)
+    augments = match_picks(picks, readings, end)
+    changing = next((p.t1 for p in picks if SHUFFLER in (p.picked or "")), -math.inf if any(SHUFFLER in a for a in augments) else math.inf)
+    shuffles = [t for t in starts if t > changing]
+    used = item_events(readings, snap, end, shuffles, alive)
     emblems = emblem_traits(snap)
     rounds: list[Round] = []
     clues: list[Clue | None] = []
@@ -1101,11 +1226,11 @@ def _build_one(timeline: list[Span], readings: list[Reading], snap: Snapshot, ta
     _settle_stars(rounds)
 
     game = Game(rounds, gold=gold)
-    game.picks = choices(readings, end, snap.name)
+    game.picks = picks
     for pick in game.picks:      # 回合号一秒才看一次，取选到一半的时候
         middle = (pick.t0 + pick.t1) / 2
         pick.stage = next((r.stage for r in reversed(rounds) if r.t0 <= middle), rounds[0].stage)
-    game.augments = match_picks(game.picks, readings, end)
+    game.augments = augments
     match_items(game.picks, readings)
     game.copies = dict(Counter(e.unit for r in rounds for e in r.bought))
     # 出局那一下只看得到一眼，后面跟着的数又常常认错，整理血量时会当成闪了一下去掉，所以照原来的读数找。

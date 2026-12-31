@@ -306,6 +306,16 @@ def test_more_than_ten_items_open_a_second_column(en, reader, screen):
     assert reader.traits(seen[0]) == reader.traits(seen[2]) and reader.traits(seen[0])["missing"] == 0
 
 
+def test_the_second_column_is_found_without_its_border(en, reader, screen, monkeypatch):
+    """窗口小的时候第二列的边框太细，看不清：左边满了、右边第一格是装备，就接着看；羁绊名字全都靠右，就是整栏挪过去了。"""
+    many = tuple(sorted(en.items))[:13]
+    seen = [Frame(Painter(en)(replace(screen, items=many[:n]))) for n in (13, 11, 10, 0)]
+    whole = [(reader.items.read(reader.hud, frame), reader.traits(frame)) for frame in seen]
+    monkeypatch.setattr(type(reader.hud), "two_columns", lambda *_: False)
+    assert [(reader.items.read(reader.hud, frame), reader.traits(frame)) for frame in seen] == whole
+    assert [len(items) for items, _ in whole] == [13, 11, 10, 0]
+
+
 def test_an_item_half_covered_is_marked_as_unsure(en, zh, reader, screen):
     """鼠标、拖着的装备压着一点：像它，但是没把握。压得多了就认不出来。"""
     def read(covered: int) -> tuple[str, ...]:

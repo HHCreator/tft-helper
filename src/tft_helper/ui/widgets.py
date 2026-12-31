@@ -418,14 +418,14 @@ class UnitStrip(QWidget):
 class PortraitRow(QWidget):
     """一行小头像，没有名字（鼠标停上去看），比 UnitStrip 省地方。"""
 
-    def __init__(self, icons: IconCache, snap: Snapshot, units: Sequence[str], *, size: int = 20, dimmed: Collection[str] = ()) -> None:
-        """dimmed：这几个画得暗一些。"""
+    def __init__(self, icons: IconCache, snap: Snapshot, units: Sequence[str], *, size: int = 20, dimmed: Collection[str] = (), marked: Collection[str] = ()) -> None:
+        """dimmed：这几个画得暗一些；marked：这几个右上角点个绿点。"""
         super().__init__()
         self.icons = icons
         self.snap = snap
         self.units = tuple(units)
         self.size = size
-        self.dimmed = frozenset(dimmed)
+        self.dimmed, self.marked = frozenset(dimmed), frozenset(marked)
         self.setFixedSize(max(1, len(self.units) * (size + 2) - 2), size)
         self.setToolTip("、".join(snap.name(u) for u in self.units))
         icons.changed.connect(self._icons_changed)
@@ -441,6 +441,10 @@ class PortraitRow(QWidget):
             rect = QRectF(i * (self.size + 2), 0, self.size, self.size)
             p.setOpacity(0.35 if unit in self.dimmed else 1.0)
             draw_framed_portrait(p, rect, self.icons, self.snap, unit, radius=3, border=1.5)
+            if unit in self.marked:
+                p.setPen(QPen(QColor("#10141c"), 1.2))
+                p.setBrush(QColor(GOOD))
+                p.drawEllipse(QRectF(rect.right() - 8.5, rect.top() + .5, 8, 8))
         p.end()
 
 

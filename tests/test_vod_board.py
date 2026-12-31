@@ -63,7 +63,7 @@ def test_same_traits_are_told_apart_by_when_they_were_bought(zh, table):
 
 def test_unclear_twins_are_reported_as_doubtful(zh, table):
     """7 级时两个都可能刷出来，又都没见买过：说不清是谁，把握要低，不能装作确定。"""
-    rest = units("Nasus Mel Thresh Jhin Galio KSante")
+    rest = units("Nasus Mel Thresh Jhin Galio")
     out = solve_game([clue((*rest, unit("Taric")), zh, table, bought=rest)], table)[0]
     assert not out.sure
     assert len(out.doubtful()) == 1 and out.doubtful()[0] in (unit("Taric"), unit("Zac"))
@@ -190,24 +190,25 @@ def test_the_rest_of_the_board_is_still_worked_out(zh, table):
         assert set(out.units) == set(board) and out.agrees and set(out.seen) == set(board[::2]), comp.name
 
 
-def test_old_recordings_need_more_for_the_same_trait(zh, table):
-    """海之歌现在 1 个人就激活，19.1 的录像里要 3 个：两个人时写着没激活，没激活的人数又看不清。"""
+def test_ocean_song_is_not_lit_by_one_or_two(zh, table):
+    """海之歌几个人一档，名字说明里写的是占位的 0，其实 3 个人才亮：两个人时没亮，人数又看不清，也推得出来。"""
+    assert zh.traits["DA_OceanSong19"].breakpoints == (3, 5, 6)
     board = units("Nasus Mel Thresh Jhin Galio Ashe Renekton")
     whole = trait_panel(board, zh, table)
-    rows = sorted((TraitCount(r.trait, None, False) if r.trait == "DA_OceanSong19" else r for r in whole.rows), key=lambda r: not r.active)
-    assert TraitCount("DA_OceanSong19", 2, True) in whole.rows and whole.hidden == 0
-    out = solve_game([Clue(((TraitPanel(tuple(rows), whole.hidden), 1.0),), 7, Counter(board))], table)[0]
+    rows = tuple(TraitCount(r.trait, None, False) if r.trait == "DA_OceanSong19" else r for r in whole.rows)
+    assert TraitCount("DA_OceanSong19", 2, False) in whole.rows and whole.hidden == 0
+    out = solve_game([Clue(((TraitPanel(rows, whole.hidden), 1.0),), 7, Counter(board))], table)[0]
     assert set(out.units) == set(board) and out.agrees
 
 
-def test_a_seen_face_may_bring_a_trait_that_is_not_shown(zh, table):
-    """旧版本的录像里，这个羁绊一个人还没激活，排在后面没显示出来：看到的英雄照样算，没看到的那个也推得出来。"""
+def test_a_trait_beyond_the_nine_rows_may_be_ocean_song(zh, table):
+    """没亮的海之歌排到了 9 行以外：没看到他的头像，也推得出塔里克，不会当成亮着的不可能被藏起来、换成别人。"""
     board = units("Nasus Mel Thresh Jhin Galio KSante Taric")
     whole = trait_panel(board, zh, table)
-    rows = tuple(r for r in whole.rows if r.trait != "DA_OceanSong19")
-    assert len(rows) == len(whole.rows) - 1 and not rows[-1].active
-    out = solve_game([Clue(((TraitPanel(rows, whole.hidden + 1), 1.0),), 7, Counter(board), sure=units("Taric Nasus Mel Jhin Galio KSante"))], table)[0]
-    assert set(out.units) == set(board) and out.agrees
+    assert whole.hidden == 1 and "DA_OceanSong19" not in {r.trait for r in whole.rows}
+    for sure in ((), units("Taric Nasus Mel Jhin Galio KSante"), units("Nasus Mel Jhin Galio KSante")):
+        out = solve_game([Clue(((whole, 1.0),), 7, Counter(board), sure=sure)], table)[0]
+        assert set(out.units) == set(board) and out.agrees
 
 
 def test_a_misread_trait_count_does_not_hide_a_seen_face(zh, table):

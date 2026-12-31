@@ -22,6 +22,7 @@ import numpy as np
 
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.coach import Coach, View
+from tft_helper.dev.collab import Met
 from tft_helper.dev.journal import Journal, Slow
 from tft_helper.dev.routes import Planner
 from tft_helper.dev.shop import MIN_HEIGHT, NOTE_OLD_CLIENT, NOTE_SMALL, NoPicture
@@ -155,6 +156,7 @@ class LiveWatcher:
         self,
         planner: Callable[[], Planner | None],
         *,
+        met: Callable[[], Met | None] = lambda: None,
         covers: Callable[[], Iterable[Rect]] = tuple,
         find_window: Callable[[], GameWindow | None] = find_game_window,
         make_grabber: Callable[[], ScreenGrabber] = make_grabber,
@@ -163,8 +165,8 @@ class LiveWatcher:
         journal: Journal | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """planner：选路要用的数据，还没下载好时返回 None。covers：我们自己的窗口在屏幕上的哪几块。"""
-        self._planner = planner
+        """planner：选路要用的数据，还没下载好时返回 None。met：要不要另外推荐开史密奇、吃合奏，见 coach.Coach。covers：我们自己的窗口在屏幕上的哪几块。"""
+        self._planner, self._met = planner, met
         self._covers = covers
         self._find_window = find_window
         self._make_grabber = make_grabber
@@ -371,6 +373,7 @@ class LiveWatcher:
         if self._due is None or t < self._due:
             return
         self._due, self._looked = None, t
+        self._coach.met = self._met()
         self._view = self._coach.look(t, quiet)
         self.looks += 1
         self._after = self.journal.look(t, self._view, self._coach.planner)

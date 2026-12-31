@@ -15,13 +15,15 @@ tools/mtft.py craft 共用）。
 4. 主 C / 主坦的核心装备（和出场率特别高的装备）还差一个散件的：手里那个散件 **留着**；剩下用不上的散件
    能合 **过渡装** 就先合（通用装备：重伤、通用肉装，大部分阵容都会合，先给前排带着不浪费）。
 5. 已经合好、这个阵容用不上的装备：通用装备算过渡装，先给前排带着；其他的写“这个阵容用不上”。
+6. 破甲、破魔抗、重伤不叠加（effects）：队里有了一件，或者正要合一件，就不再叫人合、留散件等第二件。
 """
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass
-from typing import Callable, Iterable, Mapping, Sequence
+from typing import Callable, Collection, Iterable, Mapping, Sequence
 
 from tft_helper.data.models import Comp
 from tft_helper.data.snapshot import Snapshot
@@ -52,6 +54,9 @@ TANK_SHARE = 0.7
 
 ANTI_HEAL = "重伤"
 TANK = "肉装"
+# 不叠加的效果，照说明里的字认：队里有一件就够，再合一件，它的这个效果就白费了
+SUNDER, SHRED = "破甲", "破魔抗"
+EFFECTS = {SUNDER: re.compile("护甲击碎|sunder", re.I), SHRED: re.compile("魔抗击碎|shred", re.I), ANTI_HEAL: re.compile("重伤|wound", re.I)}
 
 
 @dataclass(frozen=True)
@@ -152,6 +157,21 @@ def _recipe(snap: Snapshot, item_id: str) -> tuple[str, str] | None:
     return item.composition[0], item.composition[1]
 
 
+def ordinary(item: str) -> str:
+    """光明装备的普通版；本来就是普通的原样返回。"""
+    return re.sub("_?Radiant$", "", item)
+
+
+def effects(snap: Snapshot) -> dict[str, str]:
+    """带着不叠加的效果的装备 → 哪种效果（EFFECTS）。光明装备也算；神器里只有免疫重伤的，不算。"""
+    return {i.id: kind for i in snap.items.values() if i.kind in ("craftable", "radiant") for kind, said in EFFECTS.items() if said.search(i.desc)}
+
+
+def had(once: Mapping[str, str], built: Mapping[str, int] | None) -> set[str]:
+    """合好的装备里已经有哪几种不叠加的效果。once 是 effects()。"""
+    return {once[x] for i, n in (built or {}).items() if n > 0 for x in (i, ordinary(i)) if x in once}
+
+
 def generic_items(snap: Snapshot) -> dict[str, str]:
     """通用装备（过渡装）→ 类别：说明里有重伤的是“重伤”；推荐出装里主要给坦克带的是“肉装”。"""
     tank_games: Counter[str] = Counter()
@@ -168,8 +188,7 @@ def generic_items(snap: Snapshot) -> dict[str, str]:
     for item in snap.items.values():
         if item.kind != "craftable" or len(item.composition) != 2 or special & set(item.composition):
             continue
-        desc = item.desc.lower()
-        if "重伤" in desc or "wound" in desc:
+        if EFFECTS[ANTI_HEAL].search(item.desc):
             out[item.id] = ANTI_HEAL
         elif all_games[item.id] and tank_games[item.id] / all_games[item.id] >= TANK_SHARE:
             out[item.id] = TANK
@@ -230,8 +249,8 @@ def comp_needs(snap: Snapshot, comp: Comp, generic: Mapping[str, str] | None = N
 # 一个阵容：散件怎么分
 # ---------------------------------------------------------------------------
 
-def _best_crafts(snap: Snapshot, needs: Sequence[Need], have: Counter[str], allowed: Callable[[Need], bool]) -> list[int]:
-    """散件合哪几件（返回 needs 里的下标），让合得出的装备 value 加起来最大；同样大时重要的先到先得。"""
+def _best_crafts(snap: Snapshot, needs: Sequence[Need], have: Counter[str], allowed: Callable[[Need], bool], once: Mapping[str, str]) -> list[int]:
+    """散件合哪几件（返回 needs 里的下标），让合得出的装备 value 加起来最大；同样大时重要的先到先得。once：效果一样的只合一件。"""
     order = sorted((i for i, n in enumerate(needs) if allowed(n) and _recipe(snap, n.item)), key=lambda i: -needs[i].value)
     rest = [0.0] * (len(order) + 1)
     for k in range(len(order) - 1, -1, -1):
@@ -248,9 +267,10 @@ def _best_crafts(snap: Snapshot, needs: Sequence[Need], have: Counter[str], allo
             return
         i = order[k]
         a, b = _recipe(snap, needs[i].item) or ("", "")
+        effect = once.get(needs[i].item)
         have[a] -= 1
         have[b] -= 1
-        if have[a] >= 0 and have[b] >= 0:
+        if have[a] >= 0 and have[b] >= 0 and not (effect and any(once.get(needs[j].item) == effect for j in chosen)):
             chosen.append(i)
             dfs(k + 1, value + needs[i].value)
             chosen.pop()
@@ -268,9 +288,11 @@ def plan_comp(
     components: Mapping[str, int],
     built: Mapping[str, int] | None = None,
     generic: Mapping[str, str] | None = None,
+    once: Mapping[str, str] | None = None,
 ) -> CompPlan:
-    """components：手里的散件（id → 个数）；built：已经合好的装备（id → 个数）。"""
+    """components：手里的散件（id → 个数）；built：已经合好的装备（id → 个数）。generic、once 是算好的 generic_items、effects。"""
     generic = generic_items(snap) if generic is None else generic
+    once = effects(snap) if once is None else once
     needs = comp_needs(snap, comp, generic)
     carry, tank = main_units(snap, comp, generic)
 
@@ -284,31 +306,35 @@ def plan_comp(
             done.append(need)
         else:
             open_needs.append(need)
+    done_with = had(once, built)
+    open_needs = [n for n in open_needs if once.get(n.item) not in done_with]
 
     # 2. 散件合哪几件
     have = Counter({k: v for k, v in components.items() if v > 0})
-    picked = set(_best_crafts(snap, open_needs, have, lambda n: n.core or n.weight >= CRAFT_MIN_WEIGHT))
+    picked = set(_best_crafts(snap, open_needs, have, lambda n: n.core or n.weight >= CRAFT_MIN_WEIGHT, once))
     craft = [n for i, n in enumerate(open_needs) if i in picked]
     for need in craft:
         a, b = _recipe(snap, need.item) or ("", "")
         have[a] -= 1
         have[b] -= 1
+    done_with |= {once[n.item] for n in craft if n.item in once}
     open_needs = [n for i, n in enumerate(open_needs) if i not in picked]
 
     # 3. 核心装备差一个散件的：留着那个散件
     keep: list[Reserve] = []
     for need in sorted(open_needs, key=lambda n: -n.value):
-        if not (need.core or need.weight >= KEEP_MIN_WEIGHT):
+        if not (need.core or need.weight >= KEEP_MIN_WEIGHT) or once.get(need.item) in done_with:
             continue
         a, b = _recipe(snap, need.item) or ("", "")
         for part, other in ((a, b), (b, a)):
             if have[part] > 0:
                 have[part] -= 1
                 keep.append(Reserve(need, part, other))
+                done_with |= {once[need.item]} if need.item in once else set()
                 break
 
     # 4. 剩下的散件能合过渡装就先合（这个阵容也想要的在前，然后按全局出场多少）
-    slam = _slams(snap, have, generic, {n.item: n.unit for n in reversed(needs) if n.unit})
+    slam = _slams(snap, have, generic, {n.item: n.unit for n in reversed(needs) if n.unit}, once, done_with)
 
     spare = tuple(sorted(have.elements(), key=_component_order(snap)))
     unused = tuple(built_left.elements())
@@ -320,24 +346,26 @@ def plan_comp(
     )
 
 
-def _slams(snap: Snapshot, have: Counter[str], generic: Mapping[str, str], wanted: Mapping[str, str]) -> list[Slam]:
-    """用 have 里的散件合过渡装（会从 have 里扣掉）：wanted（装备 → 谁带）里有的在前，然后按全局出场多少。"""
+def _slams(snap: Snapshot, have: Counter[str], generic: Mapping[str, str], wanted: Mapping[str, str], once: Mapping[str, str], done_with: Collection[str]) -> list[Slam]:
+    """用 have 里的散件合过渡装（会从 have 里扣掉）：wanted（装备 → 谁带）里有的在前，然后按全局出场多少。done_with 里的效果已经有了，不再合。"""
     candidates = sorted(
         generic,
         key=lambda i: (i not in wanted, -(snap.item_stats[i].pick if i in snap.item_stats else 0.0), i),
     )
     out: list[Slam] = []
+    got = set(done_with)
     progress = True
     while progress:
         progress = False
         for item in candidates:
             a, b = _recipe(snap, item) or ("", "")
-            if not a:
+            if not a or once.get(item) in got:
                 continue
             have[a] -= 1
             have[b] -= 1
             if have[a] >= 0 and have[b] >= 0:
                 out.append(Slam(item, generic[item], wanted.get(item, "")))
+                got |= {once[item]} if item in once else set()
                 progress = True
                 break
             have[a] += 1
@@ -370,9 +398,9 @@ def recommend(
 ) -> Advice:
     """推荐的阵容（合得出主 C / 主坦的核心装备，合得多、权重大的在前，一样时平均名次好的在前），
     不够 close 个时再列几个只差一个散件的。"""
-    generic = generic_items(snap)
-    plans = [plan_comp(snap, c, components, built, generic) for c in (comps if comps is not None else snap.visible_comps())]
+    generic, once = generic_items(snap), effects(snap)
+    plans = [plan_comp(snap, c, components, built, generic, once) for c in (comps if comps is not None else snap.visible_comps())]
     good = sorted((p for p in plans if p.recommended), key=lambda p: (-p.rank, p.comp.avg))[:top]
     near = sorted((p for p in plans if p.close), key=lambda p: (-p.rank, p.comp.avg))
-    slams = _slams(snap, Counter({k: v for k, v in components.items() if v > 0}), generic, {})
+    slams = _slams(snap, Counter({k: v for k, v in components.items() if v > 0}), generic, {}, once, had(once, built))
     return Advice(tuple(good), tuple(near[: max(0, close - len(good))]), generic, tuple(slams))

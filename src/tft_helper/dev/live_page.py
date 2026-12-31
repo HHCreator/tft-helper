@@ -6,8 +6,10 @@
 - 现在的局面：第几回合、几级、多少金币、血量、连赢（连输）几回合。小窗盖住了哪样，也写在这里；
 - 正在几选一时，每张海克斯（锻造器里的每件装备）好在哪、选哪张；
 - 首选哪条路、为什么：换过的写哪回合换的；看过别人的棋盘以后，写它的主 C、主坦有几家在用；
-- 这回合升不升级、搜不搜牌、留几块钱；场上换谁能多开羁绊，来了后期的牌要不要上；
+- 这回合升不升级、搜不搜牌、留几块钱；
+- 不套哪个阵容，手里的牌现在怎么组最能打（要换上的点个绿点），先换谁、好在哪；再来哪张最好，备战席上留谁；
 - 现在该留意的别的事，急的在前；
+- 打开了“另外推荐开史密奇、吃合奏”的（guests.py）：这几样现在怎么弄，手里还没有的人点个绿点；
 - 打完野怪到几-1 时，几条路并排比：能合的核心装备、场上留得下几个、主 C 凑得齐的机会、最晚哪回合转；
 - 三条路，和“选路”页的一样：三条一直都列着，首选只是现在最合的一条。
 
@@ -25,10 +27,13 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QVB
 
 from tft_helper.dev import follow, wording
 from tft_helper.dev.coach import View
+from tft_helper.dev.collab import Met
 from tft_helper.dev.journal import Journal
 from tft_helper.dev.replay import Replay
 from tft_helper.dev.routes import Planner, round_text
 from tft_helper.dev.routes_page import RouteCard, RoutesPage, card_augments_html, card_keys_html, card_why_html, flow_box
+from tft_helper.dev.shop import ShopView
+from tft_helper.dev.shop_marks import ShopFeature
 from tft_helper.dev.tips import Scene, Tip, Weighing
 from tft_helper.dev.watch import NOTE_WATCHING, LiveView, LiveWatcher
 from tft_helper.data.snapshot import Snapshot
@@ -41,10 +46,10 @@ from tft_helper.ui.widgets import ItemTile, PortraitRow
 from tft_helper.vision.screen import Rect, window_rect
 from tft_helper.vod.store import READINGS
 
-SETTING = "live_advice"
+SETTING, GUESTS = "live_advice", "live_guests"
 RETRY_MS = 30_000                        # 阵容详情没下载下来，隔这么久再试一次
-KIND_COLORS = {"买": GOOD, "换下": LINK, "解锁": "#dc96ff", "选秀": STAR, "合装备": "#62b0f5", "给谁带": "#62b0f5", "攒钱": GOOD, "搜牌": WARN, "先拿着": DIM,
-               "升级": "#4da3ff", "场上": LINK, "交装备": "#62b0f5", "同行": "#ff9f43"}
+KIND_COLORS = {"买": GOOD, "换下": LINK, "解锁": "#dc96ff", "选秀": STAR, "合装备": "#62b0f5", "缺": WARN, "给谁带": "#62b0f5", "攒钱": GOOD, "搜牌": WARN, wording.TEAM: GOOD, "最该找": STAR, "备战席": DIM,
+               "升级": "#4da3ff", "场上": LINK, "交装备": "#62b0f5", "同行": "#ff9f43", "合奏": "#19e3ff", "史密奇": "#dc96ff", "后期": STAR}
 MOST_PICTURES = 3                        # 一句提醒前面最多画几个图标
 WAITING = "进了对局会自己开始看：前三条路从 2-1 起列，要开着游戏的“窗口化”。"
 
@@ -139,6 +144,22 @@ class TipRow(QWidget):
         row.addWidget(self.label, 1)
 
 
+class TeamRow(QWidget):
+    """一句话下面画一整行头像，不在 board 里的点个绿点：手里最能打的一套，点的是现在不在场上的。"""
+
+    def __init__(self, icons: IconCache, planner: Planner, tip: Tip, board: Sequence[str]) -> None:
+        super().__init__()
+        self.tip = tip
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(3)
+        self.label = rich_label(f"{span(tip.kind, KIND_COLORS.get(tip.kind, LINK), bold=True)}　{e(tip.text)}")
+        column.addWidget(self.label)
+        icons.prefetch(tip.units)
+        self.team = PortraitRow(icons, planner.snap, tip.units, size=26, marked=set(tip.units) - set(board))
+        column.addWidget(self.team)
+
+
 class LivePage(QWidget):
     open_comp = Signal(str)
 
@@ -146,8 +167,9 @@ class LivePage(QWidget):
         super().__init__()
         self.icons = icons
         self.live = LiveView()
-        self.plans: list[TipRow] = []            # 升级、搜牌、场上换谁
+        self.plans: list[TipRow | TeamRow] = []  # 升级、搜牌，手里的牌怎么组、场上换谁
         self.tips: list[TipRow] = []
+        self.guests: list[TipRow | TeamRow] = []         # 另外说的：开史密奇、吃合奏
         self.cards: list[RouteCard] = []
         self._shown: dict[str, Any] = {}         # 每一块现在显示的是照什么画的：没变的不重画，不然滚动、悬停都会断
         layout = QVBoxLayout(self)
@@ -181,8 +203,8 @@ class LivePage(QWidget):
         inner.addWidget(self.pick)
         self.crowd = rich_label()
         inner.addWidget(self.crowd)
-        self.plan_list, self.tip_list = QVBoxLayout(), QVBoxLayout()
-        for rows in (self.plan_list, self.tip_list):
+        self.plan_list, self.tip_list, self.guest_list = QVBoxLayout(), QVBoxLayout(), QVBoxLayout()
+        for rows in (self.plan_list, self.tip_list, self.guest_list):
             rows.setSpacing(5)
             rows.addStretch(0)
             inner.addLayout(rows)
@@ -210,8 +232,13 @@ class LivePage(QWidget):
         crowd = wording.crowd(planner, view) if planner else ""
         _put(self.crowd, f"{span('同行', KIND_COLORS['同行'], bold=True)}　{e(crowd)}" if crowd else "")
         plans = wording.plans(planner, view) if planner else ()
-        self._fill("plans", (plans, planner), self.plan_list, self.plans, lambda: [TipRow(self.icons, planner, tip) for tip in plans])
+        board = view.now.board if view.now else ()
+        self._fill("plans", (plans, planner, board), self.plan_list, self.plans,
+                   lambda: [TeamRow(self.icons, planner, tip, board) if tip.kind == wording.TEAM and tip.units else TipRow(self.icons, planner, tip) for tip in plans])
         self._fill("tips", (view.tips, planner), self.tip_list, self.tips, lambda: [TipRow(self.icons, planner, tip) for tip in view.tips])
+        mine = follow.held(view.now.hand) if view.guests else frozenset()
+        self._fill("guests", (view.guests, planner, mine if view.guests else None), self.guest_list, self.guests,
+                   lambda: [(TeamRow(self.icons, planner, tip, mine) if len(tip.units) > MOST_PICTURES else TipRow(self.icons, planner, tip)) for tip in view.guests])
         if self._changed("weighing", (view.weighing, planner)):
             titles = Scene(planner, view.now, view.routes).titles if view.weighing else {}
             _put(self.weighing, weighing_html(titles, view.weighing, planner.name if planner else str))
@@ -237,7 +264,7 @@ class LivePage(QWidget):
             return None
         hand = view.now.hand
         mine = follow.held(hand)
-        return planner, [(r.comp.id, r.items, r.ready, card_why_html(planner, mine, r), card_keys_html(planner, hand, r, view.now.unlocked), card_augments_html(planner, hand, r),
+        return planner, [(r.comp.id, r.items, r.ready, card_why_html(planner, hand, r), card_keys_html(planner, hand, r, view.now.unlocked), card_augments_html(planner, hand, r),
                           [(u, u in mine) for u in follow.fillers(planner, hand, r.comp)]) for r in view.routes]
 
     def _cards(self, view: View, planner: Planner | None) -> list[RouteCard]:
@@ -251,7 +278,7 @@ class LivePage(QWidget):
 
     def text(self) -> str:
         """这一页现在显示的文字（测试用）。"""
-        labels = [self.now, self.note, self.lost, self.after, self.choice, self.pick, self.crowd, *(t.label for t in (*self.plans, *self.tips)),
+        labels = [self.now, self.note, self.lost, self.after, self.choice, self.pick, self.crowd, *(t.label for t in (*self.plans, *self.tips, *self.guests)),
                   self.weighing, *(x for c in self.cards for x in (c.label, c.why, c.team, c.keys, c.augments))]
         return "\n".join(label.text() for label in labels if not label.isHidden())
 
@@ -274,22 +301,30 @@ class LiveWorker(ScreenWorker):
         super().__init__(self._make_one, LiveView, "tft-dev-live")
         self.planner = planner
         self.tape: Path | None = None            # 放哪个录像；空的就是看游戏画面
+        self.guests = False                      # 要不要另外推荐开史密奇、吃合奏
+        self.shop: Callable[[], ShopView] = ShopView         # 购买框里认到的
         self._covers, self._make_watcher = covers, make_watcher
 
     def _make_one(self) -> Any:
         if self.tape is not None:
-            return Replay(self.tape, self.planner)
-        return self._make_watcher(self.planner, covers=self._covers, journal=Journal(dev_dir() / "live"))
+            return Replay(self.tape, self.planner, met=lambda: Met() if self.guests else None)         # 录像里只看得到羁绊栏
+        return self._make_watcher(self.planner, met=self._met, covers=self._covers, journal=Journal(dev_dir() / "live"))
+
+    def _met(self) -> Met | None:
+        """购买框里见过的合奏；没打开选项是 None。后台线程里调用。"""
+        view = self.shop()
+        return Met(view.collab, view.groups) if self.guests else None
 
 
 class LiveFeature(QObject):
     """⋯ 菜单里的开关（默认开，关了会记住）、后台线程和“实时”页。阵容详情和“选路”页用同一份。"""
 
-    def __init__(self, window: Overlay, routes: RoutesPage, worker: LiveWorker | None = None) -> None:
+    def __init__(self, window: Overlay, routes: RoutesPage, shop: ShopFeature, worker: LiveWorker | None = None) -> None:
         super().__init__(window)
-        self.window, self.routes = window, routes
+        self.window, self.routes, self.shop = window, routes, shop
         self.hwnd = int(window.winId())
         self.worker = worker or LiveWorker(lambda: routes.planner, self._covers)
+        self.worker.shop = lambda: shop.worker.view
         self.page = LivePage(window.icons)
         self.tab = window.add_page("实时", self.page)
         self._told: tuple = ()                   # 上一次看这一页时首选和提醒是什么：变了就在标签上点一下
@@ -297,12 +332,16 @@ class LiveFeature(QObject):
         self.action.setCheckable(True)
         self.action.setChecked(bool(window.settings.get(SETTING, True)))
         self.action.toggled.connect(self._toggled)
+        self.guest_action = QAction("实时建议里另外推荐开史密奇、吃合奏（开发者）", window.menu)
+        self.guest_action.setCheckable(True)
+        self.guest_action.setChecked(bool(window.settings.get(GUESTS, False)))
+        self.guest_action.toggled.connect(lambda on: (window.settings.set(GUESTS, on), self._ask_shop()))
         self.replay_action = QAction("放一局认过的录像…（开发者）", window.menu)
         self.replay_action.triggered.connect(lambda _c=False: self.choose())
         actions = window.menu.actions()
         before = actions[actions.index(window.dev_action) + 1]
-        window.menu.insertAction(before, self.action)
-        window.menu.insertAction(before, self.replay_action)
+        for action in (self.action, self.guest_action, self.replay_action):
+            window.menu.insertAction(before, action)
         self.worker.changed.connect(self._show)
         self.page.open_comp.connect(window.open_comp)
         window.pages.currentChanged.connect(lambda _i: self._mark())
@@ -313,7 +352,13 @@ class LiveFeature(QObject):
         self.retry.setInterval(RETRY_MS)
         self.retry.timeout.connect(self._need_routes)
         window.store.loaded.connect(self._loaded)
+        self._ask_shop()
         self._show(self.worker.view)
+
+    def _ask_shop(self) -> None:
+        """要不要另外推荐开史密奇、吃合奏。合奏是哪几个得看购买框，标记关着也要看。"""
+        self.worker.guests = self.guest_action.isChecked()
+        self.shop.want(self.worker.guests and self.action.isChecked())
 
     def _covers(self) -> list[Rect]:
         """小窗在屏幕上的位置。后台线程里调用。"""
@@ -336,6 +381,7 @@ class LiveFeature(QObject):
 
     def _toggled(self, on: bool) -> None:
         self.window.settings.set(SETTING, on)
+        self._ask_shop()
         if not on:
             self.worker.stop()
             self.worker.tape = None

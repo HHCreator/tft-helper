@@ -6,16 +6,18 @@
 from __future__ import annotations
 
 from tft_helper.dev.coach import View
-from tft_helper.dev.lineup import heir_text, swap_text
+from tft_helper.dev.lineup import Stand, heir_text, swap_text
 from tft_helper.dev.routes import Planner
 from tft_helper.dev.tips import Tip, contested_units
 
 HEAVY = 0.4                   # 同行让首选差这么多名以上，说可以改看哪条
 SAFE = 0.15                   # 别的路差不到这么多，算没人抢
+OPENED, BENCH = 5, 4          # 开着的羁绊最多写几个；备战席上留着的、用不上的各最多写几个
+TEAM = "现组"                 # 这一句画成一整行头像
 
 
 def plans(planner: Planner, view: View) -> tuple[Tip, ...]:
-    """这回合怎么打：升不升级、搜不搜牌，场上换谁。"""
+    """这回合怎么打：升不升级、搜不搜牌，手里的牌怎么组、场上换谁。"""
     return (*money(view), *field(planner, view))
 
 
@@ -29,16 +31,32 @@ def money(view: View) -> tuple[Tip, ...]:
 
 
 def field(planner: Planner, view: View) -> tuple[Tip, ...]:
-    """场上换谁，装备交给谁，来了贵的牌为什么先不上。"""
+    """不套哪个阵容，手里的牌现在怎么组最能打；先换谁，装备交给谁，来了贵的牌为什么先不上；再来哪张最好，备战席上留谁。"""
     stand, name = view.stand, planner.name
     if stand is None:
         return ()
-    rows = [Tip("场上", swap_text(stand.swap, name, stand.up), units=stand.swap.into)] if stand.swap else []
+    rows = [Tip(TEAM, _team(planner, view, stand), units=stand.units if stand.swap else ())]
+    if stand.swap:
+        rows.append(Tip("场上", ("先 " if stand.later else "") + swap_text(stand.swap, name, stand.up), units=stand.swap.into))
     if stand.heirs:
         rows.append(Tip("交装备", heir_text(stand, name), units=tuple(new for _, new in stand.heirs)))
     if stand.no:
         rows.append(Tip("场上", stand.no))
+    if stand.finds:
+        rows.append(Tip("最该找", "、".join(f"{name(x.unit)}" + (f"（{x.why}）" if x.why else "") for x in stand.finds), units=tuple(x.unit for x in stand.finds)))
+    names = lambda units: "、".join(map(name, units[:BENCH]))  # noqa: E731
+    bench = [f"{names(stand.keep)} 先别卖" if stand.keep else "", f"{names(stand.spare)} 多半用不上，缺钱可以卖" if stand.spare else ""]
+    if any(bench):
+        rows.append(Tip("备战席", "；".join(filter(None, bench)), units=stand.keep[:BENCH]))
     return tuple(rows)
+
+
+def _team(planner: Planner, view: View, stand: Stand) -> str:
+    """手里最能打的那一套开着什么羁绊。一个人就有的不写。"""
+    traits = planner.snap.traits
+    opened = [f"{planner.name(t)} {traits[t].breakpoints[tier - 1]}" for t, tier in stand.tiers if t in traits and traits[t].breakpoints[tier - 1] > 1][:OPENED]
+    head = "场上这套已经是手里最能打的" if not stand.swap else "手里最能打的一套" + ("（升完级）" if stand.up else "")
+    return head + (f"，{'还' if stand.swap is None else ''}开着 {'、'.join(opened)}" if opened else "")
 
 
 def crowd(planner: Planner, view: View) -> str:

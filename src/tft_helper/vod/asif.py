@@ -1,18 +1,19 @@
 """拿认过的录像当正在打的对局考一遍（只离线用，不打包）：每到一个时刻只给它当时已经有的读数，看小窗那时会列哪三条路、说什么。
 
-    python -m tft_helper.vod.asif 放读数的文件夹 [--kept 2 4] [--margin 1 1.5] [--stay 0 0.3] [--grow 0 0.5] [--trace 5] [--limit 20]
+    python -m tft_helper.vod.asif 放读数的文件夹 [--kept 2 4] [--margin 1 1.5] [--stay 0 0.3] [--grow 0 0.5] [--trace 5] [--limit 20] [--guests]
 
 打出来的是一张小表，一局一局的不写：
 
 - 每个定阵点，他最后走的那条在不在前三条里、是不是首选；后面括号里是看完整局再回头算的，两个数差多少就是“只看到现在”亏了多少；
 - 首选一局换几次、在哪个阶段换、换的时候发生了什么、有几次是换回刚换掉的，前三条一局换几次：喊来喊去的话没法用；
-- 升不升级、搜不搜牌、场上换谁、临时主 C 主坦是谁，一局改口几次，其中几次又改回刚说过的、几次是几秒里就改回去的；
+- 升不升级、搜不搜牌、手里的牌怎么组、场上换谁、最该找谁、临时主 C 主坦是谁，一局改口几次，其中几次又改回刚说过的、几次是几秒里就改回去的；
 - 说出来的话他照着做的有几成，和不说的时候、随便挑的时候比；
 - 明显的错：叫人合装备栏里合不出的装备，已经解锁了还说没解锁，没打完就当打完了；
 - 算一次要多久。
 
 照这张表只调和“看画面”有关的数：备战席上的留几回合（kept）、换首选要高出几分（margin）、每换过一次再多要几分（grow）、
 换列着的三条要高出几分（stay）。选路的分量不在这里动（follow.WEIGHTS）。--trace 5 把首选换了 5 次以上的局每次怎么换的写出来。
+--guests 打开“另外推荐开史密奇、吃合奏”再考，这几句也数改口几次。读数里没有购买框上的合奏标记，是哪几个只能从羁绊栏推。
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from typing import Callable, Iterator, Sequence
 
 from tft_helper.data.models import Comp
 from tft_helper.dev.coach import GROW, MARGIN, STAY, Coach, Cue, Seen, View
+from tft_helper.dev.collab import Met
 from tft_helper.dev.follow import in_time, points, same_line
 from tft_helper.dev.routes import Planner
 from tft_helper.dev.tips import DEAR
@@ -39,12 +41,13 @@ from tft_helper.vod.now import KEPT
 from tft_helper.vod.reader import Reading
 from tft_helper.vod.stock import Stock, stocks
 from tft_helper.vod.unlock import first_seen
+from tft_helper.wide import SMEECH
 
 SPOTS = ("2-2", "2-5", "3-2", "3-5", "4-2")
 SETTLE = 0.5                  # 秒：读数变了以后等这么久再算，小窗也这样（dev/watch.py）
 AFTER_PICK = 2.0              # 秒：海克斯选完这么久，棋盘边上才看得到
-JUST = 0.2                    # 秒：他合装备以前这么久，小窗上写着什么
 LATE = (4, 1)                 # 从这回合起钱多、牌刷得多，买牌和前面分开数
+BUYS = ("首选用得上", "别的路用得上", "只为现在能变强")       # 为什么叫人买
 ENDED = 5.0                   # 秒：比真的打完早这么多就说打完了，算看错
 QUICK = 5.0                   # 秒：说了还不到这么久又改回去的，人跟不上
 
@@ -137,7 +140,7 @@ class _Look:
     t: float
     stage: str
     crafts: tuple[str, ...]              # 说能合哪几件
-    choices: int                         # 那时装备栏里一共合得出几种
+    bench: tuple[str, ...]               # 那时装备栏里有什么
     wish: tuple[str, ...]                # 选秀想要哪几种散件
 
 
@@ -148,7 +151,7 @@ class _Paper:
         self.coach, self.wait, self.full = coach, wait, full
         self.out = Played()
         self.told: dict[tuple[str, str, str], float] = {}          # (哪种提醒, 哪回合, 说的是谁) → 几点说的
-        self.first: set[tuple[str, str]] = set()                   # 叫人买的里面，首选用得上的：(哪回合, 谁)
+        self.whose: dict[tuple[str, str], str] = {}                # 叫人买的，(哪回合, 谁) → 为什么买：首选、别的路用得上，还是只为现在能变强
         self.locked: dict[str, tuple[str, bool]] = {}              # 说过还没解锁的英雄 → (头一次是哪回合说的, 是不是首选要的)
         self.over: list[tuple[float, str]] = []                    # 几点、哪回合说打完了
         self.looks: list[_Look] = []
@@ -184,19 +187,22 @@ class _Paper:
         for tip in view.tips:
             for about in tip.units[:1] if tip.kind == "买" else tip.items:
                 self.told.setdefault((tip.kind, view.now.stage, about), t)
-                if tip.kind == "买" and about in pick.units:
-                    self.first.add((view.now.stage, about))
+                if tip.kind == "买":
+                    self.whose.setdefault((view.now.stage, about), BUYS[0 if about in pick.units else 1 if any(about in c.units for c in three) else 2])
             if tip.kind == "解锁":
                 self.locked.setdefault(tip.units[0], (view.now.stage, tip.units[0] in self.coach.planner.main(pick)))
             self.told.setdefault(("", view.now.stage, " ".join(tip.about)), t)
         items = {kind: tuple(i for tip in view.tips if tip.kind == kind for i in tip.items) for kind in ("合装备", "选秀")}
-        self.looks.append(_Look(t, view.now.stage, items["合装备"], _choices(self.coach.planner, view.now.bench), items["选秀"]))
+        self.looks.append(_Look(t, view.now.stage, items["合装备"], view.now.bench, items["选秀"]))
 
     def _listen(self, t: float, view: View) -> None:
         """和刚才说的不一样，就是改口。"""
         spend, stand = view.spend, view.stand
+        crafts = tuple(sorted(i for tip in view.tips if tip.kind == "合装备" for i in tip.items))
         for kind, now in (("升级", spend and spend.up), ("搜牌", spend and spend.rolling), ("场上换谁", stand and stand.swap and (stand.swap.into, stand.swap.out)),
-                          ("临时主 C 主坦", stand and (stand.carry, stand.tank))):
+                          ("临时主 C 主坦", stand and (stand.carry, stand.tank)), ("能合什么", crafts), ("现组", stand and frozenset(stand.units)),
+                          ("最该找", stand and frozenset(x.unit for x in stand.finds)), ("备战席", stand and (frozenset(stand.keep), frozenset(stand.spare))),
+                          *_guests(self.coach.planner, view)):
             told = self._words.setdefault(kind, [(t, now)])
             if told[-1][1] != now:
                 self.out.turns[kind] += 1
@@ -206,13 +212,22 @@ class _Paper:
                 self._words[kind] = [told[-1], (t, now)]
 
 
+def _guests(planner: Planner, view: View) -> Iterator[tuple[str, object]]:
+    """另外推荐的那几句：合奏开不开、上谁，史密奇要哪几个，后期怎么转。留意谁跟着商店变，不算改口。"""
+    if view.guests:
+        smeech = planner.name(SMEECH)
+        yield "合奏", next((x.text.split("留意")[0] for x in view.guests if x.kind not in (smeech, "后期")), "")
+        yield smeech, next((frozenset(x.units) for x in view.guests if x.kind == smeech), None)
+        yield "后期", tuple(x.text.split("。")[0] for x in view.guests if x.kind == "后期")
+
+
 def _why(before: Cue | None, after: Cue | None, old: Comp, three: Sequence[Comp], coach: Coach, view: View) -> str:
     """首选换了的这一刻，局面里什么变了。old 是原来的首选，three 是现在列着的。"""
     if before is None or after is None:
         return "别的"
     if not any(same_line(old, c) for c in three):
         return "原来那条挤下去了" if old.id in coach.going or in_time(coach.planner, view.now.hand, old) else "原来那条来不及了"
-    changed = [name for name, a, b in zip(("新的一回合", "凑出两星", "四费五费", "纹章", "选完海克斯", "有人抢"), before, after) if a != b]
+    changed = [name for name, a, b in zip(("新的一回合", "凑出两星", "四费五费", "纹章", "选完海克斯", "有人抢", "神器"), before, after) if a != b]
     return changed[-1] if changed else "别的"
 
 
@@ -241,7 +256,7 @@ def _judge(out: Played, game: Game, held: Sequence[Stock], readings: Sequence[Re
             continue
         if kind == "买":
             r = game.rounds[order[stage]]
-            which = ("首选" if (stage, about) in paper.first else "别的路") + ("早" if r.key < LATE else "晚")
+            which = paper.whose[stage, about] + ("早" if r.key < LATE else "晚")
             out.said[which] += 1
             out.done[which] += any(e.unit == about and e.t >= t - 1 for e in r.bought)
         elif kind == "合装备":                       # 看完整局再看，那一刻装备栏里是不是真有这两个散件
@@ -252,13 +267,14 @@ def _judge(out: Played, game: Game, held: Sequence[Stock], readings: Sequence[Re
         for e in r.items:
             if e.kind != "craft":
                 continue
-            look = next((x for x in reversed(paper.looks) if x.t <= e.t - JUST), None)
+            # 合之前最后一眼看到的，那时两个散件都还在装备栏里：拖着散件的时候也算一次，那一次已经不写了
+            look = next((x for x in reversed(paper.looks) if x.t <= e.t and not Counter(snap.items[e.item].composition) - Counter(x.bench)), None)
             if look is None or not look.crafts:
                 out.others["没说就合的"] += 1
                 continue
             out.said["合装备"] += 1
             out.done["合装备"] += e.item in look.crafts
-            out.luck["合装备"] += min(1.0, len(look.crafts) / max(1, look.choices))
+            out.luck["合装备"] += min(1.0, len(look.crafts) / max(1, _choices(paper.coach.planner, look.bench)))
         for u in {u for o in r.offers for u in o.units if u and snap.unit_cost(u) >= DEAR}:
             if ("买", r.stage, u) not in paper.told and r.key >= (2, 1):
                 when = "早" if r.key < LATE else "晚"
@@ -326,8 +342,8 @@ def table(found: Sequence[Played], words: str, short: bool = False) -> list[str]
                + "，".join(f"{kind} {n / len(found):.1f}（{returns[kind] / len(found):.1f}，{quick[kind] / len(found):.1f}）" for kind, n in turns.items()))
     said, done, luck, others = (sum((getattr(p, name) for p in found), Counter()) for name in ("said", "done", "luck", "others"))
     for when, words in (("早", "二、三阶段"), ("晚", "四阶段起")):
-        out.append(f"  “买”（{words}）首选用得上的他买了 {share(done['首选' + when], said['首选' + when])}，别的路用得上的 {share(done['别的路' + when], said['别的路' + when])}；"
-                   f"没提醒的四费五费 {share(others['买了' + when], others['见到' + when])}")
+        out.append(f"  “买”（{words}）他买了：" + "，".join(f"{why}的 {share(done[why + when], said[why + when])}" for why in BUYS)
+                   + f"；没提醒的四费五费 {share(others['买了' + when], others['见到' + when])}")
     for kind, what, against in (
         ("合装备", "“合装备”他在装备栏里合了 {n} 件时小窗写着，在里面的", f"随便猜大约 {luck['合装备'] / max(1, said['合装备']):.0%}；小窗没写时合的 {others['没说就合的']} 件"),
         ("选秀", "“选秀”列了 {n} 次，他拿的在里面的", "列三种散件，随便猜大约三成半"),
@@ -384,11 +400,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--trace", type=int, default=0, metavar="几次", help="首选换了这么多次以上的局，把每次怎么换的写出来（只写第一种）")
     p.add_argument("--every", type=float, default=1.0, metavar="秒", help="最快隔多少秒算一次（默认 1）")
     p.add_argument("--limit", type=int, default=0, metavar="几局", help="只考前面几局")
+    p.add_argument("--guests", action="store_true", help="打开“另外推荐开史密奇、吃合奏”再考")
     args = p.parse_args(argv)
 
     def crowd(planner: Planner) -> dict[str, Coach]:
-        return {f"备战席留 {kept} 回合，换首选高出 {margin} 分（每换一次加 {grow}），换列着的高出 {stay} 分": Coach(planner, margin=margin, stay=stay, grow=grow, kept=kept)
-                for kept in args.kept for margin in args.margin for grow in args.grow for stay in args.stay}
+        minds = {f"备战席留 {kept} 回合，换首选高出 {margin} 分（每换一次加 {grow}），换列着的高出 {stay} 分": Coach(planner, margin=margin, stay=stay, grow=grow, kept=kept)
+                 for kept in args.kept for margin in args.margin for grow in args.grow for stay in args.stay}
+        for coach in minds.values():
+            coach.met = Met() if args.guests else None
+        return minds
 
     session = cli.Session(False)
     try:

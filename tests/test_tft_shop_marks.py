@@ -261,6 +261,27 @@ def test_menu_switch_is_remembered(desk, snap):
     assert again.worker.calls == ["start"] and again.window.settings.get(SETTING) is True
 
 
+def test_it_keeps_looking_for_the_live_page(desk, snap):
+    """标记关着，“实时”页要用认到的合奏：接着看购买框，只是什么都不画。"""
+    feature = desk()
+    window = feature.window
+    feature.action.trigger()
+    feature.want(True)
+    assert "start" not in feature.worker.calls                                       # 数据还没下载好
+    window.store.loaded.emit(snap)
+    assert feature.worker.calls[-1] == "start"
+    feature.worker.changed.emit(view(Rect(0, 0, 1920, 1080), Kayn="owned", Annie="collab"))
+    assert not feature.marks.isVisible() and "关掉了" in feature.page.note.text() and window.tab_buttons[feature.tab].text() == "合奏"
+    before = len(feature.worker.calls)
+    feature.want(True)
+    assert len(feature.worker.calls) == before
+    feature.action.trigger()
+    feature.want(False)
+    assert "stop" not in feature.worker.calls[before:]                               # 标记开着，还得看
+    feature.action.trigger()
+    assert feature.worker.calls[-1] == "stop"
+
+
 def test_switching_on_waits_for_the_data(desk):
     feature = desk(Settings())
     feature.action.trigger()

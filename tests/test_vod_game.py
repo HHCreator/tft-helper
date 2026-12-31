@@ -15,6 +15,7 @@ from tft_helper.vod.game import (
     Round,
     ShopEvent,
     Span,
+    _full_height,
     _panel,
     _panels,
     _settle_stars,
@@ -857,7 +858,7 @@ def test_a_cursor_on_an_empty_slot_is_not_an_item(zh):
     log = Log()(0, items=[sword, vest])(10, items=[sword, vest, "?DA_Deathblade"])(10.6, items=[sword, vest])
     log(20, items=[sword, "?" + vest])(24, items=[sword, vest])                                 # 鼠标停在锁子甲上
     log(30, items=[vest, "?DA_Deathblade"])(30.6, items=[vest, cloak])                          # 拖走大剑的同时来了斗篷
-    assert _moves(log, zh) == [(30.6, "use", sword), (30.6, "gain", cloak)]
+    assert _moves(log, zh) == [(30, "use", sword), (30.6, "gain", cloak)]
     log(40, items=[vest, cloak, "?" + vest])(41, items=[vest, cloak])                           # 本来就有一件，多出来的那件没把握
     assert len(_moves(log, zh)) == 2
 
@@ -891,6 +892,44 @@ def test_the_last_look_before_the_bar_disappears_does_not_last(zh):
     log = Log()(0, bar=True, items=[sword, vest])(20, items=[sword, vest, "?DA_Deathblade"])(20.4, bar=False)(50, bar=True, items=[sword, vest])
     log(60, items=[sword, ""])(60.3, bar=False)(90, bar=True, items=[sword, vest])
     assert _moves(log, zh, 120) == []
+
+
+def test_parts_covered_for_a_while_leave_in_their_own_order(zh):
+    """有一格看不清的那几秒里，散件一件件拖走了，看清楚了才一起算：先后照原来的读数。刚被挡住的那两件，说不准是不是一起没的。"""
+    parts = "BFSword SparringGloves TearOfTheGoddess NegatronCloak"
+    sword, gloves, tear, cloak = bench(parts)
+    log = Log()(0, items=[sword, gloves, tear, cloak])(20, items=["", gloves, tear, cloak])(21, items=["", tear, cloak])(23, items=["", cloak])(24, items=[""])
+    log(25, items=[])
+    assert _moves(log, zh) == [(20, "use", sword), (21, "use", gloves), (23, "use", tear), (24, "use", cloak)]
+    log = Log()(0, items=[sword, gloves, tear, cloak])(20, items=["", "", tear, cloak])(22, items=["", "", tear])(25, items=[tear])
+    assert _moves(log, zh) == [(20, "use", sword), (20, "use", gloves), (22, "use", cloak)]
+    log = Log()(0, items=[sword, gloves, tear, cloak])(20, items=[tear, cloak])(30, items=[])        # 看得清楚、同一眼里没了：合成了
+    assert _moves(log, zh) == [(20, "craft", "DA_InfinityEdge"), (30, "craft", "DA_AdaptiveHelm")]
+
+
+def test_a_dragged_item_is_not_two(zh):
+    """拖着大剑经过装备栏，认出两把，放下就没了：没有多一把。停得久的是真的又来了一把。"""
+    sword, vest = bench("BFSword ChainVest")
+    log = Log()(0, items=[sword, vest])(10, items=[sword, vest, sword])(11, items=[vest])
+    assert _moves(log, zh) == [(11, "use", sword)]
+    log = Log()(0, items=[sword, vest])(10, items=[sword, vest, sword])(13, items=[sword, vest])
+    assert _moves(log, zh) == [(10, "gain", sword), (13, "use", sword)]
+
+
+def test_items_that_change_by_themselves_were_not_used(zh, table):
+    """潘朵拉的装备：每回合一开始，装备栏里的随机变成别的。一件换一件，不是用掉了又得到；没拿这个海克斯的，照平常的算。"""
+    def moves(picked: str) -> list[list[tuple[str, str, tuple[str, ...]]]]:
+        log = Log(zh, table)(0, stage="2-1", bar=True)(5, choice={"kind": "augment", "cards": [picked, "DA_ClearMind", "DA_TheTraitTree"]})
+        log(12, choice=None)(14, augments=[[picked]])(20, items=bench("BFSword SparringGloves InfinityEdge"))
+        log(60, stage="2-2")(61, items=[])(62, items=bench("ChainVest Deathblade NegatronCloak"))(100, stage="2-3")
+        (game,) = build(log.rows, zh, table, 140.0)
+        return [[(e.kind, e.item, e.parts) for e in r.items] for r in game.rounds]
+
+    vest, cloak, sword, gloves = bench("ChainVest NegatronCloak BFSword SparringGloves")
+    first, second, third = moves("DA_PandorasItemsI")
+    assert [kind for kind, *_ in first] == ["gain"] * 3 and third == []
+    assert sorted(second) == sorted([("turn", vest, (sword,)), ("turn", cloak, (gloves,)), ("turn", "DA_Deathblade", ("DA_InfinityEdge",))])
+    assert "craft" in [kind for kind, *_ in moves("DA_CalculatedLoss")[1]]
 
 
 def test_an_item_crafted_on_the_bench_stays_there(zh):
@@ -949,6 +988,34 @@ def test_trait_numbers_that_flicker_are_put_together(zh, table):
 
     found = [Span(0, 20, value(before)), Span(20, 30, value(after))]
     assert [panel for panel, _ in _panels(found, 0, 30, 4, table)] == [trait_panel(units(n), zh, table) for n in (after, before)]
+
+
+def test_bottom_rows_missed_for_a_while(zh, table):
+    """羁绊栏最底下没亮的几行，有时候整行没认出来，看着就像没有：前后看到过全的，照全的算。真的换了人不补。"""
+    def value(names: str, cut: int = 0) -> dict:
+        panel = trait_panel(units(names), zh, table)
+        return {"rows": [[r.trait, r.count, r.active] for r in panel.rows][:len(panel.rows) - cut], "hidden": panel.hidden, "missing": 0}
+
+    whole, short, other = value("Olaf Taric Nasus Sett"), value("Olaf Taric Nasus Sett", 2), value("Olaf Taric Nasus Galio", 2)
+    crew = [Span(0, 100, [4, 4])]
+    assert _full_height([Span(0, 10, whole), Span(10, 15, short), Span(15, 30, whole)], crew) == [Span(0, 30, whole)]
+    assert _full_height([Span(0, 10, whole), Span(10, 30, short)], crew) == [Span(0, 30, whole)]
+    for found, size in (([Span(0, 10, whole), Span(10, 30, other)], crew), ([Span(0, 10, whole), Span(10, 30, short)], [Span(0, 10, [4, 4]), Span(10, 99, [3, 4])]),
+                        ([Span(0, 10, whole), Span(10, 40, value("Lux")), Span(40, 60, short)], crew)):
+        assert _full_height(found, size) == found
+    # 上一回合人数不一样没关系，看挨着的那一头：第 6 秒上到四个人，第 10 秒起栏底少了两行，还是这四个人
+    grown = [Span(0, 6, [3, 4]), Span(6, 100, [4, 4])]
+    assert _full_height([Span(0, 10, whole), Span(10, 30, short)], grown) == [Span(0, 30, whole)]
+    assert _full_height([Span(0, 10, short), Span(10, 30, whole)], [Span(0, 100, [4, 4])]) == [Span(0, 30, whole)]
+
+
+def test_a_panel_without_numbers_is_not_used(zh, table):
+    """亮着的几个羁绊都没读出是几个人（整栏挪了位置），什么阵容都对得上：不用它，还是上一个棋盘。"""
+    log = Log(zh, table)(0, stage="2-1", bar=True).board(1, "Olaf Taric Nasus Mel")(40, stage="2-2")
+    blind = [[r.trait, None, True] for r in trait_panel(units("Olaf Taric Nasus Mel"), zh, table).rows]
+    log(41, traits={"rows": blind, "hidden": 0, "missing": 0})(80, stage="2-3").board(85, "Olaf Taric Nasus")
+    (only,) = build(log.rows, zh, table, 120.0)
+    assert [r.board is None for r in only.rounds] == [False, True, False]
 
 
 def test_unreadable_rounds_are_kept_but_marked(zh, table):

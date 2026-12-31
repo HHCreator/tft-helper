@@ -12,9 +12,12 @@
 5. 同行：主 C、主坦这些关键牌有人抢，差几名扣几分，没人抢加一点（Planner.contest）。追三星的多一家同行差得多，找四费的差得少，
    是 MetaTFT 实测的；打到后期的几条路要的四费差不多，搜到谁还能换着走，再打个折（LATE_CROWD）。
    不知道别人在用谁的时候按平时算，不加不扣。
-6. 神器：手里的神器、光明装备，这个阵容的人带着它比带别的神器平均好几名（Planner.suits）；没什么人这么带的扣一点。
+6. 神器：有了手里的神器、光明装备，这个阵容比它平时好几名（Planner.lift）。有的阵容就靠某一件，拿到了强很多，平时没什么人玩的也列；
+   用不上的扣一点，只算几成（HURTS）：拿别的神器多半也差不多。
+7. 用不上的装备：合好的成装，走这条路的人几乎不出（Planner.wasted），扣分，越多扣得越快。物理的装备合了几件，法系的路就很难转了，
+   反过来也一样；哪种阵容都出的（肉装、回蓝的）不扣。
 
-强度只看一眼：太差的、两家网站数据对不上的不列；分数差不多的几条里，挑预计名次（只算同行，不算手里几张牌）好的先走。
+强度只看一眼：太差的、两家网站数据对不上的不列；分数差不多的几条里，挑预计名次（只算同行、神器，不算手里几张牌）好的先走。
 二阶段拿到的指路海克斯、纹章，多半一直跟到最后：它指的那条提到最前。
 """
 
@@ -31,12 +34,14 @@ from tft_helper.data.models import Augment, Comp
 from tft_helper.data.snapshot import Snapshot
 from tft_helper.dev.routes import DOUBT, MAX_AVG, Advice, Hand, Planner, Round, Route, round_text
 
-FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了", "海克斯偏向", "同行", "神器")
+FACTORS = ("装备", "关键牌", "手里的人", "过渡", "海克斯和纹章", "解锁了", "海克斯偏向", "同行", "神器", "用不上的装备")
 SHOWN = 3                     # 列几条路
 # 从哪一回合起 → 每多一件装备、每多用得上一个人……各加几分。2026-12-25 照当时的录像定死：
-# 以后的新录像只拿来给它打分，打过分的不能再拿来改它。ALWAYS 里的几样是 2026-12-30 照玩家的经验加的，加多少拿录像核对过
-ALWAYS = {"海克斯偏向": 0.5, "同行": 2.5, "神器": 1.5}
+# 以后的新录像只拿来给它打分，打过分的不能再拿来改它。ALWAYS 里的几样是 2026-12-30、31 照玩家的经验加的，加多少拿录像核对过
+ALWAYS = {"海克斯偏向": 0.5, "同行": 2.5, "神器": 2.5, "用不上的装备": 1.8}
 LATE_CROWD = 0.4              # 打到后期的路，同行只算这么多；追三星的全算
+HURTS = 0.4                   # 神器帮不上忙的，只算这么多
+MORE = 0.35                   # 用不上的装备：第二件起，每件和前面的每一件各再多扣这么多
 ARTIFACTS = ("artifact", "radiant")      # 纹章已经算在“海克斯和纹章”里
 WEIGHTS: tuple[tuple[Round, dict[str, float]], ...] = (
     ((1, 1), {"装备": 1.3, "手里的人": 0.2, "过渡": 0.35, "海克斯和纹章": 1.3, "解锁了": 0.3, **ALWAYS}),
@@ -47,6 +52,8 @@ WEIGHTS: tuple[tuple[Round, dict[str, float]], ...] = (
 OPEN: dict[int, tuple[Round, Round]] = {6: ((2, 1), (3, 1)), 7: ((3, 5), (4, 1)), 8: ((3, 5), (5, 1)), 9: ((5, 1), (9, 9))}
 JOINED, LEAST = 0.5, 3        # 手里有一半以上、至少 3 个是它的人，就是已经在走这条路了：过了最晚的回合也列
 CLOSE = 0.5                   # 分数差这么多以内算差不多，挑预计名次好的
+SPREAD = 1.0                  # 分数差这么多，走成的机会差 e 倍（chances）
+UNLIKELY = 0.02               # 机会比这还小的路不算
 RARE = 0.05                   # 过渡阵容里没见过的英雄，当有这么多人上过
 LEVELS: tuple[tuple[Round, int], ...] = (((5, 1), 8), ((4, 2), 7), ((3, 5), 6), ((2, 5), 5))     # 没写场上有谁时，这回合大概几级
 SAME_LINE = 0.65              # 主 C 一样、英雄重合到这个程度的两个阵容算同一条路
@@ -78,7 +85,7 @@ def same_line(a: Comp, b: Comp) -> bool:
 def lines(planner: Planner, hand: Hand, comps: Iterable[Comp] | None = None) -> list[Line]:
     """所有的路，玩的人多的在前，每条按手里的东西打分。"""
     groups: list[list[Comp]] = []
-    for c in sorted(planner.comps if comps is None else comps, key=lambda c: (-c.share, c.id)):
+    for c in sorted(planner.within(hand) if comps is None else comps, key=lambda c: (-c.share, c.id)):
         group = next((g for g in groups if same_line(g[0], c)), None)
         if group is None:
             groups.append([c])
@@ -100,8 +107,21 @@ def _scores(planner: Planner, hand: Hand, comp: Comp, usual: dict[str, float], t
         float(not any(u in hand.sealed for u in planner.main(comp))),
         tilt * side(planner, comp),
         -planner.contest(comp, hand) * (LATE_CROWD if side(planner, comp) == LATE else 1.0),
-        sum(planner.suits(comp, i) * n for i, n in hand.built.items() if i in planner.snap.items and planner.snap.items[i].kind in ARTIFACTS),
+        sum(lifting(planner, comp, i) * n for i, n in hand.built.items() if i in planner.snap.items and planner.snap.items[i].kind in ARTIFACTS),
+        -_burden(planner, comp, hand),
     )
+
+
+def lifting(planner: Planner, comp: Comp, item: str) -> float:
+    """有了这件神器，排路时当这个阵容好几名。"""
+    lift = planner.lift(comp, item)
+    return lift if lift > 0 else HURTS * lift
+
+
+def _burden(planner: Planner, comp: Comp, hand: Hand) -> float:
+    """合好的装备里用不上的，一共扣几分：两件比一件的两倍还多。"""
+    wasted = sum(part for _, part in planner.wasted(comp, hand.built))
+    return wasted + MORE * wasted * max(0.0, wasted - 1)
 
 
 def weights_at(now: Round) -> dict[str, float]:
@@ -176,7 +196,7 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None, st
     found = lines(planner, hand) if found is None else found
     if not found or not (held(hand) or hand.toward or hand.augments or not hand.empty):
         return Advice((), None, ())
-    known, weights = {c.id for c in planner.comps}, weights_at(hand.now)
+    known, weights = {c.id for c in planner.within(hand)}, weights_at(hand.now)
 
     def total(scores: Sequence[float]) -> float:
         return sum(weights.get(name, 0.0) * x for name, x in zip(FACTORS, scores))
@@ -185,18 +205,20 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None, st
     for line in found:
         led = any(hand.led & set(c.name_ids) for c in line.comps)
         fits = [(total(own), c.share, c) for c, own in zip(line.comps, line.each)
-                if c.id in known and (c.avg <= MAX_AVG or led) and (c.id in going or in_time(planner, hand, c))]
+                if c.id in known and (c.avg - planner.lifted(c, hand) <= MAX_AVG or led) and (c.id in going or in_time(planner, hand, c))]
         trusted = [x for x in fits if planner.gaps.get(x[-1].id, 0.0) < DOUBT]
         if trusted:                      # 同一条路里的几个阵容，列手里的东西最合的那个
             listed.append((led, total(line.scores), max(trusted, key=lambda x: x[:2])[-1], line.scores))
         elif fits:
             doubted.append((total(line.scores), fits[0][-1]))
     listed.sort(key=lambda x: (-x[1], x[2].avg))
+    ranked = [(x[2], x[1]) for x in listed]
     held_on = {x[2].id: x[1] + next((more for c, more in stay if same_line(c, x[2])), 0.0) for x in listed}
     led = max((x for x in listed if x[0]), key=lambda x: held_on[x[2].id], default=None)       # 几条都被指着的，也要高出那么多才换
     if led is not None:
         listed.remove(led)
         listed.insert(0, led)
+        ranked = [(c, max(score, ranked[0][1] + SPREAD) if c is led[2] else score) for c, score in ranked]
     if stay:
         kept = sorted(range(len(listed)), key=lambda k: (listed[k] is not led, -held_on[listed[k][2].id], k))[:SHOWN]
         listed = [listed[k] for k in sorted(kept)]
@@ -206,10 +228,22 @@ def follow(planner: Planner, hand: Hand, found: Sequence[Line] | None = None, st
         route = planner.route(comp, hand, items, planner.fit(comp, items), ready=hand.now >= OPEN[planner.level(comp)][0])
         # 手里几张不算进预计名次：大搜以前本来就没几张
         crowd = planner.contest(comp, hand)
-        routes.append(replace(route, place=comp.avg + crowd, cards=0.0, crowd=crowd, score=score, clues=clues))
+        routes.append(replace(route, place=comp.avg + crowd - planner.lifted(comp, hand), cards=0.0, crowd=crowd, score=score, clues=clues))
     pick = (best(routes) if led is None else routes[0]) if routes else None
     least = min((r.score for r in routes), default=-math.inf)
-    return Advice(tuple(routes), pick, tuple(c for score, c in doubted if score >= least))
+    return Advice(tuple(routes), pick, tuple(c for score, c in doubted if score >= least), ranked=tuple(ranked))
+
+
+def chances(ranked: Sequence[tuple[Comp, float]], spread: float = SPREAD) -> tuple[tuple[Comp, float], ...]:
+    """最后走成每条路的机会，加起来是 1，大的在前。ranked 是 Advice.ranked：每条路几分。
+
+    首选只是现在最合的一条，后面还会变：合装备、选秀拿散件要照所有还可能的路算，不能只看列出来的三条。"""
+    top = max((score for _, score in ranked), default=0.0)
+    odds = [(comp, math.exp((score - top) / spread)) for comp, score in ranked]
+    total = sum(x for _, x in odds)
+    likely = [(comp, x) for comp, x in odds if x >= UNLIKELY * total]
+    total = sum(x for _, x in likely)
+    return tuple(sorted(((comp, x / total) for comp, x in likely), key=lambda x: -x[1]))
 
 
 def best(routes: Sequence[Route]) -> Route:

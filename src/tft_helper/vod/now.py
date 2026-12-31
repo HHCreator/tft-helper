@@ -17,6 +17,7 @@ from tft_helper.vod.board import TraitTable
 from tft_helper.vod.course import beats_of
 from tft_helper.vod.foes import Foe, foes
 from tft_helper.vod.game import (
+    LONG_ENOUGH,
     STAGE_LAG,
     SURE_AFTER,
     AugmentPick,
@@ -44,8 +45,8 @@ LASTS = {("health",): 2.5, ("traits", "units"): 3.0}
 DIVE, DIVES = 25, 60.0        # 血一下掉这么多以上：输一次掉不了这么多，多半是认错了，要看到这么久才信
 NEARLY, DROPS = 1, 15.0       # 认成 1 的最多：掉到 1 以下，要看到这么久；一下掉 DIVE 以上还掉到 1 以下的，多久都不信
 FALL, BLINK = 10, 1.5         # 金币一下少这么多以上、又不是刚升了级，常常是少认了一位（55 认成 5），下一眼就对了：要看到这么久才信
-ON_SHELF = 3.0                # 秒：商店里的牌摆了这么久，才拿去试着换人。搜牌时一批只看一两秒，照它叫人换来换去没法看
 FROM_START = "2-1"            # 最晚从这回合开始看的，一次都没见过的英雄才当还没解锁；半路才看的说不准
+STAYS = 5.0                   # 刚买进来的英雄，过这么久还在手里，才说他留不留：搜牌的时候买了马上又卖掉的很多
 
 
 @dataclass(frozen=True)
@@ -65,8 +66,8 @@ class Now:
     over: bool = False                              # 打完了
     unlocked: frozenset[str] = frozenset()          # 见过的要解锁的英雄：在商店里、场上出现过，就是解锁了
     opened: tuple[str, ...] = ()                    # 其中这回合、上回合才第一次见到的：刚解锁
+    new: frozenset[str] = frozenset()               # 刚买进来的英雄（STAYS），以前手里没有
     foes: tuple[Foe, ...] = ()                      # 点开看过谁的棋盘，最近看的在前
-    shelf: tuple[str, ...] = ()                     # 商店里摆了 ON_SHELF 秒以上的牌
     t: float = 0.0                                  # 现在是第几秒
     soon: float = math.inf                          # 到第几秒，还在等的那样东西就看够了：没有新的读数，那时也要再算一次
 
@@ -133,10 +134,12 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
     fresh = tuple(u for u, k in met.items() if k >= len(rounds) - 2) if whole else ()
     # 有格子看不清时（正开着四选一的面板），benches() 要等看清楚了才把用掉的去掉，这时叫人合就晚了：最后那一眼里还有的才算
     glance = Counter(i.removeprefix(UNSURE) for i in last.get("items", ()))
-    bench = tuple((Counter(next((span.value for span in reversed(benches(settled, until))), ())) & glance).elements())
-    shelf, dealt = _shelf(seen, t)
+    bench = tuple((Counter(next((span.value for span in reversed(benches(settled, until, t))), ())) & glance).elements())
+    just = [e for r in rounds[-2:] for e in r.bought if e.t > t - STAYS]
+    new = frozenset(u for u, n in Counter(e.unit for e in just).items() if (hand.copies or {}).get(u, 0) <= n)
+    stays = min((e.t + STAYS for e in just if e.unit in new), default=math.inf)
     out = Now(current.value, current.t0, hand, held[-1], rounds, tuple(game.picks), last, beats_of(game)[-2].streak, bench, whole,
-              unlocked=frozenset(met), opened=fresh, foes=foes(seen), shelf=shelf, t=t, soon=min(unsure, moving, dealt, paid))
+              unlocked=frozenset(met), opened=fresh, new=new, foes=foes(seen), t=t, soon=min(unsure, moving, paid, stays))
     return replace(out, hand=replace(hand, now=stage_key(current.value), on=frozenset(out.board), sealed=hand.sealed if whole else frozenset()))
 
 
@@ -144,17 +147,24 @@ def now(readings: Sequence[Reading], snap: Snapshot, table: TraitTable, t: float
 
 
 def _settled(readings: Sequence[Reading], t: float) -> tuple[list[Reading], float]:
-    """装备栏最后那一眼里没把握的图标，还没连着看到 SURE_AFTER 秒的，先当没认出来：后来的样子还不知道，不能当成一直都在。"""
-    out, since = list(readings), {}                   # 哪个图标 → 从第几秒起一直在
-    k = next((k for k in reversed(range(len(out))) if out[k].kind == "items"), None)
-    if k is None or not any(i.startswith(UNSURE) for i in out[k].value):
+    """装备栏最后那一眼里说不准的，先当没认出来：后来的样子还不知道，不能当成一直都在。说不准的是还没连着看到 SURE_AFTER 秒的两种：
+    没把握的图标；本来就有、又多出来的一份（拖着一件装备经过装备栏，同一件会认出两份）。"""
+    out = list(readings)
+    looks = [k for k, r in enumerate(out) if r.kind == "items"]
+    if not looks:
         return out, math.inf
-    for r in out[:k + 1]:
-        if r.kind == "items":
-            since = {i: since.get(i, r.t) for i in r.value}
-    sure = {i: at + SURE_AFTER for i, at in since.items() if i.startswith(UNSURE) and t < at + SURE_AFTER}
-    out[k] = replace(out[k], value=["" if i in sure else i for i in out[k].value])
-    return out, min(sure.values(), default=math.inf)
+    since: dict[tuple[str, int], float] = {}          # 哪个图标的第几份 → 从第几秒起一直在
+    for r in (out[k] for k in looks):
+        since = {(i, n): since.get((i, n), r.t) for i, many in Counter(r.value).items() if i for n in range(1, many + 1)}
+    doubt = {key: at + SURE_AFTER for key, at in since.items() if t < at + SURE_AFTER and (key[0].startswith(UNSURE) or at > since[key[0], 1])}
+    last = out[looks[-1]]
+    value, seen = [], Counter()
+    for i in last.value:
+        seen[i] += 1
+        value.append("" if (i, seen[i]) in doubt else i)
+    out[looks[-1]] = replace(last, value=value)
+    covered = len(looks) > 1 and last.value.count("") > out[looks[-2]].value.count("") and t < last.t + LONG_ENOUGH
+    return out, min((*doubt.values(), *((last.t + LONG_ENOUGH,) if covered else ())), default=math.inf)
 
 
 def _lasting(readings: Sequence[Reading], t: float) -> tuple[list[Reading], float]:
@@ -199,16 +209,3 @@ def _coins(readings: Sequence[Reading], t: float) -> tuple[int | None, float]:
             any(r.kind in ("level", "xp") and abs(r.t - since) < BLINK for r in readings):
         return gold, math.inf
     return found[-2].value, since + BLINK
-
-
-def _shelf(readings: Sequence[Reading], t: float) -> tuple[tuple[str, ...], float]:
-    """商店里摆了 ON_SHELF 秒以上的牌。买走几张，剩下的还算原来那些；有一眼没认出来的不算换了。"""
-    shop: list[str | None] = []
-    since: list[float] = []
-    for r in readings:
-        if r.kind == "shop":
-            before, times = shop or [None] * len(r.value), since or [r.t] * len(r.value)
-            shop = [was if unit is None else unit for unit, was in zip(r.value, before)]
-            since = [at if unit == was else r.t for unit, was, at in zip(shop, before, times)]
-    cards = [(unit, at + ON_SHELF) for unit, at in zip(shop, since) if unit]
-    return tuple(unit for unit, sure in cards if t >= sure), min((sure for _, sure in cards if t < sure), default=math.inf)
