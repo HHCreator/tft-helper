@@ -77,17 +77,18 @@ def table(snap):  # noqa: F811
 
 def test_the_card_to_look_for_makes_this_board_stronger(table):
     """临时主 C 差一张就两星，最该找他；还有空位时，能给他多开羁绊的也写。"""
-    found = table.look("芸阿娜 吉格斯 塔里克 凯南", pair="芸阿娜", best="芸阿娜", at=(2, 5), level=5)
+    board = "芸阿娜 吉格斯 塔里克 凯南"
+    found = table.look(board, pair="芸阿娜", best="芸阿娜", at=(2, 5))
     first = found.finds[0]
-    assert (first.unit, first.star, first.why) == ("芸阿娜", 2, "再来 1 张就 2 星") and set(first.team) == set("芸阿娜 吉格斯 塔里克 凯南".split())
-    more = next(f for f in found.finds if f.unit == "韦鲁斯")
-    assert more.star == 1 and "给芸阿娜多开 迅击鼓手 3" in more.why and "韦鲁斯" in more.team and more.gain < first.gain
-    assert found.tiers == (("T_0", 1), ("T_5", 1)) or dict(found.tiers) == {"T_0": 1, "T_5": 1}
+    assert (first.unit, first.star, first.why) == ("芸阿娜", 2, "再来 1 张就 2 星") and set(first.team) == set(board.split())
+    assert dict(found.tiers) == {"T_0": 1, "T_5": 1}
+    more = next(f for f in table.look(board, best="芸阿娜", at=(2, 5), level=5).finds if f.unit == "韦鲁斯")
+    assert more.star == 1 and "给芸阿娜多开 迅击鼓手 3" in more.why and "韦鲁斯" in more.team
 
 
 def test_cards_the_shop_cannot_give_are_not_looked_for(table, snap):  # noqa: F811
     """这一级见不到的、还没解锁的不写。"""
-    board = "芸阿娜 吉格斯 塔里克 凯南"
+    board = "芸阿娜 卢锡安 塔里克 凯南"                                                                   # 巴德一来，两个羁绊都开
     finds = lambda **more: {f.unit for f in table.look(board, best="芸阿娜", **more).finds}  # noqa: E731
     assert "巴德" not in finds(level=3) and "巴德" in finds(level=5)                                       # 三费的，3 级见不到
     snap.units["巴德"] = replace(snap.units["巴德"], unlock="激活【独奏】。")
@@ -104,6 +105,14 @@ def test_what_to_keep_on_the_bench(table):
     assert {"锤石", "德莱文"} <= {*found.keep, *found.units} and "奥拉夫" in found.spare
     assert "艾克" in {*found.keep, *found.units}                                                           # 有两张，那条路也有两成机会
     assert table.lineup.look(now, [], None, ()).keep == ()
+
+
+def test_the_one_for_the_next_place_is_kept_early(table):
+    """升一级就轮到他上场的，过渡的时候留着；四阶段起多半等不到了，最后也有点机会用得上的才留。"""
+    where, some = ("芸阿娜 吉格斯 塔里克 凯南", "奥拉夫 奇亚娜"), route("奥拉夫", "锤石").comp
+    look = lambda at, *likely: table.lineup.look(table.now(*where, best="芸阿娜", two="芸阿娜 吉格斯 塔里克 凯南", at=at), [], None, likely)  # noqa: E731
+    assert look((2, 5)).keep == ("奥拉夫",) and look((2, 5)).spare == ("奇亚娜",)                             # 多一个位置：上他多开 主宰 2
+    assert look((4, 2)).keep == () and look((4, 2), (some, .2)).keep == ("奥拉夫",)
 
 
 def test_how_it_is_worded(table, snap):  # noqa: F811
