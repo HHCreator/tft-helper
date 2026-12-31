@@ -124,6 +124,17 @@ def test_a_wrong_guess_is_taken_back(held):
     assert held(*bars, final="InfinityEdge")["3-3"][:2] == ("InfinityEdge", "")
 
 
+def test_a_guess_taken_back_too_soon_is_put_together_again(held):
+    """新得到一把大剑，两秒里正好卖了个英雄，无尽就被拆开了；几秒后无尽自己回到装备栏：拆错了，大剑是新的，拳套也没有剩下来。"""
+    bars = (1, "BFSword SparringGloves"), (10, "SparringGloves"), (12, ""), (165, "BFSword")
+    found = held(*bars, (170, "BFSword InfinityEdge"), sold=(166,))
+    assert found["3-1"] == ("InfinityEdge", "", "") and found["3-3"][:2] == ("InfinityEdge", "BFSword") and found["3-2"][2] == "BFSword"
+    late = held(*bars, (180, "BFSword InfinityEdge"), sold=(166,))                                              # 隔久了才来的，是又合了一件
+    assert late["3-3"][0] == "InfinityEdge" and late["3-3"][1] != "BFSword"
+    worn = held(*bars, (168, ""), (170, "InfinityEdge"), sold=(166,))                                           # 新的大剑已经带上了
+    assert worn["3-3"][:2] == ("InfinityEdge", "BFSword")
+
+
 def test_an_item_that_comes_back_was_made_when_its_second_part_went_on(held):
     """3-1 卖了英雄，无尽回到装备栏：从 2-6 带上拳套那时起就是成装了。"""
     found = held((1, "BFSword SparringGloves"), (10, "SparringGloves"), (50, ""), (130, "InfinityEdge"))

@@ -8,7 +8,8 @@
 
 后两种是事后才知道的，算在后一个散件带上去的那一刻合成。还没有证据的，一个英雄身上最多一个散件，再带一个就合成了，
 所以 TOGETHER 秒里先后带上去的两个散件先猜是合成了；隔得更久的多半在两个英雄身上，还算散件。
-猜错了的，成装的散件不够的时候、刚卖了英雄（或者用了拆卸器）散件自己回到装备栏的时候看得出来，再拆开。
+猜错了的，成装的散件不够的时候、刚卖了英雄（或者用了拆卸器）散件自己回到装备栏的时候看得出来，再拆开；
+拆开以后，那件成装几秒里自己又露面了，就是拆错了，再装回去：回来的那个散件是新得到的。
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ REFORGER, REMOVER = "reforger", "remover"
 TOOL_TIME = 3.0               # 用了重铸器、拆卸器以后这么多秒内回到装备栏的，就是换来的、拆下来的
 TOGETHER = 6.0                # 这么多秒里先后带上去的两个散件，猜是带到同一个英雄身上合成了
 FREED = 2.0                   # 卖了英雄前后这么多秒里回到装备栏的，才是他身上的：单独多出来的散件多半是新得到的，猜好的合成不拆
+AGAIN = 8.0                   # 刚拆开的成装，这么多秒里自己又露面，就是拆错了
 REMADE = 30.0                 # 重铸器用掉这么多秒以后才来的成装，不是它换来的（换来的是散件，后来才合成的除外）
 WHOLE = ("craftable", "emblem", "artifact", "radiant")
 KEPT = 2                      # 没看出他卖了，但是过了这么多回合没上场、没再买，以后也一直没有的，也当卖了
@@ -66,6 +68,7 @@ class Ledger:
         self._waiting = False              # 用了重铸器，还没见到换来的是什么
         self._carousel = ""                # 选秀拿的那件已经见过了：哪个阶段的
         self._reforged: list[tuple[_Piece, float]] = []     # 重铸出来的，和重铸的时间
+        self._undone: list[tuple[_Piece, _Piece, float]] = []         # 因为散件自己回来拆开的：(成装, 回来的那个散件, 什么时候)
 
     # ---- 一次变化 ----
 
@@ -96,7 +99,7 @@ class Ledger:
         gained = [e.item for e in events if e.kind == "gain"]
         whole = [i for i in gained if i in self.whole]
         unknown = len(whole)
-        for item in [i for i in whole if self._take_off(i)]:
+        for item in [i for i in whole if self._take_off(i, t) or self._redo(i, t)]:
             whole.remove(item)
         self._formed(whole, t)
         sold = len(whole) < unknown        # 有成装从英雄身上回来了：同时回来的散件也是
@@ -106,7 +109,7 @@ class Ledger:
         for item in gained:
             if item in self.whole:
                 continue
-            if item not in self.single or remade or not (sold or self._back(t, stage, len(gained))) or not self._take_off(item, sold or self._freed(t)):
+            if item not in self.single or remade or not (sold or self._back(t, stage, len(gained))) or not self._take_off(item, t, sold or self._freed(t)):
                 self._new(item, t)
 
     def _bench(self, item: str, t: float) -> _Piece:
@@ -148,14 +151,36 @@ class Ledger:
         """刚卖了英雄，或者刚用了拆卸器：英雄身上的装备这时才会回到装备栏。"""
         return t - self._used[REMOVER] <= TOOL_TIME or any(abs(t - s) <= FREED for s in self.sold)
 
-    def _take_off(self, item: str, freed: bool = False) -> bool:
+    def _take_off(self, item: str, t: float, freed: bool = False) -> bool:
         """英雄身上的这一件回到装备栏了。身上没有的是 False。freed：真有英雄身上的装备回来，猜成合成了的散件也算数。"""
         if freed and not self._worn(item) and self._guessed(item):          # 散件自己回来了：没合成，还是散件
-            self._part(self._guessed(item)[-1])
+            whole = self._guessed(item)[-1]
+            self._part(whole)
+            self._undone.append((whole, self._worn(item)[-1], t))
         worn = self._worn(item)
         if worn:
             worn[-1].worn, worn[-1].guess = None, ()
         return bool(worn)
+
+    def _redo(self, item: str, t: float) -> bool:
+        """刚拆开的这件成装自己露面了：拆错了，装回去。那时回来的散件是新得到的，后来拿它做了什么照旧。"""
+        found = next((x for x in reversed(self._undone) if x[0].item == item and t - x[2] <= AGAIN), None)
+        if found is None:
+            return False
+        whole, part, when = found
+        other = next(p for p in whole.guess if p is not part)
+        if other.t1 < math.inf:            # 另一个散件后来又合了别的
+            return False
+        self._undone.remove(found)
+        fresh = _Piece(part.item, when, part.t1, part.worn)
+        for piece in self.pieces:
+            if piece is not whole:
+                piece.guess = tuple(fresh if p is part else p for p in piece.guess)
+        self.pieces.append(fresh)
+        part.worn = whole.t0
+        part.t1 = other.t1 = whole.t0
+        whole.t1, whole.worn, whole.guess = math.inf, None, ()
+        return True
 
     def _formed(self, items: list[str], t: float | None) -> None:
         """这些成装是英雄身上的散件合成的：从 items 里去掉说得通的。t 是回到装备栏的时间，还在英雄身上是 None。
