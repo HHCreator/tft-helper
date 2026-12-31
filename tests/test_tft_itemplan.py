@@ -119,3 +119,40 @@ def test_two_copies_of_the_same_component(snap):
     plan = itemplan.plan_comp(snap, snap.comp(QIYANA), {TEAR: 2, GLOVES: 2})
     assert [n.item for n in plan.craft] == ["DA_HandOfJustice", "DA_HandOfJustice"]
     assert plan.recommended
+
+
+# ---- 破甲、破魔抗、重伤不叠加 ----------------------------------------------------
+
+REDBUFF, SUNFIRE, EVENSHROUD, SPARK = "DA_RedBuff", "DA_SunfireCape", "DA_Evenshroud", "DA_IonicSpark"
+
+
+def test_effects_come_from_the_descriptions(snap):
+    found = itemplan.effects(snap)
+    kinds = {kind: {i for i, k in found.items() if k == kind and snap.items[i].kind == "craftable"} for kind in itemplan.EFFECTS}
+    assert kinds == {
+        itemplan.SUNDER: {LW, EVENSHROUD}, itemplan.SHRED: {SPARK, "DA_VoidStaff"}, itemplan.ANTI_HEAL: {MORELLO, REDBUFF, SUNFIRE},
+    }
+    assert itemplan.ordinary("DA_LastWhisperRadiant") == LW and itemplan.ordinary(LW) == LW
+    assert itemplan.had(found, {"DA_LastWhisperRadiant": 1, MORELLO: 0, IE: 1}) == {itemplan.SUNDER}          # 光明装备也算
+
+
+def test_one_item_of_each_effect_is_enough(snap):
+    # 锤石阵容要莫雷洛；两把弓还能合红霸符，可是都是重伤，只叫人合一件
+    plan = itemplan.plan_comp(snap, snap.comp(THRESH), {BELT: 1, ROD: 1, BOW: 2})
+    assert [n.item for n in plan.craft] == [MORELLO]
+    assert plan.slam == () and [k.need.item for k in plan.keep] == [LW]                 # 弓留着等最后的轻语
+    # 已经有最后的轻语：薄暮法袍也是破甲，不叫人合，也不留着散件等它
+    alone = itemplan.plan_comp(snap, snap.comp(QIYANA), {CLOAK: 1, BELT: 1})
+    assert [n.item for n in alone.craft] == [EVENSHROUD]
+    after = itemplan.plan_comp(snap, snap.comp(QIYANA), {CLOAK: 1, BELT: 1}, {LW: 1})
+    assert after.craft == () and EVENSHROUD not in {s.item for s in after.slam}
+    assert EVENSHROUD not in {k.need.item for k in itemplan.plan_comp(snap, snap.comp(QIYANA), {CLOAK: 1}, {LW: 1}).keep}
+
+
+def test_transitional_items_do_not_double_an_effect(snap):
+    """不看阵容、只合过渡装的时候也一样：有了重伤，剩下的散件别再合一件。"""
+    assert [s.item for s in itemplan.recommend(snap, {VEST: 1, BELT: 1}).slams] == [SUNFIRE]
+    assert itemplan.recommend(snap, {VEST: 1, BELT: 1}, {REDBUFF: 1}).slams == ()
+    assert itemplan.recommend(snap, {VEST: 1, BELT: 1}, {"DA_MorellonomiconRadiant": 1}).slams == ()
+    made = [s.item for s in itemplan.recommend(snap, {VEST: 1, BELT: 2, ROD: 1, BOW: 2}).slams]
+    assert sum(itemplan.effects(snap).get(i) == itemplan.ANTI_HEAL for i in made) == 1
