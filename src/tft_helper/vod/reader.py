@@ -111,9 +111,10 @@ PAGE_FIRST, PAGE_REACH = 4, 6         # 一个个试的时候只看前几个头�
 PAGE_NEAR = 0.02                      # 页面滑进来的时候量的大小会偏一点：有头像认不出来时，在这么大的范围里再试一遍
 PAGE_LEAST = 3                        # 至少认出这么多个不同的英雄，才算找对了大小
 PAGE_RETRY = 0.5                      # 秒：试遍了也没找到（还在淡入、切到了别的页），过这么久再试，一次比一次久一倍。有人不到两秒就关掉
-PAGE_USUAL = (1.0, 0.94, 0.86, 0.67)  # 见过的几种大小
+PAGE_USUAL = (1.0, 0.939, 0.855, 0.668)      # 见过的几种大小
 OWN_GOLD = 45                         # 结算页上只有自己那一行的底是金色：红和绿都比蓝多这么多以上。量到自己的 57 到 115，别人的最多 39
-OWN_BLANK = 1                         # 那一行最多有几格认不出是谁。量过 120 页：119 页都认得出，1 页有一格不认得；被弄混的别的画面至少两格，多半一半以上
+OWN_FACES, OWN_BLANK = 5, 1           # 那一行至少几格头像、最多几格认不出是谁。量过 120 页真的：119 页都认得出，1 页有一格不认得，见过 6 到 8 格；
+                                      # 被弄混的别的画面，要么两格以上认不出，要么一共才 4 格
 PAGE_GONE, PAGE_CLOSED = 60.0, 5.0    # 秒：这么久没见过结算页，再见到的就是另一局的了；认出来以后这么久没再见到，就是关掉了
 GOLD_FRAME = 125              # 边框偏红、又有这么亮的一定是金色（三星）
 GOLD_STARS = 35               # 头像下沿有这么多黄点的是三星。实测 696 个头像：三星都在 50 个以上，别的都不到 20 个
@@ -269,7 +270,7 @@ class HudReader:
         if found[-1] is None:       # 最后一格不是头像：可能写着“+3”
             digits = re.search(r"\d+", self.text.texts([page.crop(frame, RESULT_MORE.moved(dy=y - RESULT_Y0))])[0][0])
             more = int(digits[0]) if digits and int(digits[0]) <= MAX_LEVEL else 0
-        xs = RESULT_XS[:RESULT_SLOTS - 1 if more else max((k + 1 for k, unit in enumerate(found) if unit), default=0)]
+        xs = RESULT_XS[:RESULT_SLOTS - 1 if more else _shown(found)]
         return {
             "place": place, "units": [unit or "" for unit, _ in zip(found, xs)], "stars": [_result_stars(page, frame, x, y) for x in xs],
             "items": [list(self.worn.worn(page, frame, x, y + RESULT_ITEM_DY)) if self.worn else [] for x in xs], "more": more,
@@ -278,16 +279,19 @@ class HudReader:
     def _own_row(self, frame: Frame) -> int | None:
         """结算页上自己是第几行，也就是第几名：只有自己那一行的底是金色的。左上角的“6TH PLACE”常被主播自己的战绩卡压住，这时靠它。
 
-        还在打的画面缩小了看，也会碰巧有一行是金的、有几格像谁的头像：真的结算页上头像一个挨一个都认得出，也没有回合号。"""
+        还在打的画面缩小了看，也会碰巧有一行是金的、有几格像谁的头像。真的结算页上没有回合号，量准大小以后头像一个挨一个都认得出。"""
         for size in dict.fromkeys((self._size, *PAGE_USUAL)) if self.units else ():
             page = self.hud.zoomed(size)
             backs = [np.median(page.crop(frame, RESULT_BACK.moved(dy=k * RESULT_ROW)), axis=(0, 1)) for k in range(PLAYERS)]
             own = [k for k, (r, g, b) in enumerate(backs) if min(r, g) - b >= OWN_GOLD]
             if len(own) != 1:
                 continue
-            found = [self.units.match(page, frame, x, RESULT_Y0 + own[0] * RESULT_ROW) for x in RESULT_XS]
-            row = found[:max((k + 1 for k, unit in enumerate(found) if unit), default=0)]
-            if len({*row} - {None}) >= PAGE_LEAST and row.count(None) <= OWN_BLANK and not self.stage(frame):
+            spots = [(x, RESULT_Y0 + own[0] * RESULT_ROW) for x in RESULT_XS]
+            if len({self.units.match(page, frame, *spot) for spot in spots} - {None}) < PAGE_LEAST or self.stage(frame):
+                continue
+            size = self._closest(frame, _around(size), spots)
+            found = [self.units.match(self.hud.zoomed(size), frame, *spot) for spot in spots]
+            if _shown(found) >= OWN_FACES and found[:_shown(found)].count(None) <= OWN_BLANK:
                 self._size = size
                 return own[0] + 1
         return None
@@ -311,9 +315,7 @@ class HudReader:
         missed = known and now[1] < sum(self.units.drawn(self.hud.zoomed(self._size), frame, *spot) for spot in spots)
         if (missed or not known) and frame.t >= self._try_at:
             # 认出来几个、还有几格认不出来的，多半是第一眼看的时候页面正滑进来，量偏了一点，越往右偏得越多：只在附近试
-            near = np.arange(self._size - PAGE_NEAR, self._size + PAGE_NEAR, PAGE_SIZES[2])
-            sizes, few = (near, spots) if known else (np.arange(*PAGE_SIZES), spots[:PAGE_FIRST])
-            size = self._exact(frame, max(sizes.tolist(), key=lambda size: self.units.score(self.hud.zoomed(size), frame, few)), spots)
+            size = self._closest(frame, _around(self._size), spots) if known else self._closest(frame, np.arange(*PAGE_SIZES), spots, PAGE_FIRST)
             found = seen(size)
             if found > now and found[0] >= PAGE_LEAST:
                 self._size, known = size, True
@@ -323,6 +325,11 @@ class HudReader:
             # 页面滑进来的时候量的，偏得少时头像照样认得出，下面几行的星星和装备却对不上了：每看一眼都再量准一点
             self._size = self._exact(frame, self._size, spots)
         return self.hud.zoomed(self._size) if known else None
+
+    def _closest(self, frame: Frame, sizes: np.ndarray, spots: Sequence[tuple[float, float]], first: int | None = None) -> float:
+        """这些大小里，哪一种看这几处（只看前 first 处）的头像最像，再量准一点。"""
+        best = max(sizes.tolist(), key=lambda size: self.units.score(self.hud.zoomed(size), frame, spots[:first]))
+        return self._exact(frame, best, spots)
 
     def _exact(self, frame: Frame, size: float, spots: Sequence[tuple[float, float]]) -> float:
         """大小差不多对了以后，照每个头像还偏多少，算出准确的大小。"""
@@ -472,6 +479,16 @@ def stale(version: int) -> tuple[str, ...] | None:
     """第 version 版的读数，后来哪几种的认法改过。None 是改得多，要全部重认。"""
     later = range(version + 1, VERSION + 1)
     return tuple(dict.fromkeys(kind for v in later for kind in ONLY[v])) if all(v in ONLY for v in later) else None
+
+
+def _around(size: float) -> np.ndarray:
+    """差不多是 size 的几种大小。"""
+    return np.arange(size - PAGE_NEAR, size + PAGE_NEAR, PAGE_SIZES[2])
+
+
+def _shown(found: Sequence[str | None]) -> int:
+    """结算页上一行显示了几个头像：从左往右排，到最后一个认得出的为止。"""
+    return max((k + 1 for k, unit in enumerate(found) if unit), default=0)
 
 
 def _result_stars(page: Hud, frame: Frame, x: float, y: float) -> int:

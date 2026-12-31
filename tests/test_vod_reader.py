@@ -351,7 +351,7 @@ def test_the_last_page_can_be_drawn_smaller(en, reader, screen):
             assert seen["items"] == [list(w) for w in worn] + [[]] * 3 and seen["more"] == 3
 
 
-@pytest.mark.parametrize("size", [1.0, 0.9385, 0.668])
+@pytest.mark.parametrize("size", [1.0, 0.948, 0.855, 0.668])
 def test_place_is_the_golden_row_when_the_title_is_covered(en, reader, screen, size):
     """主播自己的战绩卡压住了左上角写的第几名：只有自己那一行的底是金色的，在第几行就是第几名。棋盘上、大字的画面上没有这样的一行。"""
     board, worn = units("Thresh Jhin Mel Galio KSante"), (("DA_InfinityEdge", "DA_LastWhisper"), ("DA_SunfireCape",))
@@ -369,18 +369,19 @@ def test_place_is_the_golden_row_when_the_title_is_covered(en, reader, screen, s
 
 
 def test_a_golden_row_while_still_fighting_is_not_the_last_page(en, reader, screen):
-    """还在打的画面缩小了看，也会碰巧有一行是金的、有几格像谁：头像里有两格认不出的不算，还写着回合号的也不算。"""
+    """还在打的画面缩小了看，也会碰巧有一行是金的、有几格像谁：两格认不出的、一共才四格的不算，还写着回合号的也不算。"""
     paint = Painter(en, page=0.668, page_title=False, card=True)
 
-    def seen(names: str, stage: bool = False):
+    def seen(names: str, stage: bool = False) -> int | None:
         image = np.array(paint(replace(screen, away="result", place=8, final=tuple(unit(n) for n in names.split()))))
         if stage:
             x0, y0, x1, y1 = (round(v) for v in reader.hud.where(Frame(image), H.STAGE))
             image[y0:y1, x0:x1] = Painter(en)(screen)[y0:y1, x0:x1]
-        return HudReader(reader.names, reader.text, reader.hud, units=reader.units).result(Frame(image))
+        found = HudReader(reader.names, reader.text, reader.hud, units=reader.units).result(Frame(image))
+        return found and found["place"]
 
-    assert seen("Thresh Jhin 谁 Mel Galio")["place"] == 8 and seen("Thresh Jhin 谁 Mel 谁 Galio") is None
-    assert seen("Thresh Jhin Mel Galio")["place"] == 8 and seen("Thresh Jhin Mel Galio", stage=True) is None
+    assert seen("Thresh Jhin 谁 Mel Galio") == 8 and seen("Thresh Jhin 谁 Mel 谁 Galio") is seen("Thresh Jhin 谁 Mel") is None
+    assert seen("Thresh Jhin Mel Galio KSante") == 8 and seen("Thresh Jhin Mel Galio KSante", stage=True) is None
 
 
 def test_a_page_without_faces_is_not_searched_again_and_again(en, reader, screen, monkeypatch):
